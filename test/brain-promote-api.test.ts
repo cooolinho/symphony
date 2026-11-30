@@ -14,6 +14,8 @@ import { Logger } from '../src/log.ts';
 import { Orchestrator } from '../src/orchestrator/orchestrator.ts';
 import type { AgentToolContext } from '../src/tracker/types.ts';
 import { FakeRunner, FakeTracker, ManualTimers, StaticWorkflow, baseFront, makeIssue, makeWorkflow, tempDir } from './helpers.ts';
+/** Recent day: the brain access log prunes lines older than the retention at startup. */
+const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 // Independent acceptance tests for E7-6b (#367): access / clashes API, approve / reject / revert of candidates.
 // Everything goes through the HTTP surface with a temporary vault, as in production.
@@ -358,11 +360,11 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
   const paths = (res: Res): string[] => json(res).access.map((a: { path_or_query: string }) => a.path_or_query);
 
   const log =
-    row('2026-10-30T10:00:00.000Z', 'developer', 'Lessons/Caching.md', 'tune') +
-    row('2026-10-30T11:00:00.000Z', 'architect', 'Decisions/d.md', 'about CACHING') +
-    row('2026-10-30T12:00:00.000Z', 'developer', 'Inbox/x.md') +
-    row('2026-10-30T13:00:00.000Z', 'tester', 'cache invalidation', 'verify', 'search') +
-    row('2026-10-30T14:00:00.000Z', 'developer', 'Lessons/other.md', '');
+    row(`${DAY}T10:00:00.000Z`, 'developer', 'Lessons/Caching.md', 'tune') +
+    row(`${DAY}T11:00:00.000Z`, 'architect', 'Decisions/d.md', 'about CACHING') +
+    row(`${DAY}T12:00:00.000Z`, 'developer', 'Inbox/x.md') +
+    row(`${DAY}T13:00:00.000Z`, 'tester', 'cache invalidation', 'verify', 'search') +
+    row(`${DAY}T14:00:00.000Z`, 'developer', 'Lessons/other.md', '');
 
   it('lists newest first, and filters by role', async () => {
     await withEnv({}, async (env) => {
@@ -419,7 +421,7 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
   });
 
   it('caps the page size', async () => {
-    const many = Array.from({ length: 650 }, (_, i) => row(`2026-10-30T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`, 'developer', `Lessons/n${i}.md`, 'p')).join('');
+    const many = Array.from({ length: 650 }, (_, i) => row(`${DAY}T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`, 'developer', `Lessons/n${i}.md`, 'p')).join('');
     await withEnv({}, async (env) => {
       const dflt = json(await request(env.port, 'GET', '/api/v1/brain/access'));
       assert.equal(dflt.access.length, 100, 'default 100');
@@ -435,7 +437,7 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
       const res = await request(env.port, 'GET', '/api/v1/brain/access');
       assert.equal(res.status, 200);
       assert.deepEqual(paths(res), ['Lessons/b.md', 'Lessons/a.md']);
-    }, { prepare: prepare(`${row('2026-10-30T10:00:00.000Z', 'developer', 'Lessons/a.md', 'p')}not json\n{"half":\n\n${row('2026-10-30T11:00:00.000Z', 'developer', 'Lessons/b.md', 'p')}`) });
+    }, { prepare: prepare(`${row(`${DAY}T10:00:00.000Z`, 'developer', 'Lessons/a.md', 'p')}not json\n{"half":\n\n${row(`${DAY}T11:00:00.000Z`, 'developer', 'Lessons/b.md', 'p')}`) });
   });
 });
 
