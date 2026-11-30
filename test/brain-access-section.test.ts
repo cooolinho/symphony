@@ -151,10 +151,20 @@ describe('shared access logic', () => {
     assert.doesNotMatch(BRAIN_ACCESS_JS, /innerHTML|insertAdjacentHTML|outerHTML/);
   });
 
-  it('keeps the overview card markup', () => {
+  it('keeps the compact overview card markup', () => {
     const root = parseHtml(BRAIN_PANELS_HTML);
-    assert.ok(root.querySelector('#brain-roles'));
-    assert.equal(root.querySelector('#brain-q')!.getAttribute('placeholder'), 'Notiz oder Zweck suchen');
     assert.ok(root.querySelector('#brain-access-list'));
+    assert.ok(root.querySelector('#brain-count'));
+    assert.equal(root.querySelector('#brain-q'), null);
+    assert.equal(root.querySelector('#brain-roles'), null);
+  });
+
+  it('keeps one compact row renderer and one issue helper', () => {
+    const count = (s: string, n: string) => s.split(n).length - 1;
+    assert.equal(count(BRAIN_JS, 'function brainCompactRow('), 1);
+    assert.equal(count(BRAIN_JS, 'function brainIssue('), 1);
+    const overview = readFileSync(new URL('../src/http/overview-brain.ts', import.meta.url), 'utf8');
+    assert.ok(!overview.includes('function brainRow'));
+    assert.ok(!overview.includes('brainRoleName = '));
   });
 });

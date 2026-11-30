@@ -45,11 +45,7 @@ function setup(answer?: (url: string) => Answer | Promise<Answer>, data: { vital
   return { ctx, urls, $, root };
 }
 type S = ReturnType<typeof setup>;
-const rows = (s: S) => s.$('brain-access-list').querySelectorAll('li.row');
-const chips = (s: S) => s.$('brain-roles').querySelectorAll('button.ui-fchip');
-const chip = (s: S, text: string) => chips(s).find((c) => c.textContent.includes(text))!;
 const withRows = (list: unknown[]) => setup(undefined, { vitals, access: list });
-const dayText = (d: number) => new Date(d).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
 
 describe('Brain-Vitals', () => {
   it('shows four tiles with de-DE numbers and the colours of the mockup', async () => {
@@ -103,115 +99,97 @@ describe('Brain-Vitals', () => {
 });
 
 describe('Brain-Zugriffe', () => {
-  it('orders the chips: Alle, profile roles without Docs, seen roles, Symphony; exactly one is pressed', async () => {
-    const s = setup();
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'developer' }, { name: 'docs' }, { name: 'reviewer' }] } })`);
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({
+    at: new Date(NOW - i * 60000).toISOString(), role: 'developer', issue: 'acme/app#7', op: 'read', path_or_query: `Notes/n${i}.md`, purpose: 'p', result: 'ok',
+  }));
+
+  it('shows the 8 newest of 50 entries, one line each: time, role #issue, operation, note', async () => {
+    const s = withRows(many(50));
     await run(s.ctx, 'loadBrain()');
-    assert.deepEqual(chips(s).map((c) => c.textContent), ['Alle', 'Developer', 'Reviewer', 'Architect', 'Symphony']);
-    assert.deepEqual(chips(s).map((c) => c.getAttribute('aria-pressed')), ['true', 'false', 'false', 'false', 'false']);
-    assert.equal(s.$('brain-roles').querySelector('[role=group]')!.getAttribute('aria-label'), 'Nach Rolle filtern');
-    assert.equal(s.$('brain-count').textContent, '4 von 4');
+    assert.equal(s.urls.filter((u) => u.startsWith('/api/v1/brain/access')).length, 1);
+    assert.ok(s.urls.includes('/api/v1/brain/access?limit=50'));
+    const r = s.$('brain-access-list').querySelectorAll('li.brain-line');
+    assert.equal(r.length, 8);
+    assert.equal(r[0]!.querySelector('.brain-line-note')!.textContent, 'Notes/n0.md');
+    assert.equal(r[7]!.querySelector('.brain-line-note')!.textContent, 'Notes/n7.md');
+    for (const row of r) assert.equal(row.children.length, 4);
+    assert.match(r[0]!.querySelector('.brain-line-t')!.textContent, /^\d\d:\d\d:\d\d$/);
+    assert.equal(r[0]!.querySelector('.brain-line-who')!.textContent, 'Developer #7');
+    assert.equal(r[0]!.querySelector('.brain-line-who')!.getAttribute('title'), 'Developer #7');
+    assert.equal(r[0]!.querySelector('.brain-line-op')!.textContent, 'READ');
+    assert.equal(r[0]!.querySelector('.brain-line-note')!.getAttribute('title'), 'Notes/n0.md');
+    assert.equal(s.$('brain-count').textContent, '8 von 50');
   });
 
-  it('filters on the loaded rows without a request', async () => {
+  it('has no chips, no search field, no day labels', async () => {
     const s = setup();
     await run(s.ctx, 'loadBrain()');
-    const before = s.urls.length;
-    chip(s, 'Developer').click();
-    assert.equal(rows(s).length, 1);
-    assert.equal(s.$('brain-count').textContent, '1 von 4');
-    assert.deepEqual(chips(s).map((c) => c.getAttribute('aria-pressed')).filter((v) => v === 'true').length, 1);
-    assert.equal(chip(s, 'Developer').getAttribute('aria-pressed'), 'true');
-    chip(s, 'Developer').click();
-    assert.equal(chip(s, 'Developer').getAttribute('aria-pressed'), 'true');
-    chip(s, 'Symphony').click();
-    assert.equal(rows(s).length, 1);
-    assert.equal(rows(s)[0]!.querySelector('.brain-name')!.textContent, 'x.md');
-    chip(s, 'Alle').click();
-    assert.equal(rows(s).length, 4);
-    assert.equal(s.urls.length, before);
-    assert.ok(s.urls.every((u) => !u.includes('role=') && !u.includes('q=')));
-  });
-
-  it('searches path and purpose case-insensitively and keeps filter and search on reload', async () => {
-    const s = setup();
-    await run(s.ctx, 'brainBind(document.getElementById("brain-q")); loadBrain()');
-    const input = s.$('brain-q');
-    const before = s.urls.length;
-    input.value = 'KONTEXT';
-    input.dispatch('input');
-    assert.equal(rows(s).length, 1);
-    input.value = 'notes/a';
-    input.dispatch('input');
-    assert.equal(rows(s).length, 1);
-    assert.equal(s.urls.length, before);
-    chip(s, 'Developer').click();
-    await run(s.ctx, 'loadBrain()');
-    assert.equal(rows(s).length, 1);
-    assert.equal(chip(s, 'Developer').getAttribute('aria-pressed'), 'true');
-  });
-
-  it('has a labelled search field', async () => {
-    const s = setup();
-    const input = s.$('brain-q');
-    assert.equal(input.getAttribute('type'), 'search');
-    assert.equal(input.getAttribute('placeholder'), 'Notiz oder Zweck suchen');
-    const label = s.root.querySelector('label.brain-search')!;
-    assert.equal(label.querySelector('span.sr')!.textContent, 'Zugriffe durchsuchen');
-    assert.ok(label.querySelector('svg'));
+    assert.equal(s.root.querySelector('#brain-q'), null);
+    assert.equal(s.root.querySelector('#brain-roles'), null);
+    assert.equal(s.root.querySelector('label.brain-search'), null);
+    assert.equal(s.$('brain-access').querySelectorAll('button.ui-fchip').length, 0);
+    assert.equal(s.$('brain-access').querySelectorAll('.brain-day').length, 0);
   });
 
   it('colours the operations', async () => {
     const mk = (op: string, extra = {}) => ({ at: '2026-10-31T11:00:00Z', role: 'developer', op, path_or_query: 'a.md', purpose: 'p', result: 'ok', ...extra });
     const s = withRows([mk('read'), mk('write'), mk('append'), mk('search'), mk('list'), mk('write', { result: 'rejected' })]);
     await run(s.ctx, 'loadBrain()');
-    const ops = s.$('brain-access-list').querySelectorAll('.brain-op');
+    const ops = s.$('brain-access-list').querySelectorAll('.brain-line-op');
     assert.deepEqual(ops.map((o) => [o.textContent, o.style.color]), [
       ['READ', '#7dd3fc'], ['WRITE', '#fbbf24'], ['APPEND', '#fbbf24'], ['SEARCH', '#c4b5fd'], ['LIST', '#94a3b8'], ['ABGEWIESEN', '#f87171'],
     ]);
   });
 
-  it('renders three columns with role, issue, folder and purpose', async () => {
-    const mk = (path: string, extra = {}) => ({ at: '2026-10-31T11:00:00Z', role: 'developer', issue: 'acme/app#331', op: 'read', path_or_query: path, purpose: 'Grund', result: 'ok', ...extra });
-    const s = withRows([mk('Notes/a.md'), mk('zebra', { op: 'search' }), mk('Inbox/x.md'), mk('Issues/acme-app/12.md'), mk('Lessons/a.md', { purpose: '   ' })]);
-    await run(s.ctx, 'loadBrain()');
-    const r = rows(s);
-    assert.equal(r[0]!.children.length, 3);
-    assert.equal(r[0]!.querySelector('.brain-role')!.textContent, 'Developer #331');
-    assert.ok(r[0]!.querySelector('.brain-role .ui-dot'));
-    assert.equal(r[0]!.querySelector('.brain-name')!.textContent, 'a.md');
-    assert.equal(r[0]!.querySelector('.brain-name')!.getAttribute('title'), 'Notes/a.md');
-    assert.equal(r[0]!.querySelector('.brain-folder')!.textContent, 'Notes/');
-    assert.equal(r[0]!.querySelector('.brain-purpose')!.textContent, 'Grund');
-    assert.match(r[0]!.querySelector('.brain-time')!.textContent, /^\d\d:\d\d:\d\d$/);
-    assert.equal(r[1]!.querySelector('.brain-name')!.textContent, '„zebra“');
-    assert.equal(r[1]!.querySelector('.brain-folder')!.textContent, 'Suche');
-    assert.equal(r[2]!.querySelector('.brain-folder')!.textContent, 'Inbox/ · Kandidat');
-    assert.equal(r[3]!.querySelector('.brain-folder')!.textContent, 'Issues/acme-app/ · approved');
-    const missing = r[4]!.querySelector('.brain-nopurpose')!;
-    assert.equal(missing.textContent, 'Zweck fehlt');
-    assert.equal(r[0]!.querySelector('.brain-nopurpose'), null);
-  });
-
-  it('groups by day with Heute, Gestern and a plain date', async () => {
-    const mk = (ms: number) => ({ at: new Date(ms).toISOString(), role: 'developer', op: 'read', path_or_query: 'a.md', purpose: 'p', result: 'ok' });
-    const s = withRows([mk(NOW - 3600e3), mk(NOW - 24 * 3600e3), mk(NOW - 72 * 3600e3)]);
-    await run(s.ctx, 'loadBrain()');
-    assert.deepEqual(s.$('brain-access-list').querySelectorAll('.brain-day').map((e) => e.textContent), [
-      'Heute · ' + dayText(NOW), 'Gestern · ' + dayText(NOW - 24 * 3600e3), dayText(NOW - 72 * 3600e3),
+  it('shows the quoted query for a search and the role name without issue', async () => {
+    const s = withRows([
+      { at: '2026-10-31T11:00:00Z', role: 'developer', op: 'search', path_or_query: 'zebra', result: 'ok' },
+      { at: '2026-10-31T11:00:00Z', role: 'developer', issue: 'acme/app#331', op: 'read', path_or_query: 'Notes/a.md', result: 'rejected', reason: 'window' },
     ]);
+    await run(s.ctx, 'loadBrain()');
+    const r = s.$('brain-access-list').querySelectorAll('li.brain-line');
+    assert.equal(r[0]!.querySelector('.brain-line-note')!.textContent, '„zebra“');
+    assert.equal(r[0]!.querySelector('.brain-line-who')!.textContent, 'Developer');
+    assert.equal(r[1]!.querySelector('.brain-line-who')!.textContent, 'Developer #331');
+    assert.equal(r[1]!.querySelector('.brain-line-op')!.getAttribute('title'), 'window');
   });
 
-  it('shows the empty states', async () => {
+  it('shows one empty line and 0 von 0', async () => {
     const s = withRows([]);
     await run(s.ctx, 'loadBrain()');
-    assert.equal(s.$('brain-access-list').querySelector('.brain-empty')!.textContent, 'Noch keine Brain-Zugriffe heute');
+    const empty = s.$('brain-access-list').querySelectorAll('.brain-empty');
+    assert.equal(empty.length, 1);
+    assert.equal(empty[0]!.textContent, 'Noch keine Zugriffe');
+    assert.equal(s.$('brain-access-list').querySelectorAll('li').length, 0);
     assert.equal(s.$('brain-count').textContent, '0 von 0');
-    const t = setup();
-    await run(t.ctx, 'brainBind(document.getElementById("brain-q")); loadBrain()');
-    t.$('brain-q').value = 'zzz';
-    t.$('brain-q').dispatch('input');
-    assert.equal(t.$('brain-access-list').querySelector('.brain-empty')!.textContent, 'Keine Zugriffe für diesen Filter');
+  });
+
+  it('counts n von n below 8 entries', async () => {
+    const s = setup();
+    await run(s.ctx, 'loadBrain()');
+    assert.equal(s.$('brain-count').textContent, '4 von 4');
+  });
+
+  it('renders agent texts as text, never as markup', async () => {
+    const s = withRows([{ at: '2026-10-31T11:00:00Z', role: 'developer', op: 'read', path_or_query: 'Notes/<img src=x>.md', result: 'ok' }]);
+    await run(s.ctx, 'loadBrain()');
+    assert.equal(s.$('brain-access-list').querySelectorAll('img').length, 0);
+    assert.equal(s.$('brain-access-list').querySelector('.brain-line-note')!.textContent, 'Notes/<img src=x>.md');
+  });
+
+  it('links to the full list on the Brain page', () => {
+    const a = parseHtml(BRAIN_PANELS_HTML).querySelector('#brain-access .section-head a')!;
+    assert.equal(a.getAttribute('href'), '/brain#zugriffe');
+    assert.equal(a.textContent, 'Alle auf der Brain-Seite →');
+  });
+
+  it('refreshes the masonry layout only after the rows are rendered', async () => {
+    const s = setup();
+    run(s.ctx, `var seen = []; function brainOnVisibility() { seen.push(document.querySelectorAll('#brain-access-list li.brain-line').length); }`);
+    await run(s.ctx, 'loadBrain()');
+    const seen = run(s.ctx, 'seen') as number[];
+    assert.equal(seen[seen.length - 1], 4);
+    assert.equal(s.$('brain-access').hidden, false);
   });
 
   it('keeps the result of the newer load when an older answer arrives late', async () => {
@@ -229,7 +207,7 @@ describe('Brain-Zugriffe', () => {
     await run(s.ctx, 'loadBrain()');
     release();
     await first;
-    assert.equal(rows(s).length, 1);
+    assert.equal(s.$('brain-access-list').querySelectorAll('li.brain-line').length, 1);
   });
 });
 
@@ -267,7 +245,7 @@ describe('overview integration', () => {
     });
     await settle();
     assert.equal(page.$('brain-panel').hidden, false);
-    assert.equal(page.$('brain-access-list').querySelectorAll('li.row').length, 4);
+    assert.equal(page.$('brain-access-list').querySelectorAll('li.brain-line').length, 4);
     const before = page.fetches.length;
     const tick = page.intervals.find((i) => i.ms === 30000 && i.fn.name === 'loadBrain');
     assert.ok(tick, 'an interval of 30 s reloads the Brain');
