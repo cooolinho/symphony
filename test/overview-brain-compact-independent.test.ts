@@ -146,3 +146,25 @@ describe('Brain page stays unchanged (E5-2)', () => {
     for (const id of ['zugriffe-roles', 'zugriffe-q', 'zugriffe-list', 'zugriffe-count']) assert.ok(root.querySelector(`#${id}`), id);
   });
 });
+
+describe('role column keeps the issue number (E5-2, review finding R1)', () => {
+  it('the longest realistic role "test-engineer #16" is in the text and in the title of the role cell', async () => {
+    const page = await overview([entry(0, { role: 'test-engineer', issue: 'acme/app#16' }), entry(1, { role: 'test-engineer', issue: 'acme/app#1234' })]);
+    const rows = lines(page);
+    for (const [i, want] of [[0, 'test-engineer #16'], [1, 'test-engineer #1234']] as const) {
+      const who = rows[i]!.children.find((c) => c.className.includes('who'));
+      assert.ok(who, 'role cell found');
+      assert.equal(who!.textContent.trim(), want);
+      assert.equal(who!.getAttribute('title'), want, 'full role and issue as hover text');
+    }
+  });
+
+  it('the role column is at least 140 px wide, so the longest role fits without ellipsis', () => {
+    const m = /\.brain-line\s*\{[^}]*grid-template-columns:\s*([^;]+);/.exec(BRAIN_CSS);
+    assert.ok(m, 'grid rule');
+    const cols = m![1]!.trim().split(/\s+(?![^(]*\))/);
+    assert.equal(cols.length, 4);
+    const px = /^(\d+)px$/.exec(cols[1]!);
+    assert.ok(px ? Number(px[1]) >= 140 : /max-content|auto/.test(cols[1]!), `role column: ${cols[1]}`);
+  });
+});
