@@ -227,3 +227,41 @@ describe('E3-3 QA: unchanged parts', () => {
     assert.ok(size('masonry-e3-3-system-kpi-1920-kpi.png').h <= 230 * 2, 'KPI card at most ~200 px (+ tolerance, maybe 2x scale)');
   });
 });
+
+describe('E3-3 QA: KPI labels stay readable (review finding R1)', () => {
+  it('every KPI tile carries label and subtitle as full-text tooltip', () => {
+    const s = stateWith(2, 4);
+    s.issues = [rowFor('1', 2), rowFor('2', 1)];
+    const t = kpiTiles(renderPage(DASHBOARD_HTML, s));
+    assert.equal(t.length, 8);
+    for (const tile of t) {
+      const label = tile.byClass('label')[0].textContent.trim();
+      const sub = tile.byClass('sub')[0].textContent.trim();
+      const title = tile.getAttribute('title');
+      assert.ok(title, `tile ${label} has a title`);
+      assert.ok(title.includes(label), `title of ${label} names the label: ${title}`);
+      assert.ok(title.includes(sub), `title of ${label} names the subtitle: ${title}`);
+    }
+    assert.equal(t[7].getAttribute('title'), 'Runden · Review-Runden');
+  });
+
+  it('the tooltip also exists for the empty state (no rows, no counts)', () => {
+    const s = stateWith(0, 4);
+    s.issues = [];
+    s.blocked = [];
+    const t = kpiTiles(renderPage(DASHBOARD_HTML, s));
+    assert.ok(t[7].getAttribute('title')?.startsWith('Runden'));
+  });
+
+  it('CSS: KPI labels and subtitles are not cut with an ellipsis (only #stats-tiles scoped rules)', () => {
+    const rules = [...DASHBOARD_HTML.matchAll(/#stats-tiles[^{}]*\{([^}]*)\}/g)].map((m) => m[0]);
+    assert.ok(rules.length > 0);
+    for (const r of rules) assert.doesNotMatch(r, /text-overflow:\s*ellipsis/, `no ellipsis in: ${r}`);
+    const sub = rules.find((r) => /#stats-tiles \.stat \.sub/.test(r) && /overflow-wrap|white-space:\s*normal|word-break/.test(r));
+    assert.ok(sub, 'the subtitle may wrap instead of being cut');
+  });
+
+  it('the page script keeps the KPI tooltip free of the system card ellipsis rule (tile labels not hidden)', () => {
+    assert.doesNotMatch(DASHBOARD_HTML, /#stats-tiles \.stat \.label[^{}]*\{[^}]*overflow:\s*hidden/);
+  });
+});
