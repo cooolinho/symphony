@@ -27,8 +27,6 @@ import { Logger } from '../src/log.ts';
 import { SystemCollector } from '../src/system/metrics.ts';
 import { Orchestrator } from '../src/orchestrator/orchestrator.ts';
 import { FakeRunner, FakeTracker, ManualTimers, StaticWorkflow, baseFront, makeIssue, makeWorkflow, inlineScripts, reindentScripts, renderPage, tempDir, until } from './helpers.ts';
-/** Recent day: the brain access log prunes lines older than the retention at startup. */
-const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 /** Raw request so tests can set the Host header freely. */
 function request(

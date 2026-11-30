@@ -14,8 +14,6 @@ import { Logger } from '../src/log.ts';
 import { Orchestrator } from '../src/orchestrator/orchestrator.ts';
 import type { AgentToolContext } from '../src/tracker/types.ts';
 import { FakeRunner, FakeTracker, ManualTimers, StaticWorkflow, baseFront, makeIssue, makeWorkflow, tempDir } from './helpers.ts';
-/** Recent day: the brain access log prunes lines older than the retention at startup. */
-const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 // Independent acceptance tests for E7-6b (#367): access / clashes API, approve / reject / revert of candidates.
 // Everything goes through the HTTP surface with a temporary vault, as in production.
