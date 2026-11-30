@@ -1,6 +1,6 @@
 /**
- * The Brain access list shared by the overview card ("Brain-Zugriffe") and the Brain page (section "Zugriffe"):
- * role filter chips, a search over path and purpose, day labels and three-column rows. Filter and search work on
+ * The Brain access helpers shared by the overview card ("Brain-Zugriffe", compact one-line rows via
+ * `brainCompactRow`) and the Brain page (section "Zugriffe", `brainAccessView`): role filter chips, a search over path and purpose, day labels and three-column rows. Filter and search work on
  * the loaded rows (no request). The JS needs only BASE_JS (el, uiDot, filterChip, filterGroup, patchChildren,
  * pad2, uiOwn, UI_ROLE_*). Element ids are parameters of `brainAccessView(ids)`; the filter state lives in its closure.
  */
@@ -24,6 +24,18 @@ export const BRAIN_ACCESS_CSS = `
   .brain-folder { font-size: 12px; color: var(--fg-3, var(--muted)); }
   .brain-purpose { font-size: 12.5px; font-style: italic; color: var(--fg-2, var(--text-2)); }
   .brain-purpose.brain-nopurpose { color: ${TEXT.fgFaint}; }
+  .brain-lines { list-style: none; margin: 0; padding: 0; }
+  .brain-line { display: grid; grid-template-columns: 62px 104px 72px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 2px; border-top: 1px solid rgba(255, 255, 255, .06); font-size: 12.5px; line-height: 18px; }
+  .brain-line:first-child { border-top: 0; }
+  .brain-line > * { min-width: 0; }
+  .brain-line-t { font: 12px var(--mono); color: var(--fg-3, var(--muted)); }
+  .brain-line-who, .brain-line-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brain-line-op { font: 600 10.5px var(--mono); letter-spacing: .08em; }
+  .brain-line-note { color: var(--fg-2, var(--text-2)); }
+  @media (max-width: 640px) {
+    .brain-line { grid-template-columns: 62px minmax(0, 1fr) auto; }
+    .brain-line-note { grid-column: 1 / -1; padding-left: 70px; }
+  }
   .brain-empty { padding: 14px 0; font-size: 12.5px; color: var(--fg-3, var(--muted)); }
 `;
 
@@ -100,13 +112,40 @@ export const BRAIN_ACCESS_JS = `
     return text;
   }
 
+  function brainIssue(e) {
+    const issue = typeof e.issue === 'string' ? e.issue.slice(e.issue.lastIndexOf('#')) : '';
+    return issue.startsWith('#') ? issue : '';
+  }
+
+  function brainNoteText(e) {
+    const path = typeof e.path_or_query === 'string' ? e.path_or_query : '';
+    if (e.op === 'search') return '„' + path + '“';
+    return path || '—';
+  }
+
+  function brainCompactRow(e) {
+    const li = el('li', null, 'row brain-line');
+    const issue = brainIssue(e);
+    const who = el('span', brainRoleName(e.role) + (issue ? ' ' + issue : ''), 'brain-line-who');
+    who.style.color = brainRoleColor(e.role);
+    const op = brainOp(e);
+    const opEl = el('span', op.label, 'brain-line-op');
+    opEl.style.color = op.color;
+    if (e.reason) opEl.setAttribute('title', String(e.reason));
+    const note = brainNoteText(e);
+    const noteEl = el('span', note, 'brain-line-note');
+    noteEl.setAttribute('title', note);
+    li.append(el('span', brainClock(e.at), 'brain-line-t'), who, opEl, noteEl);
+    return li;
+  }
+
   function brainRow(e) {
     const li = el('li', null, 'row brain-acc');
     const who = el('div', null, 'brain-who');
     const role = el('span', null, 'brain-role');
-    const issue = typeof e.issue === 'string' ? e.issue.slice(e.issue.lastIndexOf('#')) : '';
+    const issue = brainIssue(e);
     role.style.color = brainRoleColor(e.role);
-    role.append(uiDot(brainRoleColor(e.role)), el('span', brainRoleName(e.role) + (issue.startsWith('#') ? ' ' + issue : '')));
+    role.append(uiDot(brainRoleColor(e.role)), el('span', brainRoleName(e.role) + (issue ? ' ' + issue : '')));
     const op = brainOp(e);
     const opEl = el('span', op.label, 'brain-op');
     opEl.style.color = op.color;

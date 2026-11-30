@@ -37,8 +37,6 @@ function setup(data: { vitals?: unknown; access?: Row[]; clashes?: unknown } = {
   return { ctx, $, root };
 }
 const list = (s: ReturnType<typeof setup>) => s.$('brain-access-list');
-const chipEls = (s: ReturnType<typeof setup>) => s.$('brain-roles').querySelectorAll('button');
-const dot = (b: FakeElement) => String(b.querySelector('.ui-dot')?.style.background ?? '');
 
 /** Declarations of the CSS rule whose selector list contains `sel`, whitespace-normalised. */
 function rule(css: string, sel: string): string {
@@ -194,191 +192,48 @@ describe('Brain-Vitals: Kacheln, Button, Fußzeile', () => {
   });
 });
 
-describe('Brain-Zugriffe: Chips, Suche, Zeilen', () => {
-  it('chips: Alle (--fg dot) first, profile roles without Docs with their colour dot, Symphony (#94a3b8) last', async () => {
-    const s = setup({ access: [mk({ role: 'developer' }), mk({ role: 'docs' }), mk({ role: null }), mk({ role: 'tester' })] });
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'analyst' }, { name: 'developer' }, { name: 'docs' }, { name: 'tester' }] } })`);
-    await run(s.ctx, 'loadBrain()');
-    const chips = chipEls(s);
-    const labels = chips.map((c) => c.textContent);
-    assert.equal(labels[0], 'Alle');
-    assert.equal(labels.at(-1), 'Symphony');
-    assert.ok(!labels.some((l) => /docs/i.test(l)));
-    assert.deepEqual(labels.slice(1, 4), ['Analyst', 'Developer', 'Tester']);
-    assert.equal(dot(chips[0]!)?.toLowerCase(), '#e8eef9');
-    assert.equal(dot(chips[1]!)?.toLowerCase(), '#38bdf8');
-    assert.equal(dot(chips[2]!)?.toLowerCase(), '#34d399');
-    assert.equal(dot(chips.at(-1)!)?.toLowerCase(), '#94a3b8');
-    assert.equal(chips.filter((c) => c.getAttribute('aria-pressed') === 'true').length, 1);
-    const group = s.$('brain-roles').querySelector('[role=group]')!;
-    assert.equal(group.getAttribute('aria-label'), 'Nach Rolle filtern');
-  });
-  it('exactly one chip stays pressed after every click, including clicking the pressed chip again', async () => {
-    const s = setup({ access: [mk({ role: 'developer' }), mk({ role: 'tester' })] });
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'developer' }, { name: 'tester' }] } })`);
-    await run(s.ctx, 'loadBrain()');
-    const pressedN = () => chipEls(s).filter((c) => c.getAttribute('aria-pressed') === 'true').length;
-    for (const label of ['Developer', 'Developer', 'Tester', 'Symphony', 'Alle', 'Alle']) {
-      chipEls(s).find((c) => c.textContent === label)!.click();
-      assert.equal(pressedN(), 1, label);
-      assert.equal(chipEls(s).find((c) => c.textContent === label)!.getAttribute('aria-pressed'), 'true', label);
+describe('Brain-Zugriffe: kompakte Zeilen', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => mk({ at: new Date(NOW - i * 60000).toISOString(), path_or_query: `Notes/n${i}.md` }));
+  it('compact line CSS: four columns, one-line height, ellipsis, no overflow on 390 px', () => {
+    const r = rule(BRAIN_CSS, '.brain-line');
+    hasDecl(r, 'grid-template-columns: 62px 104px 72px minmax(0,1fr)');
+    hasDecl(r, 'padding: 5px 2px');
+    hasDecl(r, 'line-height: 18px');
+    hasDecl(rule(BRAIN_CSS, '.brain-line > *'), 'min-width: 0');
+    for (const sel of ['.brain-line-who', '.brain-line-note']) {
+      hasDecl(rule(BRAIN_CSS, sel), 'text-overflow: ellipsis');
+      hasDecl(rule(BRAIN_CSS, sel), 'white-space: nowrap');
     }
+    assert.match(BRAIN_CSS.replace(/\s+/g, ' '), /@media \(max-width: 640px\) \{[^@]*\.brain-line-note \{ grid-column: 1 \/ -1/);
+    hasDecl(rule(BRAIN_CSS, '.brain-all'), 'white-space: nowrap');
   });
-  it('role filter works on loaded rows; the count shows "<gezeigt> von <geladen>"', async () => {
-    const s = setup({ access: [mk({ role: 'developer' }), mk({ role: 'developer' }), mk({ role: 'tester' })] });
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'developer' }, { name: 'tester' }] } })`);
+  it('the card has title, counter and the link in the head; no chips, search or day labels', async () => {
+    const s = setup({ access: many(50) });
     await run(s.ctx, 'loadBrain()');
-    assert.equal(s.$('brain-count').textContent, '3 von 3');
-    chipEls(s).find((c) => c.textContent === 'Tester')!.click();
-    assert.equal(list(s).querySelectorAll('li.row').length, 1);
-    assert.equal(s.$('brain-count').textContent, '1 von 3');
+    assert.equal(s.$('brain-access-title').textContent.replace(/\s+/g, ' ').trim(), 'Brain-Zugriffe 8 von 50');
+    const a = s.root.querySelector('#brain-access .section-head a')!;
+    assert.equal(a.getAttribute('href'), '/brain#zugriffe');
+    assert.equal(a.textContent, 'Alle auf der Brain-Seite →');
+    for (const sel of ['#brain-q', '#brain-roles', 'label.brain-search', '.brain-day', 'button.ui-fchip']) assert.equal(s.root.querySelector(sel), null, sel);
+    assert.equal(list(s).querySelectorAll('li.brain-line').length, 8);
   });
-  it('role and search combine', async () => {
-    const s = setup({ access: [mk({ role: 'developer', path_or_query: 'Notes/alpha.md' }), mk({ role: 'tester', path_or_query: 'Notes/alpha2.md' }), mk({ role: 'developer', path_or_query: 'Notes/beta.md' })] });
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'developer' }, { name: 'tester' }] } })`);
-    await run(s.ctx, 'brainBind(document.getElementById("brain-q")); loadBrain()');
-    chipEls(s).find((c) => c.textContent === 'Developer')!.click();
-    s.$('brain-q').value = 'ALPHA';
-    s.$('brain-q').dispatch('input');
-    assert.equal(list(s).querySelectorAll('li.row').length, 1);
-    assert.equal(s.$('brain-count').textContent, '1 von 3');
-  });
-  it('search matches path substring and purpose, ignores case, trims whitespace', async () => {
-    const s = setup({ access: [mk({ path_or_query: 'Lessons/Gradle-Tipps.md', purpose: 'Build' }), mk({ path_or_query: 'x.md', purpose: 'Über Docker' }), mk({ path_or_query: 'y.md', purpose: '' })] });
-    await run(s.ctx, 'brainBind(document.getElementById("brain-q")); loadBrain()');
-    const q = (v: string) => { s.$('brain-q').value = v; s.$('brain-q').dispatch('input'); return list(s).querySelectorAll('li.row').length; };
-    assert.equal(q('gradle'), 1);
-    assert.equal(q('TIPPS.MD'), 1);
-    assert.equal(q('dock'), 1);
-    assert.equal(q('  docker  '), 1);
-    assert.equal(q('.md'), 3);
-    assert.equal(q(''), 3);
-    assert.equal(q('nichts'), 0);
-  });
-  it('search field markup: label wrapping a 16px icon, .sr text, search input with placeholder', () => {
-    const root = parseHtml(BRAIN_PANELS_HTML);
-    const label = root.querySelector('label')!;
-    assert.ok(label);
-    const input = label.querySelector('input')!;
-    assert.equal(input.getAttribute('type'), 'search');
-    assert.equal(input.getAttribute('placeholder'), 'Notiz oder Zweck suchen');
-    assert.equal(label.querySelector('.sr')!.textContent, 'Zugriffe durchsuchen');
-    const svg = label.querySelector('svg')!;
-    assert.equal(svg.getAttribute('width'), '16');
-    assert.equal(svg.getAttribute('height'), '16');
-    // label is connected to the input (nesting or for/id)
-    assert.ok(label.querySelector('input') || label.getAttribute('for') === input.getAttribute('id'));
-  });
-  it('the access panel has the title "Brain-Zugriffe" and the count in its head', () => {
-    const root = parseHtml(BRAIN_PANELS_HTML);
-    const head = root.querySelector('#brain-access .section-head')!;
-    assert.equal(head.querySelector('h2')!.textContent, 'Brain-Zugriffe');
-    assert.ok(head.querySelector('#brain-count'));
-    assert.ok(!root.querySelector('#brain-panel')!.querySelector('input'));
-  });
-  it('day label "Heute · <Wochentag, d. Monat>" in de-DE and .lbl class', async () => {
-    const s = setup({ access: [mk()] });
+  it('row: time | role #issue | operation | note with the full text in title', async () => {
+    const s = setup({ access: [mk(), mk({ op: 'search', path_or_query: 'zebra' }), mk({ role: 'architect', issue: undefined })] });
     await run(s.ctx, 'loadBrain()');
-    const lbl = list(s).querySelector('.lbl')!;
-    assert.equal(lbl.textContent, 'Heute · ' + new Date(NOW).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }));
-    assert.match(lbl.textContent, /^Heute · \p{L}+, \d{1,2}\. \p{L}+$/u);
+    const r = list(s).querySelectorAll('li.brain-line');
+    assert.match(r[0]!.querySelector('.brain-line-t')!.textContent, /^\d\d:\d\d:\d\d$/);
+    assert.equal(r[0]!.querySelector('.brain-line-who')!.textContent, 'Developer #331');
+    assert.equal(r[0]!.querySelector('.brain-line-op')!.textContent, 'READ');
+    assert.equal(r[0]!.querySelector('.brain-line-note')!.getAttribute('title'), 'Notes/a.md');
+    assert.equal(r[1]!.querySelector('.brain-line-note')!.textContent, '„zebra“');
+    assert.equal(r[2]!.querySelector('.brain-line-who')!.textContent, 'Architect');
   });
-  it('rows of other days get their own label, newest day first, rows in the matching group', async () => {
-    const day = 24 * 3600e3;
-    const s = setup({ access: [mk({ at: new Date(NOW - 1000).toISOString() }), mk({ at: new Date(NOW - day).toISOString() }), mk({ at: new Date(NOW - 5 * day).toISOString() })] });
+  it('empty state is one line "Noch keine Zugriffe"', async () => {
+    const s = setup({ access: [] });
     await run(s.ctx, 'loadBrain()');
-    const labels = list(s).querySelectorAll('.lbl').map((e) => e.textContent);
-    assert.equal(labels.length, 3);
-    assert.ok(labels[0]!.startsWith('Heute · '));
-    assert.ok(labels[1]!.startsWith('Gestern · '));
-    assert.ok(!/^(Heute|Gestern)/.test(labels[2]!));
-    assert.equal(list(s).querySelectorAll('li.row').length, 3);
-  });
-  it('only yesterday rows: Gestern label is shown (and the empty-today state may appear)', async () => {
-    const s = setup({ access: [mk({ at: new Date(NOW - 24 * 3600e3).toISOString() })] });
-    await run(s.ctx, 'loadBrain()');
-    assert.ok(list(s).querySelectorAll('.lbl').some((e) => e.textContent.startsWith('Gestern · ')));
-    assert.equal(list(s).querySelectorAll('li.row').length, 1);
-  });
-  it('row: three columns time | role+issue+op | note+folder+purpose', async () => {
-    const s = setup({ access: [mk({ role: 'developer', issue: 'acme/app#331', op: 'write', path_or_query: 'Lessons/x/y.md', purpose: 'Weil' })] });
-    await run(s.ctx, 'loadBrain()');
-    const row = list(s).querySelector('li.row')!;
-    assert.equal(row.children.length, 3);
-    const [time, who, note] = row.children as [FakeElement, FakeElement, FakeElement];
-    assert.match(time.textContent, /^\d\d:\d\d:\d\d$/);
-    assert.equal(who.querySelector('.brain-role')!.textContent, 'Developer #331');
-    assert.equal(String(who.querySelector('.brain-role')!.style.color).toLowerCase(), '#34d399');
-    assert.equal(dot(who.querySelector('.brain-role')!)?.toLowerCase(), '#34d399');
-    assert.equal(who.querySelector('.brain-op')!.textContent, 'WRITE');
-    assert.equal(note.querySelector('.brain-name')!.textContent, 'y.md');
-    assert.equal(note.querySelector('.brain-folder')!.textContent, 'Lessons/x/');
-    const order = note.children.map((c) => c.className.split(' ')[0]);
-    assert.deepEqual(order, ['brain-name', 'brain-folder', 'brain-purpose']);
-    assert.equal(note.querySelector('.brain-purpose')!.textContent, 'Weil');
-  });
-  it('role without issue shows just the role name', async () => {
-    const s = setup({ access: [mk({ issue: null })] });
-    await run(s.ctx, 'loadBrain()');
-    assert.equal(list(s).querySelector('.brain-role')!.textContent, 'Developer');
-  });
-  it('operation colours: READ sky, WRITE amber, SEARCH violet, ABGEWIESEN red, LIST grey, APPEND amber', async () => {
-    const ops = ['read', 'write', 'search', 'list', 'append'].map((op) => mk({ op }));
-    const s = setup({ access: [...ops, mk({ op: 'write', result: 'rejected', reason: 'window' })] });
-    await run(s.ctx, 'loadBrain()');
-    const got = Object.fromEntries(list(s).querySelectorAll('.brain-op').map((o) => [o.textContent, String(o.style.color).toLowerCase()]));
-    assert.equal(got.READ, '#7dd3fc');
-    assert.equal(got.WRITE, '#fbbf24');
-    assert.equal(got.APPEND, '#fbbf24');
-    assert.equal(got.SEARCH, '#c4b5fd');
-    assert.equal(got.LIST, '#94a3b8');
-    assert.match(got.ABGEWIESEN!, /^#(f87171|ef4444|fca5a5|f43f5e)$/);
-  });
-  it('folder: path folder, "Suche" for search, "Inbox/ · Kandidat", "Issues/<repo>/ · approved"', async () => {
-    const s = setup({ access: [
-      mk({ path_or_query: 'Notes/deep/a.md' }),
-      mk({ op: 'search', path_or_query: 'needle' }),
-      mk({ path_or_query: 'Inbox/c.md' }),
-      mk({ path_or_query: 'Issues/acme-app/7.md' }),
-    ] });
-    await run(s.ctx, 'loadBrain()');
-    assert.deepEqual(list(s).querySelectorAll('.brain-folder').map((e) => e.textContent), ['Notes/deep/', 'Suche', 'Inbox/ · Kandidat', 'Issues/acme-app/ · approved']);
-  });
-  it('SEARCH note shows the quoted query', async () => {
-    const s = setup({ access: [mk({ op: 'search', path_or_query: 'needle' })] });
-    await run(s.ctx, 'loadBrain()');
-    assert.ok(list(s).querySelector('.brain-name')!.textContent.startsWith('„needle“'));
-  });
-  it('missing purpose (empty, whitespace, missing) shows "Zweck fehlt", others keep their text', async () => {
-    const s = setup({ access: [mk({ purpose: '' }), mk({ purpose: '  ' }), mk({ purpose: undefined }), mk({ purpose: 'echt' })] });
-    await run(s.ctx, 'loadBrain()');
-    assert.deepEqual(list(s).querySelectorAll('.brain-purpose').map((e) => e.textContent), ['Zweck fehlt', 'Zweck fehlt', 'Zweck fehlt', 'echt']);
-    assert.equal(list(s).querySelectorAll('.brain-nopurpose').length, 3);
-  });
-  it('empty states: no accesses at all vs. no match for filter or search', async () => {
-    const empty = setup({ access: [] });
-    await run(empty.ctx, 'loadBrain()');
-    assert.ok(list(empty).textContent.includes('Noch keine Brain-Zugriffe heute'));
-    assert.ok(!list(empty).textContent.includes('Keine Zugriffe für diesen Filter'));
-    assert.equal(list(empty).querySelectorAll('li.row').length, 0);
-
-    const s = setup({ access: [mk({ role: 'developer' })] });
-    run(s.ctx, `brainSetProfile({ pipeline_config: { roles: [{ name: 'developer' }, { name: 'tester' }] } })`);
-    await run(s.ctx, 'brainBind(document.getElementById("brain-q")); loadBrain()');
-    chipEls(s).find((c) => c.textContent === 'Tester')!.click();
-    assert.ok(list(s).textContent.includes('Keine Zugriffe für diesen Filter'));
-    assert.ok(!list(s).textContent.includes('Noch keine Brain-Zugriffe heute'));
-    assert.equal(s.$('brain-count').textContent, '0 von 1');
-    chipEls(s).find((c) => c.textContent === 'Alle')!.click();
-    s.$('brain-q').value = 'zzzz';
-    s.$('brain-q').dispatch('input');
-    assert.ok(list(s).textContent.includes('Keine Zugriffe für diesen Filter'));
-  });
-  it('renders agent texts as text, never as markup', async () => {
-    const s = setup({ access: [mk({ path_or_query: 'Notes/<img src=x onerror=1>.md', purpose: '<script>x</script>', issue: 'a/b#<b>1' })] });
-    await run(s.ctx, 'loadBrain()');
-    assert.equal(list(s).querySelectorAll('img, script, b').length, 0);
-    assert.ok(list(s).textContent.includes('<script>x</script>'));
+    assert.equal(list(s).querySelectorAll('.brain-empty').length, 1);
+    assert.equal(list(s).querySelector('.brain-empty')!.textContent, 'Noch keine Zugriffe');
+    assert.equal(s.$('brain-count').textContent, '0 von 0');
   });
 });
 

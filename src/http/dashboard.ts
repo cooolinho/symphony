@@ -1247,7 +1247,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     setLive(true);
     renderHead(state, Date.now(), true);
     renderActivityLegend($('tool-activity-legend'), actRoles(state, activityData ? activityData.events : []));
-    brainSetProfile(state);
     renderRepositories(h);
     const gate = h.dispatch_gate;
     $('dispatch-gate').hidden = !gate;
@@ -1319,7 +1318,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   load();
   loadHistory();
   loadToolActivity();
-  brainBind($('brain-q'));
   loadBrain();
   loadSystem();
   loadBrainAlerts();
