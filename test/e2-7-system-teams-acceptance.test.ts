@@ -67,102 +67,105 @@ function state(running = 3, max = 4, queued = 2, api: unknown = { remaining: 400
 
 function build(sysData: unknown, st: unknown): FakeElement[] {
   sys.fixture = { sysData, st };
-  return Array.from(run(sys, 'systemCards(fixture.sysData, fixture.st, { slots: [10, 20], github: [5, 6] })'));
+  return Array.from(run(sys, 'systemCards(fixture.sysData, fixture.st)'));
 }
 const lab = (c: FakeElement) => c.byClass('syscard-label')[0]!.textContent;
 const val = (c: FakeElement) => c.byClass('mono')[0]!.textContent;
 const unit = (c: FakeElement) => c.byClass('syscard-unit')[0]?.textContent;
-const sub = (c: FakeElement) => c.byClass('syscard-sub')[0]?.textContent;
+const sub = (c: FakeElement) => c.getAttribute('title') ?? undefined;
 const dotColor = (c: FakeElement) => c.byClass('syscard-dot')[0]!.style.background;
 const barFill = (c: FakeElement) => c.byClass('ui-bar-fill')[0]?.style.background;
 const spark = (c: FakeElement) => c.find((e) => e.tagName === 'svg' && e.classList.contains('ui-spark'))[0];
 const card = (cards: FakeElement[], name: string) => cards.find((c) => lab(c) === name)!;
 
 describe('E2-7 System panel: head and grid', () => {
-  it('panel head shows host, container and process uptime right-aligned in 12.5 px --fg-3', () => {
+  it('panel head shows host and process uptime (container as tooltip) right-aligned in 12.5 px --fg-3', () => {
     assert.match(DASHBOARD_HTML, /\.sys-host \{[^}]*margin-left: auto;[^}]*font-size: 12\.5px;[^}]*color: var\(--fg-3\);/);
     const ctx = sysCtx();
     const node = new FakeElement('span');
     ctx.$ = () => node;
     ctx.sd = { ...system(), host: { hostname: 'devbox', container: 'symphony-1', uptime_seconds: 5 * 60 } };
     run(ctx, 'systemData = sd; renderSystemHost()');
-    assert.match(node.textContent, /^Host devbox · Container symphony-1 · seit .+/);
+    assert.match(node.textContent, /^devbox · seit .+/);
+    assert.equal(node.getAttribute('title'), 'Container symphony-1');
     ctx.sd = { ...system(), host: { hostname: 'devbox', container: null, uptime_seconds: 5 * 60 } };
     run(ctx, 'systemData = sd; renderSystemHost()');
-    assert.match(node.textContent, /^Host devbox · Container — · seit .+/);
+    assert.match(node.textContent, /^devbox · seit .+/);
+    assert.equal(node.getAttribute('title') ?? undefined, undefined);
     assert.ok(!/null|undefined|NaN/.test(node.textContent), node.textContent);
   });
 
-  it('grid is repeat(auto-fit, minmax(190px, 1fr)) with a 12px gap; .gi card padding 14px 14px 10px', () => {
-    assert.match(DASHBOARD_HTML, /\.syscards \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(190px, 1fr\)\);[^}]*gap: 12px;/);
-    assert.match(DASHBOARD_HTML, /\.syscard \{[^}]*padding: 14px 14px 10px;/);
+  it('grid is repeat(3, minmax(0, 1fr)) with an 8px gap; .gi card padding 9px 10px', () => {
+    assert.match(DASHBOARD_HTML, /\.syscards \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[^}]*gap: 8px;/);
+    assert.match(DASHBOARD_HTML, /\.syscard \{[^}]*padding: 9px 10px;/);
   });
 
-  it('card typography: label 13 px --fg-2, value mono 26 px/500 --fg-strong, unit mono 13 px --fg-3, text 12 px --fg-3', () => {
-    assert.match(DASHBOARD_HTML, /\.syscard-label \{[^}]*font-size: 13px;[^}]*color: var\(--fg-2\)/);
-    assert.match(DASHBOARD_HTML, /\.syscard-value \.mono \{[^}]*font: 500 26px var\(--mono\);[^}]*color: var\(--fg-strong\)/);
-    assert.match(DASHBOARD_HTML, /\.syscard-unit \{[^}]*font: 13px var\(--mono\);[^}]*color: var\(--fg-3\)/);
-    assert.match(DASHBOARD_HTML, /\.syscard-sub \{[^}]*font-size: 12px;[^}]*color: var\(--fg-3\)/);
+  it('card typography: label 12 px --fg-2, value mono 19 px/500 --fg-strong, unit mono 12 px --fg-3', () => {
+    assert.match(DASHBOARD_HTML, /\.syscard-label \{[^}]*font-size: 12px;[^}]*color: var\(--fg-2\)/);
+    assert.match(DASHBOARD_HTML, /\.syscard-value \.mono \{[^}]*font: 500 19px var\(--mono\);[^}]*color: var\(--fg-strong\)/);
+    assert.match(DASHBOARD_HTML, /\.syscard-unit \{[^}]*font: 12px var\(--mono\);[^}]*color: var\(--fg-3\)/);
+    assert.doesNotMatch(DASHBOARD_HTML, /\.syscard-sub|\.syscard \.ui-spark/);
   });
 
-  it('the cards are .gi and appear in the order CPU, RAM, Disk · State, Load, Agent-Slots, GitHub API', () => {
+  it('the cards are .gi and appear in the order CPU, RAM, Disk, Load, Slots, GitHub API', () => {
     const cards = build(system(), state());
-    assert.deepEqual(cards.map(lab), ['CPU', 'RAM', 'Disk · State', 'Load', 'Agent-Slots', 'GitHub API']);
+    assert.deepEqual(cards.map(lab), ['CPU', 'RAM', 'Disk', 'Load', 'Slots', 'GitHub API']);
     for (const c of cards) assert.ok(c.classList.contains('gi'));
   });
 
-  it('a second volume on another device adds "Disk · Workspaces"; the same device does not', () => {
+  it('a second volume on another device does not add a tile; Disk shows the fuller one', () => {
     const two = build(system({ disks: [
       { name: 'state', used: 168 * GB, total: 465 * GB, device: 1 }, { name: 'workspace', used: 100 * GB, total: 931 * GB, device: 2 },
     ] }), state());
-    assert.equal(two.length, 7);
-    assert.deepEqual(two.map(lab), ['CPU', 'RAM', 'Disk · State', 'Disk · Workspaces', 'Load', 'Agent-Slots', 'GitHub API']);
+    assert.equal(two.length, 6);
+    assert.equal(unit(card(two, 'Disk')), '/ 465 GB');
+    assert.match(sub(card(two, 'Disk'))!, /Workspaces 100 \/ 931 GB/);
     const same = build(system({ disks: [
       { name: 'state', used: 168 * GB, total: 465 * GB, device: 1 }, { name: 'workspace', used: 168 * GB, total: 465 * GB, device: 1 },
     ] }), state());
     assert.equal(same.length, 6);
   });
 
-  it('GPU card only when gpu is not null', () => {
+  it('a GPU adds no tile, its values are in the CPU tooltip', () => {
     assert.ok(!build(system({ gpu: null }), state()).some((c) => lab(c) === 'GPU'));
     const gpu = { utilization_percent: 55, memory_used_mib: 1000, memory_total_mib: 8000, temperature_c: 60 };
     const cards = build(system({ gpu }), state());
-    assert.equal(cards.length, 7);
-    assert.equal(lab(cards.at(-1)!), 'GPU');
-    assert.equal(val(cards.at(-1)!), '55');
+    assert.equal(cards.length, 6);
+    assert.match(sub(card(cards, 'CPU'))!, /GPU 55 %/);
   });
 });
 
 describe('E2-7 System panel: values, units and texts', () => {
   const cards = build(system({ cpu: 34 }), state(3, 4, 2));
 
-  it('CPU: "34" + "%" and "8 Kerne · 3 Agents aktiv"', () => {
+  it('CPU: "34" + "%", tooltip "8 Kerne · 3 Agents aktiv"', () => {
     const c = card(cards, 'CPU');
     assert.equal(val(c), '34');
     assert.equal(unit(c), '%');
     assert.equal(sub(c), '8 Kerne · 3 Agents aktiv');
   });
 
-  it('RAM: used GB with one decimal, unit "/ 31.3 GB", text "<n> % belegt"', () => {
+  it('RAM: used GB with one decimal, unit "/ 31.3 GB", tooltip "<n> % belegt"', () => {
     const c = card(cards, 'RAM');
     assert.equal(val(c), '12.4');
     assert.equal(unit(c), '/ 31.3 GB');
     assert.equal(sub(c), '40 % belegt');
   });
 
-  it('Disk · State: whole GB, unit "/ 465 GB", text "Workspaces 41 GB · Transkripte 9 GB"', () => {
-    const c = card(cards, 'Disk · State');
+  it('Disk: whole GB, unit "/ 465 GB", tooltip with usage', () => {
+    const c = card(cards, 'Disk');
     assert.equal(val(c), '168');
     assert.equal(unit(c), '/ 465 GB');
-    assert.equal(sub(c), 'Workspaces 41 GB · Transkripte 9 GB');
+    assert.equal(sub(c), 'State 168 / 465 GB (36 %) · Workspaces 41 GB · Transkripte 9 GB');
   });
 
-  it('Disk · Workspaces text is "<n> % belegt"', () => {
+  it('a fuller workspace volume is shown by Disk, its tooltip names both volumes', () => {
     const c = card(build(system({ disks: [
-      { name: 'state', used: 10 * GB, total: 100 * GB, device: 1 }, { name: 'workspace', used: 180 * GB, total: 500 * GB, device: 2 },
-    ] }), state()), 'Disk · Workspaces');
+      { name: 'state', used: 10 * GB, total: 100 * GB, device: 1 }, { name: 'workspace', used: 480 * GB, total: 500 * GB, device: 2 },
+    ] }), state()), 'Disk');
     assert.equal(unit(c), '/ 500 GB');
-    assert.equal(sub(c), '36 % belegt');
+    assert.match(sub(c)!, /State 10 \/ 100 GB \(10 %\) · Workspaces 480 \/ 500 GB \(96 %\)/);
+    assert.equal(c.byClass('ui-bar-fill')[0]!.style.background, RED);
   });
 
   it('Load: 1-min value, unit "1 min", text "5 min 1.98 · 15 min 1.75"', () => {
@@ -172,8 +175,8 @@ describe('E2-7 System panel: values, units and texts', () => {
     assert.equal(sub(c), '5 min 1.98 · 15 min 1.75');
   });
 
-  it('Agent-Slots: running, unit "/ 4", text "1 frei · 2 in der Queue"', () => {
-    const c = card(cards, 'Agent-Slots');
+  it('Slots: running, unit "/ 4", tooltip "1 frei · 2 in der Queue"', () => {
+    const c = card(cards, 'Slots');
     assert.equal(val(c), '3');
     assert.equal(unit(c), '/ 4');
     assert.equal(sub(c), '1 frei · 2 in der Queue');
@@ -186,19 +189,15 @@ describe('E2-7 System panel: values, units and texts', () => {
     assert.match(sub(c)!, /^Poll vor [345] ?s · ok$/);
   });
 
-  it('every card with data has an ampel dot, a 5 px bar and a sparkline', () => {
+  it('every card with data has an ampel dot, a 5 px bar and no sparkline', () => {
     for (const c of cards) {
       assert.equal(c.byClass('syscard-dot').length, 1, lab(c));
       assert.equal(c.byClass('ui-bar').length, 1, lab(c));
       assert.ok(c.byClass('ui-bar')[0]!.classList.contains('ui-bar-h5'), lab(c));
-      assert.ok(spark(c), lab(c));
+      assert.equal(spark(c), undefined, lab(c));
     }
   });
 
-  it('the CPU sparkline has one point per history sample (1 h)', () => {
-    const poly = spark(card(cards, 'CPU'))!.find((e) => e.tagName === 'polyline')[0]!;
-    assert.equal(poly.getAttribute('points')!.trim().split(/\s+/).length, 3);
-  });
 });
 
 describe('E2-7 System panel: colours and traffic light', () => {
@@ -207,14 +206,10 @@ describe('E2-7 System panel: colours and traffic light', () => {
     const cards = build(system({ cpu: 10, memUsed: 3 * GB, memTotal: 31.3 * GB, load: [0.4, 0.4, 0.4], cores: 8 }), state(1, 4, 0, { remaining: 4900, limit: 5000, reset_at: null, observed_at: null }));
     assert.equal(barFill(card(cards, 'CPU')), SKY);
     assert.equal(barFill(card(cards, 'RAM')), VIOLET);
-    assert.equal(barFill(card(cards, 'Disk · State')), GREEN);
+    assert.equal(barFill(card(cards, 'Disk')), GREEN);
     assert.equal(barFill(card(cards, 'Load')), AMBER);
-    assert.equal(barFill(card(cards, 'Agent-Slots')), GREEN);
+    assert.equal(barFill(card(cards, 'Slots')), GREEN);
     assert.equal(barFill(card(cards, 'GitHub API')), GREY);
-    const stroke = (name: string) => spark(card(cards, name))!.find((e) => e.tagName === 'polyline')[0]!.getAttribute('stroke');
-    assert.equal(stroke('CPU'), SKY);
-    assert.equal(stroke('RAM'), VIOLET);
-    assert.equal(stroke('Load'), AMBER);
   });
 
   it('CPU at 34 / 82 / 97 %: dot and bar green-ish card colour, amber, red', () => {
@@ -240,7 +235,7 @@ describe('E2-7 System panel: colours and traffic light', () => {
     assert.equal(dotColor(ram(34)), GREEN);
     assert.equal(barFill(ram(82)), AMBER);
     assert.equal(barFill(ram(97)), RED);
-    const disk = (p: number) => card(build(system({ disks: [{ name: 'state', used: p * GB, total: 100 * GB, device: 1 }] }), state()), 'Disk · State');
+    const disk = (p: number) => card(build(system({ disks: [{ name: 'state', used: p * GB, total: 100 * GB, device: 1 }] }), state()), 'Disk');
     assert.equal(barFill(disk(34)), GREEN);
     assert.equal(barFill(disk(82)), AMBER);
     assert.equal(barFill(disk(97)), RED);
@@ -262,7 +257,7 @@ describe('E2-7 System panel: missing values', () => {
     assert.equal(val(c), '—', lab(c));
     assert.equal(c.byClass('ui-bar').length, 0, lab(c) + ' bar');
     assert.equal(spark(c), undefined, lab(c) + ' sparkline');
-    assert.equal(c.byClass('syscard-sub').length, 0, lab(c) + ' text');
+    assert.equal(c.getAttribute('title') ?? undefined, undefined, lab(c) + ' tooltip');
     assert.ok(!/Fehler|error|null|undefined|NaN/i.test(c.textContent), c.textContent);
   };
 
@@ -277,18 +272,18 @@ describe('E2-7 System panel: missing values', () => {
 
   it('an unreachable /api/v1/system (null) leaves all host cards on "—" and does not throw', () => {
     const cards = build(null, state());
-    assert.deepEqual(cards.map(lab).slice(0, 4), ['CPU', 'RAM', 'Disk · State', 'Load']);
-    for (const name of ['CPU', 'RAM', 'Disk · State', 'Load']) emptyCard(card(cards, name));
-    assert.equal(cards.length, 6, 'no GPU card');
+    assert.deepEqual(cards.map(lab).slice(0, 4), ['CPU', 'RAM', 'Disk', 'Load']);
+    for (const name of ['CPU', 'RAM', 'Disk', 'Load']) emptyCard(card(cards, name));
+    assert.equal(cards.length, 6);
   });
 
   it('missing state / tracker budget leaves slots and GitHub API on "—"', () => {
     const cards = build(system(), null);
-    emptyCard(card(cards, 'Agent-Slots'));
+    emptyCard(card(cards, 'Slots'));
     emptyCard(card(cards, 'GitHub API'));
     const noApi = build(system(), state(1, 4, 0, null));
     emptyCard(card(noApi, 'GitHub API'));
-    assert.equal(val(card(noApi, 'Agent-Slots')), '1');
+    assert.equal(val(card(noApi, 'Slots')), '1');
   });
 
   it('null memory, load and disks give "—" per card', () => {
@@ -298,7 +293,7 @@ describe('E2-7 System panel: missing values', () => {
     const cards = build(s, state());
     emptyCard(card(cards, 'RAM'));
     emptyCard(card(cards, 'Load'));
-    emptyCard(card(cards, 'Disk · State'));
+    emptyCard(card(cards, 'Disk'));
   });
 });
 
