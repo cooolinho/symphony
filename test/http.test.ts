@@ -49,6 +49,8 @@ function request(
 }
 
 const AGENT_URL = 'http://127.0.0.1/issue?id=acme%2Fapp%231';
+/** Yesterday (UTC): access-log rows must stay inside the 30-day retention, fixed dates age out. */
+const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 describe('dashboard pages', () => {
   it('share the glass tokens CSS without external URLs', () => {
@@ -198,7 +200,8 @@ describe('http extension', () => {
     assert.match(page.body, /\.pipe-verdict\.vd-warn/);
     assert.match(page.body, /\.pipe-node\.st-skipped/);
     assert.match(page.body, /id="shell-poll"/);
-    assert.match(page.body, /<section id="dispatch-gate" class="dispatch-gate" role="status" hidden>/);
+    assert.doesNotMatch(page.body, /id="(repositories|repo-list|dispatch-gate|dispatch-gate-text)"/);
+    assert.doesNotMatch(page.body, /class="dispatch-gate"|\.repo-list \{|\.repo-chip/);
     assert.match(page.body, /<section id="alerts" class="panel alerts"/);
     assert.match(page.body, /<span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>/);
     assert.doesNotMatch(page.body, /id="model-holds"|id="problems"/);
@@ -1643,12 +1646,14 @@ describe('dashboard page behaviour', () => {
     assert.equal(page.$('running').querySelectorAll('.pipe-node.st-skipped').length, 1);
   });
 
-  it('shows the dispatch gate only when the session limit paused the dispatch', () => {
+  it('shows the dispatch pause as an amber status chip in the head only when the session limit paused the dispatch', () => {
     const gate = { until: '2026-10-30T14:00:00Z', window: 'five_hour', issue_identifier: ID };
     const page = render([], { health: { ...dashboardState().health, dispatch_gate: gate } });
-    assert.equal(page.$('dispatch-gate').hidden, false);
-    assert.match(page.$('dispatch-gate-text').textContent, /^Dispatch paused until .* · session limit \(five_hour\) · started by acme\/app#2$/);
-    assert.equal(render([]).$('dispatch-gate').hidden, true);
+    const chip = page.$('ov-chips').children.find((c) => c.textContent === 'Dispatch pausiert');
+    assert.ok(chip);
+    assert.equal(chip.getAttribute('role'), 'status');
+    assert.match(chip.title, /^bis .* · Session-Limit \(five_hour\) · ausgelöst von acme\/app#2$/);
+    assert.ok(!render([]).$('ov-chips').children.some((c) => c.textContent === 'Dispatch pausiert'));
   });
 
   it('disables every control on a bind that does not allow remote control', () => {
@@ -2011,7 +2016,7 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
   });
 
   it('GET /access filters by the exact issue', async () => {
-    const row = (issue: string, p: string) => `${JSON.stringify({ at: '2026-10-30T10:00:00.000Z', run: 'r', issue, role: 'developer', op: 'read', path_or_query: p, result: 'ok' })}\n`;
+    const row = (issue: string, p: string) => `${JSON.stringify({ at: `${DAY}T10:00:00.000Z`, run: 'r', issue, role: 'developer', op: 'read', path_or_query: p, result: 'ok' })}\n`;
     const { server } = await start({ access: row('acme/app#1', 'a.md') + row('acme/app#10', 'b.md') });
     try {
       const res = await request(server.port, 'GET', '/api/v1/brain/access?issue=acme%2Fapp%231');
@@ -2027,9 +2032,9 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
       `${JSON.stringify({ at, run: 'r', issue: 'acme/app#1', role, op: 'read', path_or_query: pathOrQuery, ...(purpose !== undefined ? { purpose } : {}), result: 'ok' })}\n`;
     const { server } = await start({
       access:
-        row('2026-10-30T10:00:00.000Z', 'developer', 'Lessons/caching.md', 'p') +
-        row('2026-10-30T11:00:00.000Z', 'architect', 'Decisions/d.md', 'about caching') +
-        row('2026-10-30T12:00:00.000Z', 'developer', 'Inbox/x.md'),
+        row(`${DAY}T10:00:00.000Z`, 'developer', 'Lessons/caching.md', 'p') +
+        row(`${DAY}T11:00:00.000Z`, 'architect', 'Decisions/d.md', 'about caching') +
+        row(`${DAY}T12:00:00.000Z`, 'developer', 'Inbox/x.md'),
     });
     try {
       const byRole = await request(server.port, 'GET', '/api/v1/brain/access?role=developer');
@@ -2040,9 +2045,9 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
       const byQ = json(await request(server.port, 'GET', '/api/v1/brain/access?q=caching')).access;
       assert.deepEqual(byQ.map((a: { path_or_query: string }) => a.path_or_query), ['Decisions/d.md', 'Lessons/caching.md']);
       const first = json(await request(server.port, 'GET', '/api/v1/brain/access?limit=1'));
-      assert.deepEqual(first.access.map((a: { at: string }) => a.at), ['2026-10-30T12:00:00.000Z']);
+      assert.deepEqual(first.access.map((a: { at: string }) => a.at), [`${DAY}T12:00:00.000Z`]);
       const second = json(await request(server.port, 'GET', `/api/v1/brain/access?limit=1&before=${first.next_before}`));
-      assert.deepEqual(second.access.map((a: { at: string }) => a.at), ['2026-10-30T11:00:00.000Z']);
+      assert.deepEqual(second.access.map((a: { at: string }) => a.at), [`${DAY}T11:00:00.000Z`]);
       assert.equal((await request(server.port, 'POST', '/api/v1/brain/access')).status, 405);
     } finally {
       await server.close();

@@ -403,7 +403,7 @@ describe('agent page: renderGate', () => {
   });
 });
 
-describe('dashboard: repositories bar', () => {
+describe('dashboard: repository chips in the head', () => {
   const render = (repositories: unknown) => {
     const page = renderPage(DASHBOARD_HTML, dashboardState({ health: { ...dashboardState().health, repositories } }));
     return page;
@@ -411,23 +411,22 @@ describe('dashboard: repositories bar', () => {
 
   it('renders one text-only link per repository', () => {
     const page = render(['acme/app', 'other/<img onerror=x>']);
-    const chips = page.$('repo-list').children;
+    const chips = page.$('ov-chips').querySelectorAll('a.ov-repo');
     assert.equal(chips.length, 2);
     assert.equal(chips[0]!.textContent, 'acme/app');
     assert.equal(chips[0]!.href, 'https://github.com/acme/app');
     assert.equal(chips[1]!.textContent, 'other/<img onerror=x>');
-    assert.equal(chips[1]!.children.length, 0);
-    assert.equal(page.$('repositories').hidden, false);
+    assert.equal(chips[1]!.querySelectorAll('img').length, 0);
   });
 
   it('says all repositories without a restriction', () => {
-    const chips = render(null).$('repo-list').children;
-    assert.equal(chips.length, 1);
-    assert.equal(chips[0]!.textContent, 'all repositories on the board');
+    const chips = render(null).$('ov-chips').children;
+    assert.equal(chips.at(-1)!.textContent, 'alle Repositories');
+    assert.equal(chips.filter((c) => c.tagName === 'a').length, 0);
   });
 
-  it('ships the bar and wraps the chips', () => {
-    assert.match(DASHBOARD_HTML, /id="repositories"/);
-    assert.match(DASHBOARD_HTML, /\.repo-list \{[^}]*flex-wrap: wrap/);
+  it('no longer ships the bar; the chips wrap in the head', () => {
+    assert.doesNotMatch(DASHBOARD_HTML, /id="(repositories|repo-list)"/);
+    assert.match(DASHBOARD_HTML, /\.ov-chips \{[^}]*flex-wrap: wrap/);
   });
 });

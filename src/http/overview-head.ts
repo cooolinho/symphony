@@ -1,6 +1,6 @@
 /**
  * Title block of the overview: subtitle with teams, free-slot queue and last poll, and the status chips (tracker,
- * workflow, watchdog, write clashes). Like overview-teams.ts it is inlined into the page (HEAD_CSS/HEAD_JS after BASE_JS and
+ * workflow, watchdog, write clashes, dispatch pause, repositories). Like overview-teams.ts it is inlined into the page (HEAD_CSS/HEAD_JS after BASE_JS and
  * ALERTS_JS) and unit-testable in a vm; all top-level names start with `head`/`HEAD_`.
  */
 export const HEAD_CSS = `
@@ -11,6 +11,9 @@ export const HEAD_CSS = `
   #ov-subtitle.is-stale { color: var(--amber); }
   .ov-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .ov-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ov-repo { display: inline-flex; max-width: 100%; min-width: 0; text-decoration: none; color: inherit; border-radius: 999px; }
+  .ov-repo .ui-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .ov-repo:hover .ui-chip, .ov-repo:focus-visible .ui-chip { border-color: var(--cyan-line); color: var(--cyan); }
 `;
 
 export const HEAD_JS = `
@@ -33,6 +36,39 @@ export const HEAD_JS = `
     ].join(' · ');
   }
 
+  function headStamp(iso) {
+    return iso ? new Date(iso).toLocaleDateString([], { month: '2-digit', day: '2-digit' }) + ' ' + fmtClock(iso) : '—';
+  }
+
+  // One link chip per repository (up to four), else one summary chip; neutral "alle Repositories" without a list.
+  function headRepoChips(list) {
+    if (Array.isArray(list) && list.length > 4) {
+      const c = chip(list.length + ' Repositories');
+      c.title = list.join(', ');
+      return [c];
+    }
+    if (Array.isArray(list) && list.length) {
+      return list.map((name) => {
+        const a = el('a', null, 'ov-repo');
+        a.href = 'https://github.com/' + name;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = String(name);
+        a.append(chip(String(name)));
+        return a;
+      });
+    }
+    return [chip('alle Repositories')];
+  }
+
+  // The dispatch pause (account-wide session limit): an amber chip, the reason in the title; role=status for screen readers.
+  function headGateChip(gate) {
+    const c = chip('Dispatch pausiert', { tone: 'amber', dot: true });
+    c.setAttribute('role', 'status');
+    c.title = 'bis ' + headStamp(gate.until) + ' · Session-Limit (' + gate.window + ') · ausgelöst von ' + gate.issue_identifier;
+    return c;
+  }
+
   function headChips(state) {
     const h = (state && state.health) || {};
     const out = [];
@@ -52,6 +88,8 @@ export const HEAD_JS = `
     }
     const clashes = alertClashes(state).length;
     if (clashes > 0) out.push(chip(clashes + (clashes === 1 ? ' Write-Clash' : ' Write-Clashes'), { tone: 'amber', dot: true }));
+    if (h.dispatch_gate) out.push(headGateChip(h.dispatch_gate));
+    out.push(...headRepoChips(h.repositories));
     return out;
   }
 
