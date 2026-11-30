@@ -2312,3 +2312,51 @@ describe('overview masonry (E3-1)', () => {
     assert.doesNotMatch(MASONRY_CSS, /transition|animation/);
   });
 });
+
+describe('agent activity card (E3-6)', () => {
+  const rule = (sel: string) => (DASHBOARD_HTML.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`)) ?? [])[1] ?? '';
+  const running = (n: number) => Array.from({ length: n }, (_, i) => ({
+    issue_id: `i${i}`, issue_identifier: `acme/app#${i + 1}`, state: 'In progress', role: 'developer', started_at: `2026-10-30T11:${String(10 + (i % 40)).padStart(2, '0')}:00.000Z`,
+    phase: 'working', model: null, stopping: null, seconds_running: 5, last_event: null, last_event_at: null, last_message: null,
+  }));
+
+  it('gives .feed a fixed height with inner scrolling and one-line, ellipsized columns', () => {
+    const feed = rule('.feed');
+    assert.match(feed, /\bheight: 2\d\dpx/);
+    assert.doesNotMatch(feed, /max-height/);
+    assert.match(feed, /overflow-y: auto/);
+    for (const col of ['.feed .t', '.feed .who', '.feed .what']) {
+      assert.match(rule(col), /text-overflow: ellipsis/, col);
+      assert.match(rule(col), /white-space: nowrap/, col);
+    }
+  });
+
+  it('keeps the entry on one line on small screens and disables feed-in for reduced motion', () => {
+    const mobile = DASHBOARD_HTML.match(/@media \(max-width: 640px\) \{\n\s*\.feed li \{[^}]*\}(?:\n\s*\.feed[^}]*\})*/)?.[0] ?? '';
+    assert.match(mobile, /grid-template-columns: [^;]*,[^;]*,/);
+    assert.doesNotMatch(mobile, /grid-column: 1 \/ -1/);
+    assert.match(DASHBOARD_HTML, /@media \(prefers-reduced-motion: reduce\) \{ \.feed li\.fresh \{ animation: none; \} \}/);
+  });
+
+  it('labels the card head "Agent activity" and "live · neueste zuerst"', async () => {
+    const { renderPage } = await import('./helpers.ts');
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const head = page.$('activity-section').querySelector('.section-head');
+    assert.equal(page.$('activity-title').textContent, 'Agent activity');
+    assert.equal(head?.querySelector('.meta')?.textContent, 'live · neueste zuerst');
+  });
+
+  it('renders 30 events as 30 li in one ol and shows the empty state as a single line', async () => {
+    const { renderPage } = await import('./helpers.ts');
+    const empty = renderPage(DASHBOARD_HTML, dashboardState());
+    assert.equal(empty.$('feed').children.length, 1);
+    const page = renderPage(DASHBOARD_HTML, dashboardState({ running: running(30), counts: { ...dashboardState().counts, running: 30 } }));
+    const feed = page.$('feed');
+    assert.equal(feed.tagName, 'ol');
+    assert.equal(feed.children.length, 30);
+    assert.ok(feed.children.every((li) => li.tagName === 'li'));
+    const last = feed.children[0]!;
+    assert.equal(last.children.length, 3);
+    for (const c of last.children) assert.ok(c.title, c.className);
+  });
+});
