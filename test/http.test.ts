@@ -198,7 +198,8 @@ describe('http extension', () => {
     assert.match(page.body, /\.pipe-verdict\.vd-warn/);
     assert.match(page.body, /\.pipe-node\.st-skipped/);
     assert.match(page.body, /id="shell-poll"/);
-    assert.match(page.body, /<section id="dispatch-gate" class="dispatch-gate" role="status" hidden>/);
+    assert.doesNotMatch(page.body, /id="(repositories|repo-list|dispatch-gate|dispatch-gate-text)"/);
+    assert.doesNotMatch(page.body, /class="dispatch-gate"|\.repo-list \{|\.repo-chip/);
     assert.match(page.body, /<section id="alerts" class="panel alerts"/);
     assert.match(page.body, /<span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>/);
     assert.doesNotMatch(page.body, /id="model-holds"|id="problems"/);
@@ -1643,12 +1644,14 @@ describe('dashboard page behaviour', () => {
     assert.equal(page.$('running').querySelectorAll('.pipe-node.st-skipped').length, 1);
   });
 
-  it('shows the dispatch gate only when the session limit paused the dispatch', () => {
+  it('shows the dispatch pause as an amber status chip in the head only when the session limit paused the dispatch', () => {
     const gate = { until: '2026-10-30T14:00:00Z', window: 'five_hour', issue_identifier: ID };
     const page = render([], { health: { ...dashboardState().health, dispatch_gate: gate } });
-    assert.equal(page.$('dispatch-gate').hidden, false);
-    assert.match(page.$('dispatch-gate-text').textContent, /^Dispatch paused until .* · session limit \(five_hour\) · started by acme\/app#2$/);
-    assert.equal(render([]).$('dispatch-gate').hidden, true);
+    const chip = page.$('ov-chips').children.find((c) => c.textContent === 'Dispatch pausiert');
+    assert.ok(chip);
+    assert.equal(chip.getAttribute('role'), 'status');
+    assert.match(chip.title, /^bis .* · Session-Limit \(five_hour\) · ausgelöst von acme\/app#2$/);
+    assert.ok(!render([]).$('ov-chips').children.some((c) => c.textContent === 'Dispatch pausiert'));
   });
 
   it('disables every control on a bind that does not allow remote control', () => {
