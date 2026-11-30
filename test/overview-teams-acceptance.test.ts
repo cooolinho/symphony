@@ -207,21 +207,21 @@ describe('overview teams (acceptance)', () => {
   it('empty state: "Kein Team spielt gerade" and it is replaced once a team runs', () => {
     const { host, render } = setup();
     render({ issues: [] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     render({ issues: [issue(1, null)] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     render({ issues: [issue(1, runInfo())] });
     assert.ok(!host.textContent.includes('Kein Team spielt gerade'));
     assert.equal(host.byClass('team-row').length, 1);
     render({ issues: [] });
     assert.equal(host.byClass('team-row').length, 0);
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
   it('a state without issues array does not throw', () => {
     const { host, render } = setup();
     assert.doesNotThrow(() => render({}));
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
   it('renders 20 running issues in under 50 ms using one replaceChildren call', () => {

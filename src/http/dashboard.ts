@@ -22,18 +22,25 @@ const DASHBOARD_CSS = `
 
 
   /* System cards: host metrics, agent slots and the tracker API budget, coloured by utilisation (traffic light). */
-  .syscards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .syscards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .sys-host { margin-left: auto; font-size: 12.5px; color: var(--fg-3); }
-  .syscard { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 10px; }
+  .syscard { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; }
   .syscard:hover { border-color: var(--line-2); }
   .syscard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .syscard-label { font-size: 13px; color: var(--fg-2); }
+  .syscard-label { font-size: 12px; color: var(--fg-2); }
   .syscard-dot { background: var(--faint); }
-  .syscard-value { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-  .syscard-value .mono { font: 500 26px var(--mono); color: var(--fg-strong); }
-  .syscard-unit { font: 13px var(--mono); color: var(--fg-3); white-space: nowrap; }
-  .syscard .ui-spark { width: 100%; }
-  .syscard-sub { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+  .syscard-value { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .syscard-value .mono { font: 500 19px var(--mono); color: var(--fg-strong); }
+  .syscard-unit { font: 12px var(--mono); color: var(--fg-3); white-space: nowrap; }
+  /* KPI card: 4 x 2 tiles (2 x 4 on a phone); scoped by id because .stats is shared with other pages. */
+  #stats-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  #stats-tiles .stat { padding: 8px 10px 8px 12px; }
+  #stats-tiles .stat .label { font-size: 10px; letter-spacing: .05em; gap: 5px; }
+  #stats-tiles .stat .label > span:not(.dot) { min-width: 0; white-space: nowrap; }
+  #stats-tiles .stat .sub { margin-top: 1px; font-size: 10px; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
+  #stats-tiles .stat .value { font-size: 18px; margin-top: 4px; white-space: nowrap; }
+  #stats-tiles .stat .value .of { font-size: 12px; }
+  #stats-tiles .stat.tone-violet { --tone: var(--violet); }
 
   /* Running agents */
   .agents-section { border-color: var(--line-2); }
@@ -159,6 +166,7 @@ const DASHBOARD_CSS = `
     .logs .body { grid-column: 1 / -1; }
     .agent-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
     .syscards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
   /* Context budget panel: two window bars, tokens per role, hot-context cards */
@@ -867,18 +875,11 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
 
   // ------------------------------------------------------------------ system cards
   // Host metrics from /api/v1/system (own 10 s interval, independent of the 2 s state polling) plus agent slots and the
-  // tracker API budget from the last state. Slots and GitHub API have no server-side history: their sparklines come
-  // from a client-side ring buffer filled every 10 s, so they grow from the moment the page was opened.
+  // tracker API budget from the last state. Six compact tiles, no sparklines (the history lives on the statistics page);
+  // the former sub lines are the tile tooltips.
 
   let systemData = null;
   let lastState = null;
-  const TREND_MAX = 360;
-  const trend = { slots: [], github: [] };
-
-  function pushTrend(key, value) {
-    trend[key].push(typeof value === 'number' && Number.isFinite(value) ? value : null);
-    while (trend[key].length > TREND_MAX) trend[key].shift();
-  }
 
   function fmtGb(bytes) {
     return (bytes / 1073741824).toFixed(1);
@@ -909,15 +910,16 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   /**
-   * One card: label with traffic-light dot, value + unit, 5 px bar in the card colour (amber from 80 %, red from 95 %),
-   * sparkline and a line of text. A null value shows "—" and nothing else.
+   * One tile: label with traffic-light dot, value + unit and a 5 px bar in the card colour (amber from 80 %, red from
+   * 95 %). A null value shows "—" and nothing else. Details go to the tooltip.
    */
   function systemCard(o) {
-    const { label, value, unit, pct: p, color, history, sub, title } = o;
+    const { label, value, unit, pct: p, color, title } = o;
     const empty = value === null || value === undefined;
     const tone = empty ? null : trafficTone(p);
     const box = el('article', null, 'syscard gi');
-    if (title) box.setAttribute('title', title);
+    // Tooltip only for a filled tile (an empty one shows "—" without a tooltip).
+    if (title && !empty) box.setAttribute('title', title);
     const head = el('div', null, 'syscard-head');
     const dot = el('span', null, 'ui-dot syscard-dot');
     dot.setAttribute('aria-hidden', 'true');
@@ -929,107 +931,104 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     box.append(head, val);
     if (empty) return box;
     if (tone) box.append(bar(p, { height: 5, color: tone === 'green' ? color : UI_TRAFFIC[tone] }));
-    const spark = sparkline(history, color);
-    if (spark) box.append(spark);
-    if (sub) box.append(el('div', sub, 'syscard-sub'));
     return box;
   }
 
-  function diskHistory(hist, name) {
-    return hist.map((s) => {
-      const d = (Array.isArray(s.disks) ? s.disks : []).find((v) => v.name === name);
-      return d ? pct(d.used_bytes, d.total_bytes) : null;
-    });
-  }
-
-  function diskCard(label, d, hist, sub) {
+  function diskInfo(d) {
     const p = d ? pct(d.used_bytes, d.total_bytes) : null;
-    return systemCard({
-      label, value: p === null ? null : String(Math.round(d.used_bytes / GB)), unit: p === null ? null : '/ ' + Math.round(d.total_bytes / GB) + ' GB',
-      pct: p, color: SYS_COLORS.disk, history: d ? diskHistory(hist, d.name) : [], sub: sub || (p === null ? null : Math.round(p) + ' % belegt'),
-    });
+    return p === null ? null : { d, p };
   }
 
-  /** Cards in fixed order: CPU, RAM, Disk · State, [Disk · Workspaces], Load, Agent-Slots, GitHub API, [GPU]. */
-  function systemCards(system, state, trend) {
+  function diskLine(name, d, p) {
+    return name + ' ' + Math.round(d.used_bytes / GB) + ' / ' + Math.round(d.total_bytes / GB) + ' GB (' + Math.round(p) + ' %)';
+  }
+
+  /** Tiles in fixed order: CPU, RAM, Disk, Load, Slots, GitHub API. */
+  function systemCards(system, state) {
     const cur = system && system.current ? system.current : null;
-    const hist = system && Array.isArray(system.history) ? system.history : [];
     const cards = [];
     const h = state && state.health ? state.health : null;
     const counts = state && state.counts ? state.counts : null;
     const cores = system && typeof system.cpu_count === 'number' && system.cpu_count > 0 ? system.cpu_count : null;
 
     const cpu = cur && typeof cur.cpu_percent === 'number' ? cur.cpu_percent : null;
+    const cpuTip = [];
+    if (cores) cpuTip.push(cores + ' Kerne');
+    if (counts) cpuTip.push(counts.running + ' Agents aktiv');
+    if (system && system.gpu) {
+      const g = system.gpu;
+      if (typeof g.utilization_percent === 'number') cpuTip.push('GPU ' + Math.round(g.utilization_percent) + ' %');
+      if (typeof g.memory_used_mib === 'number' && typeof g.memory_total_mib === 'number') cpuTip.push(g.memory_used_mib + ' / ' + g.memory_total_mib + ' MiB');
+      if (typeof g.temperature_c === 'number') cpuTip.push(g.temperature_c + ' °C');
+    }
     cards.push(systemCard({
-      label: 'CPU', value: cpu === null ? null : String(Math.round(cpu)), unit: '%', pct: cpu, color: SYS_COLORS.cpu, history: hist.map((s) => s.cpu_percent),
-      sub: (cores ? cores + ' Kerne' : '') + (cores && counts ? ' · ' : '') + (counts ? counts.running + ' Agents aktiv' : ''),
+      label: 'CPU', value: cpu === null ? null : String(Math.round(cpu)), unit: '%', pct: cpu, color: SYS_COLORS.cpu, title: cpuTip.join(' · ') || null,
     }));
 
     const mem = cur && cur.memory ? cur.memory : null;
     const memPct = mem ? pct(mem.used_bytes, mem.total_bytes) : null;
     cards.push(systemCard({
       label: 'RAM', value: memPct === null ? null : fmtGb(mem.used_bytes), unit: memPct === null ? null : '/ ' + fmtGb(mem.total_bytes) + ' GB', pct: memPct,
-      color: SYS_COLORS.ram, history: hist.map((s) => (s.memory ? pct(s.memory.used_bytes, s.memory.total_bytes) : null)),
-      sub: memPct === null ? null : Math.round(memPct) + ' % belegt',
+      color: SYS_COLORS.ram, title: memPct === null ? null : Math.round(memPct) + ' % belegt',
     }));
 
     const disks = cur && Array.isArray(cur.disks) ? cur.disks : [];
     const stateDisk = disks.find((d) => d.name === 'state') || disks[0] || null;
-    const usage = system && system.usage ? system.usage : null;
-    const usageParts = [];
-    if (usage && typeof usage.workspaces_bytes === 'number') usageParts.push('Workspaces ' + Math.round(usage.workspaces_bytes / GB) + ' GB');
-    if (usage && typeof usage.transcripts_bytes === 'number') usageParts.push('Transkripte ' + Math.round(usage.transcripts_bytes / GB) + ' GB');
-    cards.push(diskCard('Disk · State', stateDisk, hist, usageParts.join(' · ')));
     const other = disks.find((d) => d !== stateDisk && stateDisk && (d.device !== null && d.device !== undefined && stateDisk.device !== null && stateDisk.device !== undefined
       ? d.device !== stateDisk.device : d.total_bytes !== stateDisk.total_bytes));
-    if (other) cards.push(diskCard('Disk · Workspaces', other, hist));
+    const sInfo = diskInfo(stateDisk);
+    const oInfo = diskInfo(other);
+    const shown = oInfo && (!sInfo || oInfo.p > sInfo.p) ? oInfo : sInfo;
+    const diskTip = [];
+    if (sInfo) diskTip.push(diskLine('State', stateDisk, sInfo.p));
+    if (oInfo) diskTip.push(diskLine('Workspaces', other, oInfo.p));
+    const usage = system && system.usage ? system.usage : null;
+    if (usage && typeof usage.workspaces_bytes === 'number') diskTip.push('Workspaces ' + Math.round(usage.workspaces_bytes / GB) + ' GB');
+    if (usage && typeof usage.transcripts_bytes === 'number') diskTip.push('Transkripte ' + Math.round(usage.transcripts_bytes / GB) + ' GB');
+    cards.push(systemCard({
+      label: 'Disk', value: shown ? String(Math.round(shown.d.used_bytes / GB)) : null, unit: shown ? '/ ' + Math.round(shown.d.total_bytes / GB) + ' GB' : null,
+      pct: shown ? shown.p : null, color: SYS_COLORS.disk, title: diskTip.join(' · ') || null,
+    }));
 
     const load = cur && cur.load ? cur.load : null;
     const loadPct = load && cores ? (load.one / cores) * 100 : null;
     cards.push(systemCard({
-      label: 'Load', value: load ? load.one.toFixed(2) : null, unit: '1 min', pct: loadPct, color: SYS_COLORS.load, history: hist.map((s) => (s.load ? s.load.one : null)),
-      sub: load ? '5 min ' + load.five.toFixed(2) + ' · 15 min ' + load.fifteen.toFixed(2) : null,
+      label: 'Load', value: load ? load.one.toFixed(2) : null, unit: '1 min', pct: loadPct, color: SYS_COLORS.load,
+      title: load ? '5 min ' + load.five.toFixed(2) + ' · 15 min ' + load.fifteen.toFixed(2) : null,
     }));
 
     const max = h && typeof h.max_concurrent_agents === 'number' ? h.max_concurrent_agents : null;
     const slotsOk = counts && max !== null;
     cards.push(systemCard({
-      label: 'Agent-Slots', value: slotsOk ? String(counts.running) : null, unit: '/ ' + max, pct: slotsOk && max > 0 ? (counts.running / max) * 100 : null,
-      color: SYS_COLORS.slots, history: trend.slots,
-      sub: slotsOk ? Math.max(0, max - counts.running) + ' frei · ' + (counts.queued ?? 0) + ' in der Queue' : null,
+      label: 'Slots', value: slotsOk ? String(counts.running) : null, unit: '/ ' + max, pct: slotsOk && max > 0 ? (counts.running / max) * 100 : null,
+      color: SYS_COLORS.slots,
+      title: slotsOk ? Math.max(0, max - counts.running) + ' frei · ' + (counts.queued ?? 0) + ' in der Queue' : null,
     }));
 
     const api = h && h.tracker_api ? h.tracker_api : null;
+    const poll = h ? (h.last_tick_at ? 'Poll vor ' + fmtDuration((Date.now() - Date.parse(h.last_tick_at)) / 1000) + ' · ' + (h.last_tracker_error ? 'Fehler' : 'ok') : 'noch kein Poll') : null;
+    const apiTip = [];
+    if (poll) apiTip.push(poll);
+    if (api && api.reset_at) apiTip.push('Restbudget, zurückgesetzt um ' + fmtTime(api.reset_at));
     cards.push(systemCard({
       label: 'GitHub API', value: api ? fmtDe(api.remaining) : null, unit: api ? '/ ' + fmtDe(api.limit) : null, pct: api && api.limit > 0 ? (1 - api.remaining / api.limit) * 100 : null,
-      color: SYS_COLORS.github, history: trend.github,
-      sub: h ? (h.last_tick_at ? 'Poll vor ' + fmtDuration((Date.now() - Date.parse(h.last_tick_at)) / 1000) + ' · ' + (h.last_tracker_error ? 'Fehler' : 'ok') : 'noch kein Poll') : null,
-      title: api && api.reset_at ? 'Restbudget, zurückgesetzt um ' + fmtTime(api.reset_at) : null,
+      color: SYS_COLORS.github, title: apiTip.join(' · ') || null,
     }));
-
-    if (system && system.gpu) {
-      const g = system.gpu;
-      const util = typeof g.utilization_percent === 'number' ? g.utilization_percent : null;
-      const parts = [];
-      if (typeof g.memory_used_mib === 'number' && typeof g.memory_total_mib === 'number') parts.push(g.memory_used_mib + ' / ' + g.memory_total_mib + ' MiB');
-      if (typeof g.temperature_c === 'number') parts.push(g.temperature_c + ' °C');
-      cards.push(systemCard({
-        label: 'GPU', value: util === null ? null : String(Math.round(util)), unit: '%', pct: util, color: SYS_COLORS.cpu,
-        history: hist.map((s) => (s.gpu ? s.gpu.utilization_percent : null)), sub: parts.join(' · ') || null,
-      }));
-    }
     return cards;
   }
 
   function renderSystemHost() {
     const host = systemData && systemData.host ? systemData.host : null;
     const node = $('system-host');
-    if (node) node.textContent = host ? 'Host ' + host.hostname + ' · Container ' + (host.container || '—') + ' · seit ' + sysUptime(host.uptime_seconds) : '';
+    if (!node) return;
+    node.textContent = host ? host.hostname + ' · seit ' + sysUptime(host.uptime_seconds) : '';
+    if (host && host.container) node.setAttribute('title', 'Container ' + host.container);
+    else node.removeAttribute('title');
   }
 
   function renderSystemCards() {
     renderSystemHost();
-    patchChildren($('system-cards'), systemCards(systemData, lastState, trend));
+    patchChildren($('system-cards'), systemCards(systemData, lastState));
   }
 
   async function loadSystem() {
@@ -1039,10 +1038,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     } catch {
       systemData = null;
     }
-    const h = lastState && lastState.health;
-    const api = h && h.tracker_api;
-    pushTrend('slots', lastState && h && h.max_concurrent_agents > 0 ? (lastState.counts.running / h.max_concurrent_agents) * 100 : null);
-    pushTrend('github', api && api.limit > 0 ? (1 - api.remaining / api.limit) * 100 : null);
     renderSystemCards();
   }
 
@@ -1203,6 +1198,18 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     historyTimer = setTimeout(loadHistory, delay);
   }
 
+  /** Sum of review_rounds over the rows of the state (issues and blocked), deduplicated by issue_id. */
+  function reviewRounds(state) {
+    const seen = new Map();
+    for (const r of [...(state.issues || []), ...(state.blocked || [])]) {
+      if (!r || seen.has(r.issue_id)) continue;
+      seen.set(r.issue_id, typeof r.review_rounds === 'number' && Number.isFinite(r.review_rounds) ? r.review_rounds : 0);
+    }
+    let sum = 0;
+    for (const v of seen.values()) sum += v;
+    return sum;
+  }
+
   function render(state) {
     lastState = state;
     setBudgetGate(state.health ? state.health.dispatch_gate : null);
@@ -1222,6 +1229,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     const waiting = queue.filter((item) => item.status === 'waiting').length;
     const paused = queue.filter((item) => item.status === 'paused').length;
     const blocked = state.counts.blocked ?? 0;
+    const rounds = reviewRounds(state);
     tiles('stats-tiles', [
       ['Running', pad2(running), 'active agents', { tone: running ? 'green' : 'gray', hero: true, pulse: running > 0, of: pad2(h.max_concurrent_agents) }],
       ['Up next', pad2(next), 'in start order', { tone: next ? 'cyan' : 'gray' }],
@@ -1229,8 +1237,14 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       ['Blocked', pad2(blocked), 'need a human or a blocker', { tone: blocked ? 'red' : 'gray' }],
       ['Tokens', fmtCompact(t.total_tokens), 'since start', { tone: 'cyan' }],
       ['Est. cost', fmtUsd(t.cost_usd), 'since start', { tone: 'cyan' }],
-      ['Agent time', fmtDuration(t.seconds_running), 'since start', { tone: 'cyan' }],
+      ['Agent-Zeit', fmtDuration(t.seconds_running), 'since start', { tone: 'cyan' }],
+      ['Runden', pad2(rounds), 'Review-Runden', { tone: rounds ? 'violet' : 'gray' }],
     ]);
+    // Full label and subtitle as tooltip: the narrow tiles may wrap or shorten them.
+    $('stats-tiles').querySelectorAll('.stat').forEach((tile) => {
+      const lab = tile.querySelector('.label'), sub = tile.querySelector('.sub');
+      tile.setAttribute('title', [lab && lab.textContent.trim(), sub && sub.textContent.trim()].filter(Boolean).join(' · '));
+    });
 
     retryAllowed = !state.controls || state.controls.retry !== false;
     setText($('teams-count'), pad2(renderTeams($('teams'), state, Date.now())));
