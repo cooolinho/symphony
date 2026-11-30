@@ -35,8 +35,9 @@ const DASHBOARD_CSS = `
   /* KPI card: 4 x 2 tiles (2 x 4 on a phone); scoped by id because .stats is shared with other pages. */
   #stats-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   #stats-tiles .stat { padding: 8px 10px 8px 12px; }
-  #stats-tiles .stat .label > span:not(.dot), #stats-tiles .stat .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #stats-tiles .stat .sub { margin-top: 1px; }
+  #stats-tiles .stat .label { font-size: 10px; letter-spacing: .05em; gap: 5px; }
+  #stats-tiles .stat .label > span:not(.dot) { min-width: 0; white-space: nowrap; }
+  #stats-tiles .stat .sub { margin-top: 1px; font-size: 10px; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
   #stats-tiles .stat .value { font-size: 18px; margin-top: 4px; white-space: nowrap; }
   #stats-tiles .stat .value .of { font-size: 12px; }
   #stats-tiles .stat.tone-violet { --tone: var(--violet); }
@@ -917,6 +918,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     const empty = value === null || value === undefined;
     const tone = empty ? null : trafficTone(p);
     const box = el('article', null, 'syscard gi');
+    // Tooltip only for a filled tile (an empty one shows "—" without a tooltip).
     if (title && !empty) box.setAttribute('title', title);
     const head = el('div', null, 'syscard-head');
     const dot = el('span', null, 'ui-dot syscard-dot');
@@ -1239,6 +1241,11 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       ['Agent-Zeit', fmtDuration(t.seconds_running), 'since start', { tone: 'cyan' }],
       ['Runden', pad2(rounds), 'Review-Runden', { tone: rounds ? 'violet' : 'gray' }],
     ]);
+    // Full label and subtitle as tooltip: the narrow tiles may wrap or shorten them.
+    $('stats-tiles').querySelectorAll('.stat').forEach((tile) => {
+      const lab = tile.querySelector('.label'), sub = tile.querySelector('.sub');
+      tile.setAttribute('title', [lab && lab.textContent.trim(), sub && sub.textContent.trim()].filter(Boolean).join(' · '));
+    });
 
     retryAllowed = !state.controls || state.controls.retry !== false;
     setText($('teams-count'), pad2(renderTeams($('teams'), state, Date.now())));
