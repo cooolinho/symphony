@@ -9,7 +9,7 @@ import { LOOP_VERDICTS } from '../workflow/results.ts';
 export const TEAMS_CSS = `
   .teams-all { font-size: 13px; }
   .team-list { display: flex; flex-direction: column; gap: 10px; }
-  .team-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 14px 16px; color: inherit; text-decoration: none; }
+  .team-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 14px 16px; min-height: 44px; color: inherit; text-decoration: none; }
   .team-row:hover { background: rgba(255, 255, 255, .06); text-decoration: none; }
   .team-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .team-head { flex: 1 1 260px; min-width: 0; display: grid; gap: 4px; }
@@ -17,6 +17,7 @@ export const TEAMS_CSS = `
   .team-num { font: 13px var(--mono); color: var(--fg-label); flex: none; }
   .team-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
   .team-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-3); }
+  .team-model { font: 12.5px var(--mono); color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .team-avs { display: flex; flex-wrap: wrap; gap: 6px; }
   .team-cast { flex: 1 1 250px; min-width: 0; display: grid; gap: 6px; }
   .team-actline { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -104,6 +105,10 @@ export const TEAMS_JS = `
     const line = el('div', null, 'team-line');
     line.append(el('span', '#' + id.slice(id.lastIndexOf('#') + 1), 'team-num'), el('span', row.title || id, 'team-title'));
     head.append(line, el('span', (row.repo || id.split('#')[0]) + ' · ' + (row.state || '') + ' · Runde ' + round, 'team-meta'));
+    const modelText = (run.model || '—') + ' · ' + (run.phase || '—');
+    const model = el('span', modelText, 'team-model');
+    model.setAttribute('title', modelText);
+    head.append(model);
     const avs = el('div', null, 'team-avs');
     avs.setAttribute('role', 'group');
     avs.setAttribute('aria-label', teamAria(agents, run));
@@ -145,9 +150,11 @@ export const TEAMS_JS = `
 
   function renderTeams(host, state, now) {
     const rows = (state.issues || []).filter((r) => r.running);
-    const fp = JSON.stringify(rows.map((r) => [r.issue_id, r.issue_identifier, r.title, r.repo, r.state,
+    const slots = (state.counts && state.counts.running) || 0;
+    const queued = (state.counts && state.counts.queued) || 0;
+    const fp = JSON.stringify([rows.length ? null : [slots, queued], rows.map((r) => [r.issue_id, r.issue_identifier, r.title, r.repo, r.state,
       teamAgents(r).map((s) => [s.id, s.status, s.verdict, s.round, (s.sessions || []).length]),
-      r.running.role, !!r.running.session_id, teamPercent(r.running), teamSubsText(r.running)]));
+      r.running.role, r.running.model || null, r.running.phase || null, !!r.running.session_id, teamPercent(r.running), teamSubsText(r.running)])]);
     if (fp === teamFp) {
       for (const r of rows) {
         const t = teamTimes.get(r.issue_id);
@@ -162,7 +169,7 @@ export const TEAMS_JS = `
     }
     teamFp = fp;
     teamTimes.clear();
-    if (!rows.length) host.replaceChildren(el('p', 'Kein Team spielt gerade', 'team-empty'));
+    if (!rows.length) host.replaceChildren(el('p', 'Kein Team spielt gerade · ' + slots + (slots === 1 ? ' Slot belegt' : ' Slots belegt') + ' · ' + queued + ' in der Queue', 'team-empty'));
     else host.replaceChildren(...rows.map((r) => teamRow(r, now)));
     return rows.length;
   }
