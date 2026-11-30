@@ -48,7 +48,7 @@ export const BUDGET_CHART_JS = `
   const B5H_EMPTY = 'Noch keine Auslastung im Zeitraum';
   const B5H_HOUR = 3600000;
 
-  /** The chart: { host, setData(series | null, budgetReport | null), setGate(untilIso | null), range }. */
+  /** The chart: { host, setData(series | null, budgetReport | null), setGate(untilIso | null), measure(), range }. */
   function fiveHourChart(opts) {
     const chart = { range: 'window' };
     const host = el('div', null, 'b5h');
@@ -304,11 +304,13 @@ export const BUDGET_CHART_JS = `
       host.replaceChildren(head, plot, legend(range, !!series.forecast), textLine(range));
     }
 
+    // Re-read the plot width and redraw when it changed (0 while hidden, e.g. a closed details).
+    chart.measure = () => {
+      const w = plot.clientWidth;
+      if (w && Math.abs(w - width) > 1) { width = w; draw(); }
+    };
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => {
-        const w = plot.clientWidth;
-        if (w && Math.abs(w - width) > 1) { width = w; draw(); }
-      }).observe(host);
+      new ResizeObserver(() => chart.measure()).observe(host);
     }
 
     chart.host = host;

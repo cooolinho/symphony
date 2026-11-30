@@ -184,10 +184,10 @@ describe('#605 panel frame', () => {
     assert.ok(plot.querySelector('.b5h-tip'));
   });
 
-  it('keeps bars, week, tokens per role of the panel', async () => {
+  it('keeps bars and week of the panel (tokens per role moved to /stats)', async () => {
     const page = await open({ series: { window: makeSeries('window', [underWindow()]) } });
     assert.equal(page.query('.budget-win').length, 2);
-    assert.ok(text(page.$('budget')).includes('Tokens je Rolle'));
+    assert.ok(!text(page.$('budget')).includes('Tokens je Rolle'));
     assert.ok(text(page.$('budget')).includes('70 %'));
   });
 

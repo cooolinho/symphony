@@ -23,6 +23,11 @@ const LOGS_CSS = `
   .sum-panels { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
   #bh-panel { flex: 999 1 620px; min-width: 0; }
   #rs-panel { flex: 1 1 380px; min-width: 0; }
+  #rt-panel { flex: 1 1 320px; min-width: 0; }
+  .rt-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr) 44px 52px; gap: 8px; align-items: center; font-size: 12.5px; }
+  .rt-name { display: flex; align-items: center; gap: 6px; color: var(--fg-chip); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .rt-pct { color: var(--fg-2); text-align: right; }
+  .rt-tok { color: var(--fg-3); font-size: 12.5px; text-align: right; }
   .bh-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--fg-2); }
   .bh-key { display: inline-flex; align-items: center; gap: 6px; }
   .bh-key::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sky-300); }
@@ -163,6 +168,10 @@ export const LOGS_HTML = page({
     <section class="ui-card g" id="rs-panel" data-section aria-labelledby="h-role-summary">
       <div class="ui-card-head"><h2 class="ui-card-title lbl" id="h-role-summary">Rollen</h2></div>
       <div class="ui-card-body" data-body="role-summary"></div>
+    </section>
+    <section class="ui-card g" id="rt-panel" aria-labelledby="h-role-tokens">
+      <div class="ui-card-head"><h2 class="ui-card-title lbl" id="h-role-tokens">Tokens je Rolle · 5-h-Fenster</h2></div>
+      <div class="ui-card-body" id="role-tokens"></div>
     </section>
   </div>
 
@@ -1386,6 +1395,25 @@ ${CHART_JS}
     loadAnalytics();
   }
   live(refreshOpen, pollEvery(refreshOpen, 60000), 10000);
+
+  /** Tokens per role of the 5 h window (budget report), descending; independent of the selected period. */
+  function renderRoleTokens(report) {
+    const byRole = (report && report.five_hour && report.five_hour.by_role) || {};
+    const entries = Object.entries(byRole).filter(([, n]) => typeof n === 'number' && n > 0).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) { $('role-tokens').replaceChildren(stateBox('empty', 'KEINE DATEN', 'Noch kein Verbrauch im 5-h-Fenster')); return; }
+    const total = entries.reduce((sum, [, n]) => sum + n, 0);
+    const grid = el('div', null, 'rt-grid');
+    for (const [role, tokens] of entries) {
+      const name = uiOwn(UI_ROLE_NAMES, role) || role.charAt(0).toUpperCase() + role.slice(1);
+      const color = uiOwn(UI_ROLE_COLORS, role) || UI_ROLE_COLORS.symphony;
+      const label = el('span', null, 'rt-name');
+      label.append(uiDot(color), el('span', name));
+      grid.append(label, bar((tokens / total) * 100, { height: 6, color }), el('span', Math.round((tokens / total) * 100) + ' %', 'rt-pct mono'), el('span', budgetTokens(tokens), 'rt-tok mono'));
+    }
+    $('role-tokens').replaceChildren(grid);
+  }
+  $('role-tokens').replaceChildren(stateBox('loading', 'LÄDT', 'Budget wird geladen…'));
+  onBudget((report) => renderRoleTokens(report));
   loadAll();
   // Tests load the page in a fake DOM and render a fixture through window.__render.
   if (window.__SYMPHONY_TEST__) window.__render = (d) => { data = d; render(d); };
