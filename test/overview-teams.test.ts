@@ -102,9 +102,32 @@ describe('overview teams', () => {
   it('shows the empty state', () => {
     const { host, render } = setup();
     assert.equal(render({ issues: [] }), 0);
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     assert.equal(render({ issues: [issue(1, null)] }), 0);
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
+  });
+
+  it('E4-1: third head line "model · phase" with fallback, title and update', () => {
+    const { host, render } = setup();
+    render({ issues: [issue(1, runRow({ model: 'opus', phase: 'StreamingTurn' })), issue(2, runRow())] });
+    const m = host.byClass('team-model');
+    assert.equal(m[0]!.textContent, 'opus · StreamingTurn');
+    assert.equal(m[0]!.getAttribute('title'), 'opus · StreamingTurn');
+    assert.equal(m[1]!.textContent, '— · —');
+    assert.match(TEAMS_CSS, /\.team-model \{[^}]*var\(--mono\)[^}]*text-overflow: ellipsis[^}]*white-space: nowrap/);
+    assert.match(TEAMS_CSS, /min-height: 44px/);
+    render({ issues: [issue(1, runRow({ model: 'opus', phase: 'ToolUse' })), issue(2, runRow())] });
+    assert.equal(host.byClass('team-model')[0]!.textContent, 'opus · ToolUse');
+  });
+
+  it('E4-1: empty state shows slots and queue and re-renders when they change', () => {
+    const { host, render } = setup();
+    render({ issues: [], counts: { running: 0, queued: 3 } });
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 3 in der Queue');
+    render({ issues: [], counts: { running: 1, queued: 3 } });
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 1 Slot belegt · 3 in der Queue');
+    render({ issues: [], counts: { running: 1, queued: 5 } });
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 1 Slot belegt · 5 in der Queue');
   });
 
   it('keeps the focus ring in the styles', () => {
