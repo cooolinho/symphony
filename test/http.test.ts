@@ -2360,3 +2360,92 @@ describe('agent activity card (E3-6)', () => {
     for (const c of last.children) assert.ok(c.title, c.className);
   });
 });
+
+describe('agent activity card (E3-6) – independent checks', () => {
+  const block = (sel: string): string => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return (DASHBOARD_HTML.match(new RegExp(`\\n\\s*${esc} \\{([^}]*)\\}`)) ?? [])[1] ?? '';
+  };
+  const running = (n: number, extra: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => ({
+    issue_id: `x${i}`, issue_identifier: `acme/app#${i + 1}`, state: 'In progress', role: 'test-engineer',
+    started_at: `2026-10-30T11:${String(10 + (i % 40)).padStart(2, '0')}:00.000Z`,
+    phase: 'working', model: null, stopping: null, seconds_running: 5, last_event: null, last_event_at: null, last_message: null, ...extra,
+  }));
+
+  it('fixed height is roughly eight rows (200–220 px), no max-height, inner scroll', () => {
+    const feed = block('.feed');
+    const h = Number(/(?:^|[;\s])height: (\d+)px/.exec(feed)?.[1]);
+    assert.ok(h >= 200 && h <= 220, `height ${h}`);
+    assert.doesNotMatch(feed, /max-height/);
+    assert.match(feed, /overflow-y: auto/);
+  });
+
+  it('the feed is a list (ol/ul) with overflow-y: auto and the card does not grow with events', async () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState({ running: running(30), counts: { ...dashboardState().counts, running: 30 } }));
+    const feed = page.$('feed');
+    assert.ok(['ol', 'ul'].includes(feed.tagName));
+    assert.equal(feed.children.length, 30);
+    assert.ok(feed.children.every((li) => li.tagName === 'li'));
+    assert.equal(page.$('activity-section').querySelectorAll('.feed').length, 1);
+  });
+
+  it('columns are cut with ellipsis in the CSS and carry the full text in title', () => {
+    for (const col of ['.feed .t', '.feed .who', '.feed .what']) {
+      const r = block(col);
+      assert.match(r, /overflow: hidden/, col);
+      assert.match(r, /text-overflow: ellipsis/, col);
+      assert.match(r, /white-space: nowrap/, col);
+    }
+    assert.doesNotMatch(block('.feed .what'), /overflow-wrap|word-break|white-space: (normal|pre-wrap)/);
+    const long = 'x'.repeat(150);
+    const page = renderPage(DASHBOARD_HTML, dashboardState({
+      running: running(1, { last_event: 'tool_use', last_event_at: '2026-10-30T11:30:00.000Z', last_message: long }),
+      counts: { ...dashboardState().counts, running: 1 },
+    }));
+    const li = page.$('feed').children[0]!;
+    assert.equal(li.children.length, 3);
+    const titles = li.children.map((c) => c.title);
+    assert.ok(titles.every(Boolean), JSON.stringify(titles));
+    assert.ok(titles.some((t) => t.includes('acme/app#1')), 'issue in title');
+    assert.ok(titles.some((t) => t.includes('tool_use')), 'event in title');
+  });
+
+  it('the 640px media query keeps three columns and never spans .what over the row', () => {
+    const m = /@media \(max-width: 640px\) \{([\s\S]*?)\n  \}/g;
+    let all = '';
+    for (let r; (r = m.exec(DASHBOARD_HTML)); ) all += r[1];
+    const feedPart = all.split('\n').filter((l) => l.includes('.feed')).join('\n');
+    assert.match(feedPart, /grid-template-columns:[^;]+,[^;]+,/);
+    assert.doesNotMatch(feedPart, /grid-column/);
+    assert.doesNotMatch(block('.feed .what'), /grid-column/);
+  });
+
+  it('prefers-reduced-motion switches the feed-in animation off', () => {
+    assert.match(DASHBOARD_HTML, /@keyframes feed-in/);
+    assert.match(DASHBOARD_HTML, /@media \(prefers-reduced-motion: reduce\)[^{]*\{[^{}]*\.feed li\.fresh[^{}]*\{[^}]*animation: none/);
+  });
+
+  it('empty state is exactly one li inside the feed, not a separate block', () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const feed = page.$('feed');
+    assert.equal(feed.children.length, 1);
+    assert.equal(feed.children[0]!.tagName, 'li');
+    assert.ok(feed.children[0]!.textContent.trim().length > 0);
+    assert.match(block('.feed .prompt'), /display: block/);
+  });
+
+  it('card head reads "Agent activity" left and "live · neueste zuerst" right', () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const head = page.$('activity-section').querySelector('.section-head')!;
+    assert.equal(head.children[0]!.textContent, 'Agent activity');
+    assert.equal(head.children[head.children.length - 1]!.textContent, 'live · neueste zuerst');
+  });
+
+  it('screenshot with demo data exists as a PNG; the activity strip file is untouched', () => {
+    const png = fs.readFileSync(path.join(import.meta.dirname, '..', 'docs', 'screenshots', 'masonry-e3-6-agent-activity-1920.png'));
+    assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+    assert.ok(png.length > 5000);
+    const strip = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'http', 'overview-activity.ts'), 'utf8');
+    assert.doesNotMatch(strip, /\.feed\b|feed-in/);
+  });
+});
