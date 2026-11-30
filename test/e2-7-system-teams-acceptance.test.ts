@@ -355,10 +355,10 @@ describe('E2-7 Teams live: panel', () => {
     assert.match(TEAMS_CSS, /\.team-empty \{[^}]*font-size: 13px;[^}]*color: var\(--fg-2\)/);
     const { host, render } = teams();
     render({ issues: [row(1, null), row(2, null)] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     assert.equal(host.byClass('team-row').length, 0);
     render({ issues: [] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     render({ issues: [row(3, runInfo())] });
     assert.ok(!host.textContent.includes('Kein Team spielt gerade'));
   });
@@ -530,7 +530,7 @@ describe('E2-7 Teams live: equalizer and pulse ring only while the session runs'
     assert.equal(host.byClass('team-row').length, 0);
     assert.equal(host.byClass('eq').length, 0);
     assert.equal(host.byClass('ring').length, 0);
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
   it('only the running issues of a mixed state appear, one row each', () => {
