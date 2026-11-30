@@ -28,13 +28,14 @@ function pageContext() {
 }
 
 function cardsOf(ctx: any, system: unknown, state: unknown): FakeElement[] {
-  ctx.fx = { system, state, trend: { slots: [], github: [] } };
-  return Array.from(run(ctx, 'systemCards(fx.system, fx.state, fx.trend)')) as FakeElement[];
+  ctx.fx = { system, state };
+  return Array.from(run(ctx, 'systemCards(fx.system, fx.state)')) as FakeElement[];
 }
 
 const label = (c: FakeElement) => c.byClass('syscard-label')[0]!.textContent;
 const val = (c: FakeElement) => c.byClass('mono')[0]!.textContent;
 const tone = (c: FakeElement) => (['green', 'amber', 'red'] as const).find((t) => c.byClass('syscard-dot')[0]!.style.background === CHIP_TONES[t].c) ?? null;
+const tip = (c: FakeElement) => c.getAttribute('title') ?? '';
 const named = (l: FakeElement[], n: string) => l.find((c) => label(c) === n)!;
 
 function system(over: { cpu?: number | null; memUsed?: number; load?: number; disks?: [string, number][]; gpu?: unknown } = {}) {
@@ -69,12 +70,12 @@ describe('QA system cards: traffic light boundaries', () => {
   it('disk: State card follows the state volume', () => {
     for (const [pct, t] of cases) {
       const l = cardsOf(ctx, system({ disks: [['state', pct]] }), state());
-      assert.equal(tone(named(l, 'Disk · State')), t, String(pct));
+      assert.equal(tone(named(l, 'Disk')), t, String(pct));
     }
   });
   it('slots follow running / max, GitHub API follows the used share', () => {
     for (const [pct, t] of [[75, 'green'], [80, 'amber'], [100, 'red']] as const) {
-      assert.equal(tone(named(cardsOf(ctx, system(), state(pct / 25, 4)), 'Agent-Slots')), t, 'slots ' + pct);
+      assert.equal(tone(named(cardsOf(ctx, system(), state(pct / 25, 4)), 'Slots')), t, 'slots ' + pct);
     }
     for (const [remaining, t] of [[1001, 'green'], [1000, 'amber'], [251, 'amber'], [250, 'red'], [0, 'red']] as const) {
       const api = { remaining, limit: 5000, reset_at: null, observed_at: 'x' };
@@ -95,7 +96,7 @@ describe('QA system cards: "—" and GPU', () => {
     for (const sys of [null, { current: null, history: [], gpu: null, cpu_count: null }]) {
       const l = cardsOf(ctx, sys, state());
       assert.equal(l.length, 6);
-      for (const n of ['CPU', 'RAM', 'Disk · State', 'Load']) {
+      for (const n of ['CPU', 'RAM', 'Disk', 'Load']) {
         assert.equal(val(named(l, n)), '—', n);
         assert.equal(named(l, n).byClass('ui-bar').length, 0, n);
         assert.equal(tone(named(l, n)), null, n);
@@ -110,14 +111,14 @@ describe('QA system cards: "—" and GPU', () => {
     assert.equal(val(named(l, 'CPU')), '—');
     assert.equal(val(named(l, 'Load')), '—');
     assert.notEqual(val(named(l, 'RAM')), '—');
-    assert.notEqual(val(named(l, 'Disk · State')), '—');
+    assert.notEqual(val(named(l, 'Disk')), '—');
   });
-  it('GPU tile only for a non-null gpu', () => {
+  it('a GPU adds no tile, its values are in the CPU tooltip', () => {
     assert.equal(cardsOf(ctx, system(), state()).some((c) => label(c) === 'GPU'), false);
     const gpu = { utilization_percent: 96, memory_used_mib: 100, memory_total_mib: 200, temperature_c: 70 };
     const l = cardsOf(ctx, system({ gpu }), state());
-    assert.equal(l.length, 7);
-    assert.equal(tone(named(l, 'GPU')), 'red');
+    assert.equal(l.length, 6);
+    assert.match(tip(named(l, 'CPU')), /GPU 96 %/);
   });
   it('untrusted host names reach the page as text only', () => {
     const l = cardsOf(ctx, system({ disks: [['state', 10], ['<img src=x onerror=1>', 20]] }), state());
@@ -129,26 +130,23 @@ describe('QA system cards: values 1:1, German, slots and API', () => {
   const ctx = pageContext();
   it('shows the counts and the poll age', () => {
     const l = cardsOf(ctx, system(), state(2, 5, 7, { remaining: 1234, limit: 5000, reset_at: null, observed_at: 'x' }));
-    assert.equal(val(named(l, 'Agent-Slots')), '2');
-    assert.match(named(l, 'Agent-Slots').textContent, /\/ 5/);
-    assert.match(named(l, 'Agent-Slots').textContent, /3 frei · 7 in der Queue/);
+    assert.equal(val(named(l, 'Slots')), '2');
+    assert.match(named(l, 'Slots').textContent, /\/ 5/);
+    assert.match(tip(named(l, 'Slots')), /3 frei · 7 in der Queue/);
     assert.match(named(l, 'GitHub API').textContent, /1\.234/);
-    assert.match(named(l, 'GitHub API').textContent, /Poll vor \d+\s?(s|m|min).* · ok/);
+    assert.match(tip(named(l, 'GitHub API')), /Poll vor \d+\s?(s|m|min).* · ok/);
     assert.match(named(l, 'RAM').textContent, /4\.0.*\/ 10\.0 GB/);
   });
-  it('the State card reads the state volume, a second device adds Disk · Workspaces', () => {
+  it('the Disk tile shows the fuller volume of two devices', () => {
     const s = system({ disks: [['state', 10], ['workspace', 55]] });
     (s.current as any).disks[0].device = 1;
     (s.current as any).disks[1].device = 2;
     const l = cardsOf(ctx, s, state());
-    assert.equal(named(l, 'Disk · State').byClass('ui-bar')[0]!.getAttribute('aria-valuenow'), '10');
-    assert.equal(named(l, 'Disk · Workspaces').byClass('ui-bar')[0]!.getAttribute('aria-valuenow'), '55');
+    assert.equal(l.length, 6);
+    assert.equal(named(l, 'Disk').byClass('ui-bar')[0]!.getAttribute('aria-valuenow'), '55');
   });
-  it('sparkline carries one point per history sample', () => {
-    const c = named(cardsOf(ctx, system(), state()), 'CPU');
-    const svg = c.find((e) => e.tagName === 'svg')[0]!;
-    const pts = svg.descendants().map((e) => e.getAttribute('points')).find(Boolean)!;
-    assert.equal(pts.trim().split(/\s+/).length, 5);
+  it('no tile carries a sparkline', () => {
+    for (const c of cardsOf(ctx, system(), state())) assert.equal(c.find((e) => e.tagName === 'svg').length, 0, label(c));
   });
 });
 
@@ -208,7 +206,7 @@ describe('QA GET /api/v1/system and /api/v1/state feed the cards', () => {
       const l = cardsOf(pageContext(), sys, st);
       assert.equal(l.length, 6);
       assert.equal(val(named(l, 'Load')), '3.00');
-      assert.match(named(l, 'Load').textContent, /5 min 2\.00 · 15 min 1\.00/);
+      assert.match(tip(named(l, 'Load')), /5 min 2\.00 · 15 min 1\.00/);
       assert.equal(val(named(l, 'RAM')), '0.8');
       assert.match(named(l, 'RAM').textContent, /\/ 1\.0 GB/);
       assert.equal(val(named(l, 'GitHub API')), '—');

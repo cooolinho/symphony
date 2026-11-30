@@ -59,14 +59,14 @@ function stateFixture(overrides: { running?: number; max?: number; queued?: numb
 }
 
 const ctx = cardsContext();
-const cards = (system: unknown, state: unknown, trend: unknown = { slots: [], github: [] }): FakeElement[] => {
-  ctx.fixture = { system, state, trend };
-  return Array.from(run(ctx, 'systemCards(fixture.system, fixture.state, fixture.trend)'));
+const cards = (system: unknown, state: unknown): FakeElement[] => {
+  ctx.fixture = { system, state };
+  return Array.from(run(ctx, 'systemCards(fixture.system, fixture.state)'));
 };
 const label = (card: FakeElement) => card.byClass('syscard-label')[0]!.textContent;
 const value = (card: FakeElement) => card.byClass('mono')[0]!.textContent;
 const unit = (card: FakeElement) => card.byClass('syscard-unit')[0]?.textContent;
-const sub = (card: FakeElement) => card.byClass('syscard-sub')[0]?.textContent;
+const sub = (card: FakeElement) => card.getAttribute('title') ?? undefined;
 const dot = (card: FakeElement) => card.byClass('syscard-dot')[0]!.style.background;
 const fill = (card: FakeElement) => card.byClass('ui-bar-fill')[0]?.style.background;
 const bars = (card: FakeElement) => card.byClass('ui-bar');
@@ -74,26 +74,29 @@ const sparks = (card: FakeElement) => card.find((e) => e.tagName === 'svg' && e.
 const byLabel = (list: FakeElement[], name: string) => list.find((c) => label(c) === name)!;
 
 describe('system cards: layout and order', () => {
-  it('renders CPU, RAM, Disk · State, Load, Agent-Slots and GitHub API in this order as .gi cards', () => {
+  it('renders exactly CPU, RAM, Disk, Load, Slots and GitHub API in this order as .gi cards', () => {
     const list = cards(systemFixture(), stateFixture());
     assert.ok(list.every((c) => c.tagName === 'article' && c.classList.contains('syscard') && c.classList.contains('gi')));
-    assert.deepEqual(list.map(label), ['CPU', 'RAM', 'Disk · State', 'Load', 'Agent-Slots', 'GitHub API']);
+    assert.deepEqual(list.map(label), ['CPU', 'RAM', 'Disk', 'Load', 'Slots', 'GitHub API']);
   });
 
-  it('a second volume on another device adds Disk · Workspaces right after Disk · State', () => {
+  it('a second volume on another device stays six tiles; Disk shows the fuller volume and the tooltip names both', () => {
     const system = systemFixture();
     (system.current as any).disks[1].device = 8;
     const list = cards(system, stateFixture());
-    assert.deepEqual(list.map(label), ['CPU', 'RAM', 'Disk · State', 'Disk · Workspaces', 'Load', 'Agent-Slots', 'GitHub API']);
-    assert.equal(value(list[3]!), '45');
-    assert.equal(unit(list[3]!), '/ 50 GB');
+    assert.deepEqual(list.map(label), ['CPU', 'RAM', 'Disk', 'Load', 'Slots', 'GitHub API']);
+    const disk = byLabel(list, 'Disk');
+    assert.equal(value(disk), '45');
+    assert.equal(unit(disk), '/ 50 GB');
+    assert.match(sub(disk)!, /State 20 \/ 100 GB \(20 %\)/);
+    assert.match(sub(disk)!, /Workspaces 45 \/ 50 GB \(90 %\)/);
   });
 
-  it('is a 190px grid with 12px gap above the metric tiles, two columns on narrow screens, inside the System panel', () => {
+  it('is a 3 column grid (2 on narrow screens) inside the System panel above the metric tiles', () => {
     const cardsAt = DASHBOARD_HTML.indexOf('id="system-cards"');
     assert.ok(cardsAt > 0 && cardsAt < DASHBOARD_HTML.indexOf('id="stats"'));
-    assert.match(DASHBOARD_HTML, /\.syscards \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(190px, 1fr\)\); gap: 12px; \}/);
-    assert.match(DASHBOARD_HTML, /\.syscard \{[^}]*padding: 14px 14px 10px;/);
+    assert.match(DASHBOARD_HTML, /\.syscards \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); gap: 8px; \}/);
+    assert.match(DASHBOARD_HTML, /\.syscard \{[^}]*padding: 9px 10px;/);
     assert.match(DASHBOARD_HTML, /<h2 id="system-title">System<\/h2><span class="sys-host" id="system-host">/);
     const narrow = DASHBOARD_HTML.slice(DASHBOARD_HTML.lastIndexOf('@media (max-width: 640px) {'));
     assert.match(narrow.slice(0, narrow.indexOf('\n  }\n')), /\.syscards \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
@@ -109,30 +112,25 @@ describe('system cards: head with host, container and uptime', () => {
     run(local, 'systemData = fixture; renderSystemHost()');
     return node.textContent;
   };
-  it('shows "Host <hostname> · Container <name or —> · seit <uptime>"', () => {
-    assert.equal(head(systemFixture()), 'Host h1 · Container — · seit 1h 0m');
+  it('shows "<hostname> · seit <uptime>"', () => {
+    assert.equal(head(systemFixture()), 'h1 · seit 1h 0m');
     const named = systemFixture();
     named.host = { hostname: 'box', container: 'symphony', uptime_seconds: 90_000 };
-    assert.equal(head(named), 'Host box · Container symphony · seit 1 d 1 h');
+    assert.equal(head(named), 'box · seit 1 d 1 h');
     assert.equal(head(null), '');
   });
 });
 
 describe('system cards: value, unit, bar, sparkline and text', () => {
-  it('every card has a value, a 5 px bar, a sparkline and a text line', () => {
-    const list = cards(systemFixture(), stateFixture(), { slots: [50, 66.7], github: [10, 20] });
+  it('every card has a value, a 5 px bar, a tooltip and no sparkline', () => {
+    const list = cards(systemFixture(), stateFixture());
     for (const card of list) {
       assert.equal(card.byClass('mono').length, 1, label(card));
       assert.equal(bars(card).length, 1, label(card));
       assert.ok(bars(card)[0]!.classList.contains('ui-bar-h5'), label(card));
-      assert.equal(sparks(card).length, 1, label(card));
+      assert.equal(sparks(card).length, 0, label(card));
       assert.ok(sub(card), label(card));
     }
-  });
-
-  it('draws the sparkline from the history (one point per sample)', () => {
-    const cpu = byLabel(cards(systemFixture(), stateFixture()), 'CPU');
-    assert.equal(sparks(cpu)[0]!.children[0]!.getAttribute('points')!.split(' ').length, 3);
   });
 
   it('shows value, unit and text as in the mockup', () => {
@@ -140,10 +138,10 @@ describe('system cards: value, unit, bar, sparkline and text', () => {
     const at = (n: string) => byLabel(list, n);
     assert.deepEqual([value(at('CPU')), unit(at('CPU')), sub(at('CPU'))], ['34', '%', '4 Kerne · 2 Agents aktiv']);
     assert.deepEqual([value(at('RAM')), unit(at('RAM')), sub(at('RAM'))], ['7.5', '/ 16.0 GB', '47 % belegt']);
-    assert.deepEqual([value(at('Disk · State')), unit(at('Disk · State')), sub(at('Disk · State'))], ['20', '/ 100 GB', 'Workspaces 41 GB · Transkripte 9 GB']);
+    assert.deepEqual([value(at('Disk')), unit(at('Disk')), sub(at('Disk'))], ['20', '/ 100 GB', 'State 20 / 100 GB (20 %) · Workspaces 41 GB · Transkripte 9 GB']);
     assert.deepEqual([value(at('Load')), unit(at('Load')), sub(at('Load'))], ['1.52', '1 min', '5 min 0.90 · 15 min 0.40']);
     assert.equal(bars(at('Load'))[0]!.getAttribute('aria-valuenow'), '38');
-    assert.deepEqual([value(at('Agent-Slots')), unit(at('Agent-Slots')), sub(at('Agent-Slots'))], ['2', '/ 3', '1 frei · 4 in der Queue']);
+    assert.deepEqual([value(at('Slots')), unit(at('Slots')), sub(at('Slots'))], ['2', '/ 3', '1 frei · 4 in der Queue']);
     assert.deepEqual([value(at('GitHub API')), unit(at('GitHub API'))], ['4.000', '/ 5.000']);
     assert.match(sub(at('GitHub API'))!, /^Poll vor 12s? · ok$/);
   });
@@ -151,7 +149,7 @@ describe('system cards: value, unit, bar, sparkline and text', () => {
   it('without usage the disk text falls back to "% belegt"', () => {
     const system = systemFixture();
     (system as any).usage = null;
-    assert.equal(sub(byLabel(cards(system, stateFixture()), 'Disk · State')), '20 % belegt');
+    assert.equal(sub(byLabel(cards(system, stateFixture()), 'Disk')), 'State 20 / 100 GB (20 %)');
   });
 });
 
@@ -164,13 +162,13 @@ describe('system cards: colours and traffic light', () => {
     }
   });
 
-  it('every card has its colour on bar and sparkline: RAM violet, disk green, load amber, slots green, GitHub grey', () => {
-    const list = cards(systemFixture(), stateFixture(), { slots: [1, 2], github: [1, 2] });
+  it('every card has its colour on the bar: RAM violet, disk green, load amber, slots green, GitHub grey', () => {
+    const list = cards(systemFixture(), stateFixture());
     assert.equal(fill(byLabel(list, 'CPU')), '#38bdf8');
     assert.equal(fill(byLabel(list, 'RAM')), '#a78bfa');
-    assert.equal(fill(byLabel(list, 'Disk · State')), '#34d399');
+    assert.equal(fill(byLabel(list, 'Disk')), '#34d399');
     assert.equal(fill(byLabel(list, 'Load')), '#fbbf24');
-    assert.equal(fill(byLabel(list, 'Agent-Slots')), '#34d399');
+    assert.equal(fill(byLabel(list, 'Slots')), '#34d399');
     assert.equal(fill(byLabel(list, 'GitHub API')), '#cbd5e1');
   });
 
@@ -184,13 +182,13 @@ describe('system cards: colours and traffic light', () => {
 
   it('slots and GitHub API follow their utilisation', () => {
     const list = cards(systemFixture(), stateFixture({ running: 4, max: 5, api: { remaining: 200, limit: 5000, reset_at: null, observed_at: 'x' } }));
-    assert.equal(dot(byLabel(list, 'Agent-Slots')), CHIP_TONES.amber.c);
+    assert.equal(dot(byLabel(list, 'Slots')), CHIP_TONES.amber.c);
     assert.equal(dot(byLabel(list, 'GitHub API')), CHIP_TONES.red.c);
   });
 });
 
 describe('system cards: missing values and the GPU', () => {
-  it('without /api/v1/system the host cards show "—" without bar, sparkline, text or colour', () => {
+  it('without /api/v1/system the host cards show "—" without bar, tooltip or colour', () => {
     const list = cards(null, stateFixture());
     assert.equal(list.length, 6);
     for (const card of list.slice(0, 4)) {
@@ -200,7 +198,7 @@ describe('system cards: missing values and the GPU', () => {
       assert.equal(sparks(card).length, 0, label(card));
       assert.equal(sub(card), undefined, label(card));
     }
-    assert.equal(value(byLabel(list, 'Agent-Slots')), '2');
+    assert.equal(value(byLabel(list, 'Slots')), '2');
   });
 
   it('a null value empties only its own card', () => {
@@ -211,7 +209,7 @@ describe('system cards: missing values and the GPU', () => {
 
     const system = systemFixture();
     system.current = { ...system.current!, memory: null as never, load: null as never, disks: [{ name: 'state', path: '/d', used_bytes: null, total_bytes: null }] as never };
-    for (const name of ['RAM', 'Load', 'Disk · State']) {
+    for (const name of ['RAM', 'Load', 'Disk']) {
       const card = byLabel(cards(system, stateFixture()), name);
       assert.equal(value(card), '—', name);
       assert.equal(bars(card).length, 0, name);
@@ -221,24 +219,20 @@ describe('system cards: missing values and the GPU', () => {
 
   it('without a state, or without a tracker budget, slots and GitHub API show "—"', () => {
     const list = cards(systemFixture(), null);
-    assert.equal(value(byLabel(list, 'Agent-Slots')), '—');
+    assert.equal(value(byLabel(list, 'Slots')), '—');
     assert.equal(value(byLabel(list, 'GitHub API')), '—');
     const noBudget = byLabel(cards(systemFixture(), stateFixture({ api: null })), 'GitHub API');
     assert.equal(value(noBudget), '—');
     assert.equal(bars(noBudget).length, 0);
   });
 
-  it('gpu null gives no GPU card, a set GPU a last card', () => {
+  it('a GPU never adds a tile; its values are in the CPU tooltip', () => {
     assert.equal(cards(systemFixture(), stateFixture()).length, 6);
+    assert.doesNotMatch(sub(byLabel(cards(systemFixture(), stateFixture()), 'CPU'))!, /GPU/);
     const gpu = { utilization_percent: 40, memory_used_mib: 1024, memory_total_mib: 8192, temperature_c: 61 };
     const list = cards(systemFixture(42.5, gpu), stateFixture());
-    assert.equal(list.length, 7);
-    const card = list.at(-1)!;
-    assert.equal(label(card), 'GPU');
-    assert.equal(value(card), '40');
-    assert.equal(sub(card), '1024 / 8192 MiB · 61 °C');
-    assert.equal(dot(card), CHIP_TONES.green.c);
-    assert.equal(sparks(card).length, 1);
+    assert.equal(list.length, 6);
+    assert.match(sub(byLabel(list, 'CPU'))!, /GPU 40 % · 1024 \/ 8192 MiB · 61 °C/);
   });
 });
 
@@ -252,7 +246,7 @@ describe('system cards: own 10 s interval', () => {
     assert.match(body, /catch \{\s*systemData = null;/);
   });
 
-  it('loadSystem renders "—" when the request fails and keeps a 360-point trend for slots and GitHub API', async () => {
+  it('loadSystem renders "—" when the request fails and keeps no client-side trend', async () => {
     const local = cardsContext();
     const host = new FakeElement('section');
     local.$ = () => host;
@@ -267,10 +261,9 @@ describe('system cards: own 10 s interval', () => {
     local.fixture = stateFixture({ running: 1, max: 4 });
     run(local, 'lastState = fixture');
     local.fetch = async () => ({ ok: true, json: async () => systemFixture(85) });
-    for (let i = 0; i < 365; i++) await run(local, 'loadSystem()');
-    assert.equal(run(local, 'trend.slots.length'), 360);
-    assert.equal(run(local, 'trend.slots.at(-1)'), 25);
-    assert.equal(Math.round(run(local, 'trend.github.at(-1)')), 20);
+    await run(local, 'loadSystem()');
+    assert.equal(run(local, "typeof trend"), 'undefined');
+    assert.doesNotMatch(DASHBOARD_HTML, /pushTrend/);
     assert.equal(dot(host.children[0]!), CHIP_TONES.amber.c);
   });
 });
