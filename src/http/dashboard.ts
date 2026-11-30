@@ -10,9 +10,6 @@ import { AURORA, page } from './ui/layout.ts';
 import { SYSTEM_COLORS } from './ui/palette.ts';
 
 const DASHBOARD_CSS = `
-  /* Dispatch gate: new dispatches wait for an account-wide session limit (a notice, not an error). */
-  .dispatch-gate { border-color: var(--amber-line); background: linear-gradient(180deg, var(--amber-dim), rgba(11, 17, 21, .8));
-    display: flex; align-items: center; gap: 10px; padding: 12px 16px; color: var(--amber); font: 12.5px/1.6 var(--mono); overflow-wrap: anywhere; }
   .card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   /* Matrix rain: a few faint glyph columns behind everything, disabled for small screens and reduced motion. */
   .rain { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
@@ -59,12 +56,6 @@ const DASHBOARD_CSS = `
   .agent-head .tags { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
   /* Integration chips (e.g. Laravel Boost) sit above the card link so their tooltip shows. */
   .int-chips { display: contents; }
-  .repos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 14px; }
-  .repos-label { font: 500 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-  .repo-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .repo-chip { color: var(--text); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  a.repo-chip:hover { border-color: var(--cyan-line); color: var(--cyan); }
-  .repo-chip.all { color: var(--muted); }
   .chip.flag-human { color: var(--red); border-color: var(--red-line); background: var(--red-dim); font-weight: 600; }
   .chip.flag-budget.near { color: var(--amber); border-color: var(--amber-line); }
   .chip.flag-budget.over { color: var(--red); border-color: var(--red-line); }
@@ -210,10 +201,6 @@ export const DASHBOARD_HTML = page({
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Logs</a>
     </div>
   </div>
-  <section id="repositories" class="repos" aria-label="Repositories" hidden><span class="repos-label">Repositories</span><div class="repo-list" id="repo-list"></div></section>
-  <section id="dispatch-gate" class="dispatch-gate" role="status" hidden>
-    <span class="dot tone-amber"></span><span id="dispatch-gate-text"></span>
-  </section>
 
   <div class="masonry" id="ov-masonry">
   <section class="agents-section teams-section wide" id="teams-section" aria-labelledby="teams-title">
@@ -356,26 +343,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       host.append(s);
     }
   })();
-
-  // ------------------------------------------------------------------ header
-
-  function renderRepositories(h) {
-    const list = h.repositories;
-    $('repositories').hidden = false;
-    let nodes;
-    if (Array.isArray(list) && list.length) {
-      nodes = list.map((name) => {
-        const a = el('a', name, 'chip repo-chip');
-        a.href = 'https://github.com/' + name;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        return a;
-      });
-    } else {
-      nodes = [el('span', 'all repositories on the board', 'chip repo-chip all')];
-    }
-    patchChildren($('repo-list'), nodes);
-  }
 
   // ------------------------------------------------------------------ agent cards
 
@@ -1259,12 +1226,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     renderHead(state, Date.now(), true);
     renderActivityLegend($('tool-activity-legend'), actRoles(state, activityData ? activityData.events : []));
     brainSetProfile(state);
-    renderRepositories(h);
-    const gate = h.dispatch_gate;
-    $('dispatch-gate').hidden = !gate;
-    setText($('dispatch-gate-text'), gate
-      ? 'Dispatch paused until ' + fmtStamp(gate.until) + ' · session limit (' + gate.window + ') · started by ' + gate.issue_identifier
-      : '');
 
     const t = state.agent_totals;
     const running = state.counts.running;

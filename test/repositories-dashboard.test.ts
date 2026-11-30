@@ -127,42 +127,32 @@ describe('configuredRepositories edge cases (#277)', () => {
 });
 
 describe('dashboard page: repositories bar (#277)', () => {
-  it('is served first in <main>, before the existing sections, which are all still there', async () => {
+  it('serves the head with the chip row and no separate bar', async () => {
     const { page } = await serve(provider('$R'), { R: 'acme/app' });
-    const bar = page.indexOf('id="repositories"');
-    assert.ok(bar > page.indexOf('<main id="main">'), 'bar inside main');
-    for (const id of ['alerts', 'dispatch-gate', 'running-section']) {
-      const at = page.indexOf(`id="${id}"`);
-      assert.ok(at > bar, `${id} comes after the repositories bar`);
-    }
     assert.match(page, /class="page-title ov-head"/);
-    assert.match(page, /id="repo-list"/);
-  });
-
-  it('is hidden until a snapshot arrives and shows its label', () => {
-    assert.match(DASHBOARD_HTML, /<section id="repositories"[^>]*\bhidden\b/);
-    assert.match(DASHBOARD_HTML, />Repositories<\/span>/);
+    assert.match(page, /id="ov-chips"/);
+    assert.doesNotMatch(page, /id="(repositories|repo-list|dispatch-gate)"/);
+    assert.ok(page.indexOf('id="running-section"') > page.indexOf('id="ov-chips"'));
   });
 
   it('wraps long chip lists and never overflows its container', () => {
-    assert.match(DASHBOARD_HTML, /\.repos \{[^}]*flex-wrap: wrap/);
-    assert.match(DASHBOARD_HTML, /\.repo-list \{[^}]*flex-wrap: wrap/);
-    assert.match(DASHBOARD_HTML, /\.repo-list \{[^}]*min-width: 0/);
-    assert.match(DASHBOARD_HTML, /\.repo-chip \{[^}]*max-width: 100%/);
+    assert.match(DASHBOARD_HTML, /\.ov-chips \{[^}]*flex-wrap: wrap/);
+    assert.match(DASHBOARD_HTML, /\.ov-repo \{[^}]*min-width: 0/);
+    assert.match(DASHBOARD_HTML, /\.ov-repo \.ui-chip \{[^}]*max-width: 100%/);
   });
 
-  it('is shown and the header goes live when a snapshot is rendered', () => {
+  it('has no chips until a snapshot arrives; the header then goes live', () => {
     const page = renderPage(DASHBOARD_HTML);
-    assert.equal(page.$('repositories').hidden, true);
+    assert.equal(page.$('ov-chips').querySelectorAll('a.ov-repo').length, 0);
     page.render(withRepositories(['acme/app']));
-    assert.equal(page.$('repositories').hidden, false);
+    assert.equal(page.$('ov-chips').querySelectorAll('a.ov-repo').length, 1);
     assert.ok(page.$('shell-live').classList.contains('tone-green'));
   });
 });
 
 const withRepositories = (repositories: unknown) => dashboardState({ health: { ...dashboardState().health, repositories } });
 
-describe('dashboard client: renderRepositories through the page (#277)', () => {
+describe('dashboard client: repository chips through the page (#277)', () => {
   const run = (repositories: unknown, again?: unknown) => {
     const page = renderPage(DASHBOARD_HTML, withRepositories(repositories));
     if (again !== undefined) page.render(withRepositories(again));
@@ -171,41 +161,45 @@ describe('dashboard client: renderRepositories through the page (#277)', () => {
 
   it('shows every repository as an owner/name link to GitHub, in order, opening safely in a new tab', () => {
     const page = run(['acme/app', 'acme/api', 'other/lib']);
-    const chips = page.$('repo-list').children;
+    const chips = page.$('ov-chips').querySelectorAll('a.ov-repo');
     assert.deepEqual(chips.map((c) => c.textContent), ['acme/app', 'acme/api', 'other/lib']);
     assert.deepEqual(chips.map((c) => c.href), ['https://github.com/acme/app', 'https://github.com/acme/api', 'https://github.com/other/lib']);
     for (const chip of chips) {
       assert.equal(chip.tagName, 'a');
-      assert.match(chip.className, /\bchip\b/);
+      assert.equal(chip.querySelectorAll('.ui-chip').length, 1);
       assert.equal(chip.target, '_blank');
       assert.match(chip.rel, /noopener/);
+      assert.match(chip.rel, /noreferrer/);
     }
-    assert.equal(page.$('repositories').hidden, false);
   });
 
   it('sets names as text, never as markup (no XSS)', () => {
     const evil = '"><img src=x onerror=alert(1)>/<script>alert(2)</script>';
-    const [chip] = run([evil]).$('repo-list').children;
+    const [chip] = run([evil]).$('ov-chips').querySelectorAll('a.ov-repo');
     assert.equal(chip!.textContent, evil);
-    assert.equal(chip!.children.length, 0);
+    assert.equal(chip!.querySelectorAll('img').length, 0);
+    assert.equal(chip!.querySelectorAll('script').length, 0);
   });
 
   it('shows a hint instead of links without a restriction, also for an empty list or a missing field', () => {
     for (const repositories of [null, [], undefined]) {
-      const chips = run(repositories).$('repo-list').children;
-      assert.equal(chips.length, 1);
-      assert.equal(chips[0]!.textContent, 'all repositories on the board');
-      assert.equal(chips[0]!.tagName, 'span');
-      assert.equal(chips[0]!.href, '');
+      const page = run(repositories);
+      assert.equal(page.$('ov-chips').querySelectorAll('a.ov-repo').length, 0);
+      const last = page.$('ov-chips').children.at(-1)!;
+      assert.equal(last.textContent, 'alle Repositories');
+      assert.equal(last.tagName, 'span');
+      assert.equal(last.href, '');
     }
   });
 
   it('replaces the chips when the list changes', () => {
-    const grown = run(['a/b'], ['a/b', 'c/d', 'e/f']).$('repo-list').children;
+    const links = (p: ReturnType<typeof run>) => p.$('ov-chips').querySelectorAll('a.ov-repo');
+    const grown = links(run(['a/b'], ['a/b', 'c/d', 'e/f']));
     assert.deepEqual(grown.map((c) => c.textContent), ['a/b', 'c/d', 'e/f']);
-    const shrunk = run(['a/b', 'c/d', 'e/f'], ['c/d']).$('repo-list').children;
+    const shrunk = links(run(['a/b', 'c/d', 'e/f'], ['c/d']));
     assert.deepEqual(shrunk.map((c) => c.href), ['https://github.com/c/d']);
-    const cleared = run(['a/b'], null).$('repo-list').children;
-    assert.deepEqual(cleared.map((c) => c.textContent), ['all repositories on the board']);
+    const cleared = run(['a/b'], null).$('ov-chips');
+    assert.equal(cleared.querySelectorAll('a.ov-repo').length, 0);
+    assert.equal(cleared.children.at(-1)!.textContent, 'alle Repositories');
   });
 });

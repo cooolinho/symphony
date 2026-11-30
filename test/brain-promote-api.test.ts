@@ -37,7 +37,6 @@ const json = (res: Res): any => JSON.parse(res.body);
 const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 const sha256 = (buffer: Buffer): string => createHash('sha256').update(buffer).digest('hex');
 const note = (front: string, body = '# N\n'): string => `---\n${front}\n---\n${body}`;
-const ACC_DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10); // inside the 30-day access-log retention
 const CANDIDATE = note('type: lesson\nstatus: candidate\ncreated: 2026-10-20');
 
 interface Env {
@@ -93,6 +92,8 @@ async function withEnv(files: Record<string, string>, run: (env: Env) => Promise
 
 const candidates = async (port: number): Promise<string[]> => json(await request(port, 'GET', '/api/v1/brain/candidates')).candidates.map((c: { path: string }) => c.path);
 const post = (env: Env, action: string, notePath: string): Promise<Res> => request(env.port, 'POST', `/api/v1/brain/candidates/${encodeURIComponent(notePath)}/${action}`);
+/** Yesterday (UTC): access-log rows must stay inside the 30-day retention, fixed dates age out. */
+const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 describe('POST approve (E7-6b)', () => {
   it('moves into the type folder, sets status and updated, commits as human and answers path and hash', async () => {
@@ -359,11 +360,11 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
   const paths = (res: Res): string[] => json(res).access.map((a: { path_or_query: string }) => a.path_or_query);
 
   const log =
-    row(ACC_DAY + 'T10:00:00.000Z', 'developer', 'Lessons/Caching.md', 'tune') +
-    row(ACC_DAY + 'T11:00:00.000Z', 'architect', 'Decisions/d.md', 'about CACHING') +
-    row(ACC_DAY + 'T12:00:00.000Z', 'developer', 'Inbox/x.md') +
-    row(ACC_DAY + 'T13:00:00.000Z', 'tester', 'cache invalidation', 'verify', 'search') +
-    row(ACC_DAY + 'T14:00:00.000Z', 'developer', 'Lessons/other.md', '');
+    row(`${DAY}T10:00:00.000Z`, 'developer', 'Lessons/Caching.md', 'tune') +
+    row(`${DAY}T11:00:00.000Z`, 'architect', 'Decisions/d.md', 'about CACHING') +
+    row(`${DAY}T12:00:00.000Z`, 'developer', 'Inbox/x.md') +
+    row(`${DAY}T13:00:00.000Z`, 'tester', 'cache invalidation', 'verify', 'search') +
+    row(`${DAY}T14:00:00.000Z`, 'developer', 'Lessons/other.md', '');
 
   it('lists newest first, and filters by role', async () => {
     await withEnv({}, async (env) => {
@@ -420,7 +421,7 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
   });
 
   it('caps the page size', async () => {
-    const many = Array.from({ length: 650 }, (_, i) => row(`${ACC_DAY}T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`, 'developer', `Lessons/n${i}.md`, 'p')).join('');
+    const many = Array.from({ length: 650 }, (_, i) => row(`${DAY}T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`, 'developer', `Lessons/n${i}.md`, 'p')).join('');
     await withEnv({}, async (env) => {
       const dflt = json(await request(env.port, 'GET', '/api/v1/brain/access'));
       assert.equal(dflt.access.length, 100, 'default 100');
@@ -436,7 +437,7 @@ describe('GET /api/v1/brain/access (E7-6b)', () => {
       const res = await request(env.port, 'GET', '/api/v1/brain/access');
       assert.equal(res.status, 200);
       assert.deepEqual(paths(res), ['Lessons/b.md', 'Lessons/a.md']);
-    }, { prepare: prepare(`${row(ACC_DAY + 'T10:00:00.000Z', 'developer', 'Lessons/a.md', 'p')}not json\n{"half":\n\n${row(ACC_DAY + 'T11:00:00.000Z', 'developer', 'Lessons/b.md', 'p')}`) });
+    }, { prepare: prepare(`${row(`${DAY}T10:00:00.000Z`, 'developer', 'Lessons/a.md', 'p')}not json\n{"half":\n\n${row(`${DAY}T11:00:00.000Z`, 'developer', 'Lessons/b.md', 'p')}`) });
   });
 });
 
