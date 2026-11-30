@@ -40,15 +40,15 @@ describe('headChips', () => {
   const text = (c: FakeElement) => c.textContent;
   it('shows Tracker ok and Workflow gültig in green with a dot, and no clash chip', () => {
     const list = chips({ health: { workflow_version: 3 } });
-    assert.deepEqual(list.map(text), ['Tracker ok', 'Workflow gültig']);
-    for (const c of list) assert.equal(c.querySelectorAll('.ui-dot').length, 1);
+    assert.deepEqual(list.map(text), ['Tracker ok', 'Workflow gültig', 'alle Repositories']);
+    for (const c of list.slice(0, 2)) assert.equal(c.querySelectorAll('.ui-dot').length, 1);
     assert.equal(list[0]!.style.color, list[1]!.style.color);
     assert.equal(list[1]!.title, 'v3');
   });
 
   it('turns red on a tracker or workflow error and carries the message as tooltip', () => {
     const list = chips({ health: { last_tracker_error: { at: 'x', message: 'tracker down' }, workflow_error: { message: 'wf broken' } } });
-    assert.deepEqual(list.map(text), ['Tracker Fehler', 'Workflow ungültig']);
+    assert.deepEqual(list.map(text), ['Tracker Fehler', 'Workflow ungültig', 'alle Repositories']);
     assert.equal(list[0]!.title, 'tracker down');
     assert.equal(list[1]!.title, 'wf broken');
     const ok = chips({ health: {} });
@@ -57,14 +57,81 @@ describe('headChips', () => {
 
   it('shows the write-clash chip in amber only for open clashes', () => {
     const clash = (status: string) => ({ id: status, path: 'a.md', status, at: ['2026-10-31T11:00:00Z', '2026-10-31T11:03:00Z'] });
-    assert.equal(chips({ health: {} }).length, 2);
-    assert.equal(chips({ health: {}, brain_clashes: [clash('resolved')] }).length, 2);
+    assert.equal(chips({ health: {} }).length, 3);
+    assert.equal(chips({ health: {}, brain_clashes: [clash('resolved')] }).length, 3);
     const one = chips({ health: {}, brain_clashes: [clash('open'), clash('resolved')] });
-    assert.equal(one.length, 3);
+    assert.equal(one.length, 4);
     assert.equal(text(one[2]!), '1 Write-Clash');
     assert.equal(text(chips({ health: {}, brain_clashes: [clash('open'), clash('open')] })[2]!), '2 Write-Clashes');
     assert.equal(one[2]!.querySelectorAll('.ui-dot').length, 1);
     assert.notEqual(one[2]!.style.color, one[0]!.style.color);
+  });
+});
+
+describe('headChips: repositories and dispatch pause', () => {
+  const text = (c: FakeElement) => c.textContent;
+  const repos = (repositories: unknown) => chips({ health: { repositories } }).slice(2);
+  const gate = { until: '2026-10-30T14:00:00Z', window: 'five_hour', issue_identifier: 'acme/app#2' };
+
+  it('shows one GitHub link chip per repository, up to four', () => {
+    const two = repos(['acme/app', 'acme/api']);
+    assert.deepEqual(two.map(text), ['acme/app', 'acme/api']);
+    for (const a of two) {
+      assert.equal(a.tagName.toLowerCase(), 'a');
+      assert.equal(a.href, 'https://github.com/' + a.textContent);
+      assert.equal(a.target, '_blank');
+      assert.match(a.rel, /noopener/);
+      assert.match(a.rel, /noreferrer/);
+    }
+    assert.equal(repos(['a/1', 'a/2', 'a/3', 'a/4']).length, 4);
+  });
+
+  it('collapses more than four repositories into one chip with the names in the title', () => {
+    const five = repos(['a/1', 'a/2', 'a/3', 'a/4', 'a/5']);
+    assert.equal(five.length, 1);
+    assert.equal(text(five[0]!), '5 Repositories');
+    assert.equal(five[0]!.title, 'a/1, a/2, a/3, a/4, a/5');
+    assert.equal(five[0]!.tagName.toLowerCase(), 'span');
+  });
+
+  it('shows a neutral "alle Repositories" chip without a configured list', () => {
+    for (const health of [{ repositories: null }, { repositories: [] }, {}]) {
+      const last = chips({ health }).at(-1)!;
+      assert.equal(text(last), 'alle Repositories');
+      assert.equal(last.tagName.toLowerCase(), 'span');
+      assert.ok(!last.href);
+    }
+  });
+
+  it('renders a hostile repository name as text only', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const [a] = repos([evil]);
+    assert.equal(a!.textContent, evil);
+    assert.equal(a!.querySelectorAll('img').length, 0);
+    assert.equal(a!.querySelectorAll('script').length, 0);
+  });
+
+  it('adds an amber role=status chip "Dispatch pausiert" with the reason in the title during a pause', () => {
+    const list = chips({ health: { dispatch_gate: gate, repositories: ['acme/app'] } });
+    assert.deepEqual(list.map(text), ['Tracker ok', 'Workflow gültig', 'Dispatch pausiert', 'acme/app']);
+    const g = list[2]!;
+    assert.equal(g.getAttribute('role'), 'status');
+    assert.equal(g.querySelectorAll('.ui-dot').length, 1);
+    assert.notEqual(g.style.color, list[0]!.style.color);
+    assert.match(g.title, /^bis .+ · Session-Limit \(five_hour\) · ausgelöst von acme\/app#2$/);
+    assert.ok(!chips({ health: {} }).some((c) => text(c) === 'Dispatch pausiert'));
+  });
+
+  it('shows no chips offline, even with a pause and repositories', () => {
+    const c = scriptContext(BASE_JS, ALERTS_JS, HEAD_JS);
+    const subEl = run(c, 'document.createElement("p")');
+    const box = run(c, 'document.createElement("div")');
+    c.document.getElementById = (id: string) => (id === 'ov-subtitle' ? subEl : box);
+    c.s = { issues: [], queue: [], health: { dispatch_gate: gate, repositories: ['a/b'] } };
+    run(c, 'renderHead(s, 0, true)');
+    assert.equal(box.children.length, 4);
+    run(c, 'renderHead(s, 0, false)');
+    assert.equal(box.children.length, 0);
   });
 });
 

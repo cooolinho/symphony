@@ -115,6 +115,7 @@ describe('Brain-Zugriffe', () => {
     for (const row of r) assert.equal(row.children.length, 4);
     assert.match(r[0]!.querySelector('.brain-line-t')!.textContent, /^\d\d:\d\d:\d\d$/);
     assert.equal(r[0]!.querySelector('.brain-line-who')!.textContent, 'Developer #7');
+    assert.equal(r[0]!.querySelector('.brain-line-who')!.getAttribute('title'), 'Developer #7');
     assert.equal(r[0]!.querySelector('.brain-line-op')!.textContent, 'READ');
     assert.equal(r[0]!.querySelector('.brain-line-note')!.getAttribute('title'), 'Notes/n0.md');
     assert.equal(s.$('brain-count').textContent, '8 von 50');

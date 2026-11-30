@@ -196,7 +196,7 @@ describe('Brain-Zugriffe: kompakte Zeilen', () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => mk({ at: new Date(NOW - i * 60000).toISOString(), path_or_query: `Notes/n${i}.md` }));
   it('compact line CSS: four columns, one-line height, ellipsis, no overflow on 390 px', () => {
     const r = rule(BRAIN_CSS, '.brain-line');
-    hasDecl(r, 'grid-template-columns: 62px 104px 72px minmax(0,1fr)');
+    hasDecl(r, 'grid-template-columns: 62px 140px 72px minmax(0,1fr)');
     hasDecl(r, 'padding: 5px 2px');
     hasDecl(r, 'line-height: 18px');
     hasDecl(rule(BRAIN_CSS, '.brain-line > *'), 'min-width: 0');

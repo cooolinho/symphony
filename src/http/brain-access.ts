@@ -1,7 +1,9 @@
 /**
- * The Brain access helpers shared by the overview card ("Brain-Zugriffe", compact one-line rows via
- * `brainCompactRow`) and the Brain page (section "Zugriffe", `brainAccessView`): role filter chips, a search over path and purpose, day labels and three-column rows. Filter and search work on
- * the loaded rows (no request). The JS needs only BASE_JS (el, uiDot, filterChip, filterGroup, patchChildren,
+ * The Brain access helpers shared by the overview card ("Brain-Zugriffe": compact one-line rows via `brainCompactRow`)
+ * and the Brain page (section "Zugriffe"). Chips, search and day labels belong only to `brainAccessView` (Brain page):
+ * role filter chips, a search over path and purpose, day labels and three-column rows.
+ * Filter and search work on the loaded rows (no request). The overview card does not use them: it renders 8 one-line rows via `brainCompactRow`.
+ * The JS needs only BASE_JS (el, uiDot, filterChip, filterGroup, patchChildren,
  * pad2, uiOwn, UI_ROLE_*). Element ids are parameters of `brainAccessView(ids)`; the filter state lives in its closure.
  */
 import { iconSvg } from './icons.ts';
@@ -25,7 +27,7 @@ export const BRAIN_ACCESS_CSS = `
   .brain-purpose { font-size: 12.5px; font-style: italic; color: var(--fg-2, var(--text-2)); }
   .brain-purpose.brain-nopurpose { color: ${TEXT.fgFaint}; }
   .brain-lines { list-style: none; margin: 0; padding: 0; }
-  .brain-line { display: grid; grid-template-columns: 62px 104px 72px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 2px; border-top: 1px solid rgba(255, 255, 255, .06); font-size: 12.5px; line-height: 18px; }
+  .brain-line { display: grid; grid-template-columns: 62px 140px 72px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 5px 2px; border-top: 1px solid rgba(255, 255, 255, .06); font-size: 12.5px; line-height: 18px; }
   .brain-line:first-child { border-top: 0; }
   .brain-line > * { min-width: 0; }
   .brain-line-t { font: 12px var(--mono); color: var(--fg-3, var(--muted)); }
@@ -128,6 +130,7 @@ export const BRAIN_ACCESS_JS = `
     const issue = brainIssue(e);
     const who = el('span', brainRoleName(e.role) + (issue ? ' ' + issue : ''), 'brain-line-who');
     who.style.color = brainRoleColor(e.role);
+    who.setAttribute('title', who.textContent);
     const op = brainOp(e);
     const opEl = el('span', op.label, 'brain-line-op');
     opEl.style.color = op.color;

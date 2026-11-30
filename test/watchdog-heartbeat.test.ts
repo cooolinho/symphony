@@ -98,13 +98,13 @@ describe('dashboard watchdog chip', () => {
   };
 
   it('shows no chip when the watchdog is not set up', () => {
-    assert.deepEqual(chips({ watchdog: null }).map((c) => c.textContent), ['Tracker ok', 'Workflow gültig']);
-    assert.deepEqual(chips({}).map((c) => c.textContent), ['Tracker ok', 'Workflow gültig']);
+    assert.deepEqual(chips({ watchdog: null }).map((c) => c.textContent), ['Tracker ok', 'Workflow gültig', 'alle Repositories']);
+    assert.deepEqual(chips({}).map((c) => c.textContent), ['Tracker ok', 'Workflow gültig', 'alle Repositories']);
   });
 
   it('shows "Watchdog läuft" in green next to the other chips, with the mode as tooltip', () => {
     const list = chips({ watchdog: { running: true, mode: 'act', last_tick_at: '2026-11-13T11:59:30.000Z' } });
-    assert.deepEqual(list.map((c) => c.textContent), ['Tracker ok', 'Workflow gültig', 'Watchdog läuft']);
+    assert.deepEqual(list.map((c) => c.textContent), ['Tracker ok', 'Workflow gültig', 'Watchdog läuft', 'alle Repositories']);
     assert.equal(list[2]!.style.color, list[0]!.style.color);
     assert.equal(list[2]!.querySelectorAll('.ui-dot').length, 1);
     assert.match(list[2]!.title, /Modus act/);
