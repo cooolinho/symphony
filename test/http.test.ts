@@ -28,6 +28,8 @@ import { SystemCollector } from '../src/system/metrics.ts';
 import { Orchestrator } from '../src/orchestrator/orchestrator.ts';
 import { FakeRunner, FakeTracker, ManualTimers, StaticWorkflow, baseFront, makeIssue, makeWorkflow, inlineScripts, reindentScripts, renderPage, tempDir, until } from './helpers.ts';
 
+const ACC_DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10); // inside the 30-day access-log retention
+
 /** Raw request so tests can set the Host header freely. */
 function request(
   port: number,
@@ -2011,7 +2013,7 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
   });
 
   it('GET /access filters by the exact issue', async () => {
-    const row = (issue: string, p: string) => `${JSON.stringify({ at: '2026-10-30T10:00:00.000Z', run: 'r', issue, role: 'developer', op: 'read', path_or_query: p, result: 'ok' })}\n`;
+    const row = (issue: string, p: string) => `${JSON.stringify({ at: ACC_DAY + 'T10:00:00.000Z', run: 'r', issue, role: 'developer', op: 'read', path_or_query: p, result: 'ok' })}\n`;
     const { server } = await start({ access: row('acme/app#1', 'a.md') + row('acme/app#10', 'b.md') });
     try {
       const res = await request(server.port, 'GET', '/api/v1/brain/access?issue=acme%2Fapp%231');
@@ -2027,9 +2029,9 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
       `${JSON.stringify({ at, run: 'r', issue: 'acme/app#1', role, op: 'read', path_or_query: pathOrQuery, ...(purpose !== undefined ? { purpose } : {}), result: 'ok' })}\n`;
     const { server } = await start({
       access:
-        row('2026-10-30T10:00:00.000Z', 'developer', 'Lessons/caching.md', 'p') +
-        row('2026-10-30T11:00:00.000Z', 'architect', 'Decisions/d.md', 'about caching') +
-        row('2026-10-30T12:00:00.000Z', 'developer', 'Inbox/x.md'),
+        row(ACC_DAY + 'T10:00:00.000Z', 'developer', 'Lessons/caching.md', 'p') +
+        row(ACC_DAY + 'T11:00:00.000Z', 'architect', 'Decisions/d.md', 'about caching') +
+        row(ACC_DAY + 'T12:00:00.000Z', 'developer', 'Inbox/x.md'),
     });
     try {
       const byRole = await request(server.port, 'GET', '/api/v1/brain/access?role=developer');
@@ -2040,9 +2042,9 @@ describe('brain access, clashes and promotion routes (E7-6b)', () => {
       const byQ = json(await request(server.port, 'GET', '/api/v1/brain/access?q=caching')).access;
       assert.deepEqual(byQ.map((a: { path_or_query: string }) => a.path_or_query), ['Decisions/d.md', 'Lessons/caching.md']);
       const first = json(await request(server.port, 'GET', '/api/v1/brain/access?limit=1'));
-      assert.deepEqual(first.access.map((a: { at: string }) => a.at), ['2026-10-30T12:00:00.000Z']);
+      assert.deepEqual(first.access.map((a: { at: string }) => a.at), [ACC_DAY + 'T12:00:00.000Z']);
       const second = json(await request(server.port, 'GET', `/api/v1/brain/access?limit=1&before=${first.next_before}`));
-      assert.deepEqual(second.access.map((a: { at: string }) => a.at), ['2026-10-30T11:00:00.000Z']);
+      assert.deepEqual(second.access.map((a: { at: string }) => a.at), [ACC_DAY + 'T11:00:00.000Z']);
       assert.equal((await request(server.port, 'POST', '/api/v1/brain/access')).status, 405);
     } finally {
       await server.close();
