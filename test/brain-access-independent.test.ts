@@ -272,19 +272,17 @@ describe('E5-1 /brain: polling, empty state, Brain off, errors', () => {
   });
 });
 
-describe('E5-1 overview card stays unchanged', () => {
-  it('still has the Brain access card with search field, role chips and list', () => {
+describe('E5-2 overview card is compact', () => {
+  it('has the list and the counter but no search field and no role chips', () => {
     const p = renderPage(DASHBOARD_HTML);
     assert.ok(p.query('#brain-access').length === 1);
-    assert.ok(p.query('#brain-access #brain-roles').length === 1);
-    const q = p.query('#brain-access #brain-q')[0]!;
-    assert.ok(q, 'search field');
-    assert.equal(q.getAttribute('placeholder'), 'Notiz oder Zweck suchen');
+    assert.equal(p.query('#brain-access #brain-roles').length, 0);
+    assert.equal(p.query('#brain-access #brain-q').length, 0);
     assert.ok(p.query('#brain-access #brain-access-list').length === 1);
     assert.ok(p.query('#brain-access #brain-count').length === 1);
   });
 
-  it('the overview still loads 50 accesses and renders them with the shared logic', async () => {
+  it('the overview still loads 50 accesses and renders 8 compact rows', async () => {
     const list = Array.from({ length: 50 }, (_, i) => acc({ path_or_query: `n/${i}.md`, at: `2026-10-30T10:${String(i).padStart(2, '0')}:00Z` }));
     const fetch = (url: string): unknown => {
       if (url.includes('/brain/vitals')) return vitals;
@@ -295,6 +293,6 @@ describe('E5-1 overview card stays unchanged', () => {
     const p = renderPage(DASHBOARD_HTML, undefined, { fetch });
     await settle();
     assert.ok(p.fetches.some((f) => f.url === '/api/v1/brain/access?limit=50'));
-    assert.equal(p.query('#brain-access-list li.row').length, 50);
+    assert.equal(p.query('#brain-access-list li.brain-line').length, 8);
   });
 });
