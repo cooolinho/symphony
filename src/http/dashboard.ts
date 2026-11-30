@@ -102,27 +102,27 @@ const DASHBOARD_CSS = `
   .agents-empty[hidden] { display: none; }
 
   /* Lower area: activity stream */
-  .feed { list-style: none; margin: 0; padding: 10px 0; max-height: 360px; overflow-y: auto; border-radius: var(--radius-sm);
+  .feed { list-style: none; margin: 0; padding: 10px 0; height: 216px; box-sizing: border-box; overflow-y: auto; border-radius: var(--radius-sm);
     background: rgba(0, 0, 0, .35); border: 1px solid var(--line); font: 12.5px/1.65 var(--mono); }
-  .feed li { display: grid; grid-template-columns: 72px minmax(0, 9.5em) minmax(0, 1fr); gap: 12px; padding: 1px 14px; color: var(--muted);
+  .feed li { display: grid; grid-template-columns: 72px minmax(0, 9.5em) minmax(0, 1fr); gap: 12px; padding: 1px 14px; color: var(--muted); white-space: nowrap;
     border-left: 2px solid transparent; }
   .feed li:nth-child(n+6) { opacity: .75; }
   .feed li:nth-child(n+16) { opacity: .55; }
   .feed li.latest { background: linear-gradient(90deg, rgba(61, 220, 132, .07), transparent 70%); border-left-color: var(--green); }
   .feed li.fresh { animation: feed-in .6s var(--ease); }
   @keyframes feed-in { from { background: rgba(61, 220, 132, .14); } }
-  .feed .t { color: var(--faint); }
+  .feed .t { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feed li.latest .t { color: var(--text-2); }
   .feed .who { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .feed .what { color: var(--text-2); overflow-wrap: anywhere; }
+  .feed .what { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feed .what.tone-green { color: var(--green); } .feed .what.tone-cyan { color: var(--cyan); }
   .feed .what.tone-amber { color: var(--amber); } .feed .what.tone-red { color: var(--red); }
   .feed li.latest .what:not([class*="tone-"]) { color: var(--text); }
-  .feed .prompt { color: var(--green); padding: 2px 14px; display: block; }
+  .feed .prompt { color: var(--green); padding: 2px 14px; display: block; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 640px) {
-    .feed li { grid-template-columns: 64px minmax(0, 1fr); gap: 2px 10px; }
-    .feed .what { grid-column: 1 / -1; padding-left: 74px; }
+    .feed li { grid-template-columns: 56px minmax(0, 6em) minmax(0, 1fr); gap: 8px; }
   }
+  @media (prefers-reduced-motion: reduce) { .feed li.fresh { animation: none; } }
 
   /* Issue cards: the pipeline strip */
   .agent .pipe { margin: -2px 0; }
@@ -260,7 +260,7 @@ ${BRAIN_PANELS_HTML}
   <section id="activity-section" aria-labelledby="activity-title">
     <div class="section-head">
       <h2 id="activity-title">Agent activity</h2>
-      <span class="meta">live stream · newest first</span>
+      <span class="meta">live · neueste zuerst</span>
     </div>
     <ol class="feed" id="feed" aria-live="off"></ol>
   </section>
@@ -749,7 +749,9 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       const li = el('li', null, (i === 0 ? 'latest' : '') + (a.rendered ? '' : ' fresh'));
       a.rendered = true;
       const who = el('span', shortId(a.issue), 'who'); who.title = a.issue;
-      li.append(el('span', fmtClock(a.at), 't'), who, el('span', a.text, 'what' + (a.tone ? ' tone-' + a.tone : '')));
+      const when = el('span', fmtClock(a.at), 't'); when.title = a.at;
+      const what = el('span', a.text, 'what' + (a.tone ? ' tone-' + a.tone : '')); what.title = a.text;
+      li.append(when, who, what);
       return li;
     }));
   }
