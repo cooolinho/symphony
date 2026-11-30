@@ -402,8 +402,8 @@ whole account. While a worker waits for the reset of one of these limits, Sympho
 letting each of them run into the limit (each would create a workspace, fail right away and use up its own retries).
 Running agents, retries and reconciliation with the board continue. The gate ends by itself when the wait ends (reset
 reached, issue released, **Retry now**) or when a turn of any agent finishes successfully after the limit. If several
-workers wait, the gate lasts until the latest time. The dashboard then shows the notice
-*Dispatch paused until … · session limit (five_hour) · started by …*, and `GET /api/v1/state` the field
+workers wait, the gate lasts until the latest time. The overview head then shows an amber chip *Dispatch pausiert*; its tooltip names until when, the window and the
+issue. `GET /api/v1/state` carries the field
 `health.dispatch_gate` (`reason`, `window`, `until`, `issue_identifier`, else `null`). Model limits, `overage` and
 limits without a known window never close this gate.
 
@@ -1139,9 +1139,10 @@ Every issue in the plan carries a reason (`reason.code` and a text; times in the
 
 The dashboard only runs if `SYMPHONY_PORT` is set or you call `npm start -- --port 4000`. It listens on the address
 from `SYMPHONY_HOST`, by default only on `127.0.0.1`. The header shows system status, workflow version, poll interval
-and last poll. Below it, *Repositories* lists the repositories from `tracker.provider.repositories`
-(`GITHUB_REPOSITORY` in the shipped `WORKFLOW.md`) as links to GitHub; without the setting it shows *all repositories
-on the board*. Next comes a row of system cards (two columns on narrow screens): CPU, memory, disk (one bar per
+and last poll. *Repositories* are chips in the status row of the head: the repositories from
+`tracker.provider.repositories` (`GITHUB_REPOSITORY` in the shipped `WORKFLOW.md`) as links to GitHub (up to four
+individually, from five on one chip *N Repositories* with the names in its tooltip); without the setting it shows
+*alle Repositories*. Next comes a row of system cards (two columns on narrow screens): CPU, memory, disk (one bar per
 volume from `system.volumes`), load 1/5/15 (bar = 1-minute load per CPU), agent slots (running / total, with the queue)
 and the GitHub API budget (remaining / limit of the last response, with the time since the last poll), plus a GPU card
 when `system.gpu` is enabled. Each card shows the value, a bar and a sparkline of the last hour, coloured green below

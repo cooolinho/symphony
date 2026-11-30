@@ -57,11 +57,9 @@ describe('E3-1 container and cards', () => {
     for (const id of CARDS) assert.equal(page.$(id).parentElement, box, id);
   });
 
-  it('page head, repositories and the dispatch gate stay above the container, outside of it', () => {
-    for (const id of ['repositories', 'dispatch-gate']) {
-      const el = page.document.getElementById(id) as FakeElement | null;
-      if (el) assert.ok(!box.contains(el), id);
-    }
+  it('repositories and the dispatch gate are chips in the head now: the old bars are gone', () => {
+    for (const id of ['repositories', 'dispatch-gate']) assert.equal(page.document.getElementById(id), null, id);
+    assert.ok(!box.contains(page.$('ov-chips')));
   });
 
   it('every card is a section whose aria-labelledby names a heading that exists once and sits inside the card', () => {

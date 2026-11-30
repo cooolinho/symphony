@@ -59,14 +59,14 @@ describe('E2-8 title block', () => {
   it('chips: Tracker ok and Workflow gültig with a dot, no clash chip', () => {
     const page = renderPage(DASHBOARD_HTML, dashboardState({ health: health() }));
     const chips = page.query('#ov-chips .ui-chip');
-    assert.deepEqual(chips.map((c) => c.textContent), ['Tracker ok', 'Workflow gültig']);
-    for (const c of chips) assert.equal(c.querySelectorAll('.ui-dot').length, 1, 'a dot per chip');
+    assert.deepEqual(chips.map((c) => c.textContent), ['Tracker ok', 'Workflow gültig', 'alle Repositories']);
+    for (const c of chips.slice(0, 2)) assert.equal(c.querySelectorAll('.ui-dot').length, 1, 'a dot per chip');
   });
 
   it('chips: tracker error turns the tracker chip red, the workflow chip stays', () => {
     const ok = renderPage(DASHBOARD_HTML, dashboardState({ health: health() })).query('#ov-chips .ui-chip');
     const bad = renderPage(DASHBOARD_HTML, dashboardState({ health: health({ last_tracker_error: { at: iso(-5), message: 'HTTP 502' } }) })).query('#ov-chips .ui-chip');
-    assert.deepEqual(bad.map((c) => c.textContent), ['Tracker Fehler', 'Workflow gültig']);
+    assert.deepEqual(bad.map((c) => c.textContent), ['Tracker Fehler', 'Workflow gültig', 'alle Repositories']);
     assert.notEqual(bad[0]!.style.color, ok[0]!.style.color, 'tracker chip changes colour');
     assert.equal(bad[1]!.style.color, ok[1]!.style.color, 'workflow chip keeps its colour');
     assert.match(String(bad[0]!.style.color), /^#(fca5a5|f87171|fecaca)$/i, 'red');
@@ -74,14 +74,14 @@ describe('E2-8 title block', () => {
   });
 
   it('chips: workflow error shows "Workflow ungültig"', () => {
-    assert.deepEqual(chipTexts(dashboardState({ health: health({ workflow_error: { message: 'bad yaml' } }) })), ['Tracker ok', 'Workflow ungültig']);
+    assert.deepEqual(chipTexts(dashboardState({ health: health({ workflow_error: { message: 'bad yaml' } }) })), ['Tracker ok', 'Workflow ungültig', 'alle Repositories']);
   });
 
   it('chips: write-clash chip only for n > 0, amber, singular/plural', () => {
     const clash = (id: string, status = 'open') => ({ id, path: `n/${id}.md`, status, at: [iso(-600), iso(-420)], roles: ['reviewer', 'developer'], issues: ['acme/app#4', 'acme/app#5'] });
-    assert.equal(chipTexts(dashboardState({ health: health() })).length, 2);
-    assert.equal(chipTexts(dashboardState({ health: health(), brain_clashes: [] })).length, 2);
-    assert.deepEqual(chipTexts(dashboardState({ health: health(), brain_clashes: [clash('a')] })), ['Tracker ok', 'Workflow gültig', '1 Write-Clash']);
+    assert.equal(chipTexts(dashboardState({ health: health() })).length, 3);
+    assert.equal(chipTexts(dashboardState({ health: health(), brain_clashes: [] })).length, 3);
+    assert.deepEqual(chipTexts(dashboardState({ health: health(), brain_clashes: [clash('a')] })), ['Tracker ok', 'Workflow gültig', '1 Write-Clash', 'alle Repositories']);
     const two = renderPage(DASHBOARD_HTML, dashboardState({ health: health(), brain_clashes: [clash('a'), clash('b')] })).query('#ov-chips .ui-chip');
     assert.equal(two[2]!.textContent, '2 Write-Clashes');
     assert.match(String(two[2]!.style.color), /^#(fcd34d|fbbf24|fde68a)$/i, 'amber');

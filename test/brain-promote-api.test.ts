@@ -94,6 +94,8 @@ async function withEnv(files: Record<string, string>, run: (env: Env) => Promise
 
 const candidates = async (port: number): Promise<string[]> => json(await request(port, 'GET', '/api/v1/brain/candidates')).candidates.map((c: { path: string }) => c.path);
 const post = (env: Env, action: string, notePath: string): Promise<Res> => request(env.port, 'POST', `/api/v1/brain/candidates/${encodeURIComponent(notePath)}/${action}`);
+/** Yesterday (UTC): access-log rows must stay inside the 30-day retention, fixed dates age out. */
+const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
 describe('POST approve (E7-6b)', () => {
   it('moves into the type folder, sets status and updated, commits as human and answers path and hash', async () => {
