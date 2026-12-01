@@ -27,11 +27,11 @@ describe('E2-3 Teams next to Alerts on the overview', () => {
     assert.deepEqual(dupes, []);
   });
 
-  it('keeps the Teams section, the Running section and the Alerts panel on the page', () => {
+  it('keeps the Teams section and the Alerts panel, and no Running section on the page', () => {
     assert.match(DASHBOARD_HTML, /id="teams-section"/);
     assert.match(DASHBOARD_HTML, /id="teams"/);
     assert.match(DASHBOARD_HTML, /id="teams-count"/);
-    assert.ok(DASHBOARD_HTML.indexOf('id="teams-section"') < DASHBOARD_HTML.indexOf('id="running-section"') || !DASHBOARD_HTML.includes('id="running-section"'));
+    assert.doesNotMatch(DASHBOARD_HTML, /id="running-section"/);
     assert.match(DASHBOARD_HTML, /class="team-row|\.team-row/);
     assert.match(DASHBOARD_HTML, /alert/i);
   });

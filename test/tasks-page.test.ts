@@ -175,7 +175,7 @@ describe('tasks page (E5-1)', () => {
   });
 
   it('is linked from the overview, whose queue, blocked and slot sections moved here (E5-2)', () => {
-    assert.ok(DASHBOARD_HTML.includes('<a class="section-link" href="/tasks">Alle Tasks</a>'));
+    assert.ok(DASHBOARD_HTML.includes('<a class="teams-all" href="/tasks">Alle Tasks →</a>'));
     assert.doesNotMatch(DASHBOARD_HTML, /id="(slot-settings|slots|model-controls|next-section|waiting-section|paused-section|blocked-section)"/);
   });
 

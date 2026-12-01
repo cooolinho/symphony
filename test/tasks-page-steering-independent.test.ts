@@ -320,30 +320,27 @@ describe('overview after the move (E5-2)', () => {
     }
   });
 
-  it('keeps one compact line "n Slots belegt · m in der Queue · Alle Tasks" linking to /tasks', () => {
-    assert.match(DASHBOARD_HTML, /<a class="section-link" href="\/tasks">Alle Tasks<\/a>/);
-    const p = render([issueRow()], { counts: { ...dashboardState().counts, running: 2, queued: 7 } });
-    assert.equal(text(p.$('tasks-line-text')), '2 Slots belegt · 7 in der Queue');
-    assert.match(text(p.$('tasks-line')), /Alle Tasks$/);
-    const one = render([], { counts: { ...dashboardState().counts, running: 1, queued: 1 } });
-    assert.equal(text(one.$('tasks-line-text')), '1 Slot belegt · 1 in der Queue');
-    const none = render([], { counts: { ...dashboardState().counts, running: 0, queued: 0 } });
-    assert.equal(text(none.$('tasks-line-text')), '0 Slots belegt · 0 in der Queue');
+  it('shows slots and queue in the Teams live empty state and links to /tasks', () => {
+    assert.match(DASHBOARD_HTML, /<a class="teams-all" href="\/tasks">Alle Tasks/);
+    const empty = (slots: number, queued: number) => text(render([], { counts: { ...dashboardState().counts, running: slots, queued } }).$('teams'));
+    assert.equal(empty(2, 7), 'Kein Team spielt gerade · 2 Slots belegt · 7 in der Queue');
+    assert.equal(empty(1, 1), 'Kein Team spielt gerade · 1 Slot belegt · 1 in der Queue');
+    assert.equal(empty(0, 0), 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
-  it('updates the line on the next state', () => {
+  it('updates the empty state on the next state', () => {
     const p = render([], { counts: { ...dashboardState().counts, running: 1, queued: 1 } });
     p.render(dashboardState({ issues: [], counts: { ...dashboardState().counts, running: 4, queued: 9 } }));
-    assert.equal(text(p.$('tasks-line-text')), '4 Slots belegt · 9 in der Queue');
+    assert.equal(text(p.$('teams')), 'Kein Team spielt gerade · 4 Slots belegt · 9 in der Queue');
   });
 
-  it('draws cards only for running issues; next, waiting and paused rows stay on /tasks', () => {
+  it('draws a team row only for running issues; next, waiting and paused rows stay on /tasks', () => {
     const next = issueRow({ issue_id: '2', issue_identifier: 'acme/app#2', section: 'next', status: 'queued', running: null, position: 1 });
     const wait = issueRow({ issue_id: '3', issue_identifier: 'acme/app#3', section: 'waiting', status: 'retrying', running: null });
     const pause = issueRow({ issue_id: '4', issue_identifier: 'acme/app#4', section: 'paused', status: 'paused', running: null });
     const p = render([issueRow(), next, wait, pause], { counts: { ...dashboardState().counts, running: 1, queued: 1 } });
-    assert.equal(p.$('running').children.length, 1);
-    assert.equal(p.query('button.restart').filter((b) => ['Retry now', 'Start now', 'Resume now'].includes(text(b))).length, 0);
+    assert.equal(p.query('.team-row').length, 1);
+    assert.equal(p.query('button.restart').length, 0);
   });
 
   it('still serves the Tasks page with the steering area', async () => {

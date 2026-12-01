@@ -132,7 +132,7 @@ describe('dashboard page: repositories bar (#277)', () => {
     assert.match(page, /class="page-title ov-head"/);
     assert.match(page, /id="ov-chips"/);
     assert.doesNotMatch(page, /id="(repositories|repo-list|dispatch-gate)"/);
-    assert.ok(page.indexOf('id="running-section"') > page.indexOf('id="ov-chips"'));
+    assert.ok(page.indexOf('id="teams-section"') > page.indexOf('id="ov-chips"'));
   });
 
   it('wraps long chip lists and never overflows its container', () => {
