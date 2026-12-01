@@ -1407,6 +1407,7 @@ ${CHART_JS}
       const name = uiOwn(UI_ROLE_NAMES, role) || role.charAt(0).toUpperCase() + role.slice(1);
       const color = uiOwn(UI_ROLE_COLORS, role) || UI_ROLE_COLORS.symphony;
       const label = el('span', null, 'rt-name');
+      label.title = name;
       label.append(uiDot(color), el('span', name));
       grid.append(label, bar((tokens / total) * 100, { height: 6, color }), el('span', Math.round((tokens / total) * 100) + ' %', 'rt-pct mono'), el('span', budgetTokens(tokens), 'rt-tok mono'));
     }
