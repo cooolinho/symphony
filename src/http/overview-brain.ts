@@ -1,11 +1,12 @@
 /**
  * "Brain-Vitals" and "Brain-Zugriffe" panels of the overview: four vitals tiles with a footer (writes, reads, open
- * conflicts, last commit) and an Obsidian button, and the access log with role chips, a search over path and purpose,
- * day labels and three-column rows. Role filter and search work on the loaded rows (no request).
+ * conflicts, last commit) and an Obsidian button, and the compact access card: the 8 newest of the 50 loaded
+ * entries as one-line rows (time, role #issue, operation, note), a counter "8 von N" and a link to /brain#zugriffe.
+ * Filter, search and day labels live on the Brain page only.
  * Without the Brain API (404 brain_disabled, network error) both panels stay hidden. Inlined into the page
  * (BRAIN_CSS/BRAIN_PANELS_HTML/BRAIN_JS after ALERTS_JS); all top-level names start with `brain`/`BRAIN_`/`renderBrain`/`loadBrain`.
  */
-import { BRAIN_ACCESS_CSS, BRAIN_ACCESS_JS, brainAccessControlsHtml } from './brain-access.ts';
+import { BRAIN_ACCESS_CSS, BRAIN_ACCESS_JS } from './brain-access.ts';
 import { SCALES } from './ui/palette.ts';
 
 export const BRAIN_CSS = `
@@ -14,6 +15,7 @@ export const BRAIN_CSS = `
   .brain-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; font: 12px var(--mono); color: var(--fg-3, var(--muted)); }
   .brain-access { display: flex; flex-direction: column; gap: 12px; }
   .brain-access > .section-head { margin: 0; }
+  .brain-all { font-size: 13px; white-space: nowrap; }
   #brain-count { font: 12px var(--mono); color: var(--fg-3, var(--muted)); }
   ${BRAIN_ACCESS_CSS}
 `;
@@ -29,10 +31,10 @@ export const BRAIN_PANELS_HTML = `
     </section>
     <section class="panel brain-access" id="brain-access" aria-labelledby="brain-access-title" hidden>
       <div class="section-head">
-        <h2 class="lbl" id="brain-access-title">Brain-Zugriffe</h2>
-        <span class="mono" id="brain-count"></span>
+        <h2 class="lbl" id="brain-access-title">Brain-Zugriffe <span class="count mono" id="brain-count"></span></h2>
+        <a class="brain-all" id="brain-all" href="/brain#zugriffe">Alle auf der Brain-Seite →</a>
       </div>
-      ${brainAccessControlsHtml({ roles: 'brain-roles', input: 'brain-q', list: 'brain-access-list' })}
+      <div id="brain-access-list"></div>
     </section>
 `;
 
@@ -41,7 +43,7 @@ export const BRAIN_JS = BRAIN_ACCESS_JS + `
   const BRAIN_AMBER = '${SCALES.amber[400]}';
   const BRAIN_SKY = '${SCALES.sky[300]}';
   const BRAIN_VIOLET = '${SCALES.violet[300]}';
-  const brainAccess = brainAccessView({ roles: 'brain-roles', count: 'brain-count', list: 'brain-access-list' });
+  const BRAIN_SHOWN = 8;
   let brainSeq = 0;
 
   function brainValidVitals(v) {
@@ -86,9 +88,15 @@ export const BRAIN_JS = BRAIN_ACCESS_JS + `
     else host.replaceChildren();
   }
 
-  function brainSetProfile(state) {
-    brainAccess.setProfile(state);
-    if (!document.getElementById('brain-access').hidden) brainAccess.render(Date.now());
+  function renderBrainAccess(list) {
+    const all = Array.isArray(list) ? list.filter((e) => e && typeof e === 'object') : [];
+    const shown = all.slice(0, BRAIN_SHOWN);
+    document.getElementById('brain-count').textContent = brainInt(shown.length) + ' von ' + brainInt(all.length);
+    const host = document.getElementById('brain-access-list');
+    if (!shown.length) { host.replaceChildren(el('p', 'Noch keine Zugriffe', 'brain-empty')); return; }
+    const ol = el('ol', null, 'brain-lines');
+    ol.append(...shown.map(brainCompactRow));
+    host.replaceChildren(ol);
   }
 
   async function brainFetch(url) {
@@ -116,16 +124,11 @@ export const BRAIN_JS = BRAIN_ACCESS_JS + `
     ]);
     if (seq !== brainSeq) return;
     const ok = brainValidVitals(vitals) && !!page && Array.isArray(page.access);
-    brainShow(ok);
-    if (!ok) { brainAccess.setEntries([]); return; }
-    brainAccess.setEntries(page.access);
+    if (!ok) { document.getElementById('brain-access-list').replaceChildren(); brainShow(false); return; }
     const conflicts = clashes && Array.isArray(clashes.clashes) ? clashes.clashes.length : 0;
     const now = Date.now();
     renderBrainVitals(vitals, conflicts, now);
-    brainAccess.render(now);
-  }
-
-  function brainBind(input) {
-    brainAccess.bind(input);
+    renderBrainAccess(page.access);
+    brainShow(true);
   }
 `;

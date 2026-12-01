@@ -315,38 +315,6 @@ describe('agent page: renderResults', () => {
   });
 });
 
-describe('dashboard card: flagChips', () => {
-  const chips = (row: Record<string, unknown>): FakeElement[] => {
-    const page = renderPage(DASHBOARD_HTML, dashboardState({ issues: [issueRow(row)] }));
-    return page.$('running').querySelectorAll('.chip.flag-human, .chip.flag-budget');
-  };
-
-  it('shows a needs human badge for the needs-human label, whatever its case', () => {
-    for (const label of ['needs-human', 'Needs-Human', ' needs-human ']) {
-      const result = chips({ labels: ['bug', label], budget: null });
-      assert.equal(result.length, 1, label);
-      assert.match(result[0]!.textContent, /needs human/);
-    }
-    assert.equal(chips({ labels: ['bug'], budget: null }).length, 0);
-    assert.equal(chips({ labels: undefined, budget: undefined }).length, 0);
-  });
-
-  it('shows the budget used against the cap, and warns near and over it', () => {
-    const [ok] = chips({ labels: [], budget: { cost_usd: 1, max_issue_cost_usd: 10 } });
-    assert.equal(ok!.textContent, '$1.00 / $10.00');
-    assert.doesNotMatch(ok!.className, /near|over/);
-    const [near] = chips({ labels: [], budget: { cost_usd: 8.5, max_issue_cost_usd: 10 } });
-    assert.match(near!.className, /near/);
-    const [over] = chips({ labels: [], budget: { cost_usd: 12, max_issue_cost_usd: 10 } });
-    assert.match(over!.className, /over/);
-  });
-
-  it('shows no budget chip without a cap', () => {
-    assert.equal(chips({ labels: [], budget: null }).length, 0);
-    assert.equal(chips({ labels: [], budget: { cost_usd: 3, max_issue_cost_usd: 0 } }).length, 0);
-  });
-});
-
 describe('agent page: renderGate', () => {
   const gate = {
     target: 'In review',

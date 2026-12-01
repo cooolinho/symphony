@@ -192,13 +192,12 @@ describe('http extension', () => {
     assert.match(page.body, /<nav class="shell-nav" aria-label="Hauptnavigation">/);
     // Markup of the sections; what the page script does with them is covered by 'dashboard page behaviour'.
     assert.doesNotMatch(page.body, /Issues in flight/);
-    assert.match(page.body, /<div class="agents" id="running"><\/div>/);
-    assert.match(page.body, /<span class="count" id="running-count"><\/span>/);
+    assert.doesNotMatch(page.body, /id="(running|running-count|running-section|issues-empty)"/);
     // Slots, queue and blocked moved to the Tasks page (E5-2); the overview keeps a compact line that links there.
     assert.doesNotMatch(page.body, /id="(slot-settings|slots|model-controls|next-section|waiting-section|paused-section|blocked-section)"/);
-    assert.match(page.body, /<p class="tasks-line" id="tasks-line">[^]*<a class="section-link" href="\/tasks">Alle Tasks<\/a>/);
-    assert.match(page.body, /\.pipe-verdict\.vd-warn/);
-    assert.match(page.body, /\.pipe-node\.st-skipped/);
+    assert.doesNotMatch(page.body, /tasks-line/);
+    assert.match(page.body, /<a class="teams-all" href="\/tasks">Alle Tasks/);
+    assert.doesNotMatch(page.body, /\.pipe-node/);
     assert.match(page.body, /id="shell-poll"/);
     assert.doesNotMatch(page.body, /id="(repositories|repo-list|dispatch-gate|dispatch-gate-text)"/);
     assert.doesNotMatch(page.body, /class="dispatch-gate"|\.repo-list \{|\.repo-chip/);
@@ -1586,42 +1585,9 @@ describe('dashboard page behaviour', () => {
       ...over,
     });
   const render = (issues: unknown[], over: Record<string, unknown> = {}, opts = {}) => renderPage(DASHBOARD_HTML, dashboardState({ issues, ...over }), opts);
-  const buttons = (page: ReturnType<typeof renderPage>) => page.query('button.restart');
-  const button = (page: ReturnType<typeof renderPage>, text: string) => {
-    const found = buttons(page).find((b) => b.textContent === text);
-    assert.ok(found, `button ${text}`);
-    return found;
-  };
-
   it('loads the state, the history and the system cards and the budget when the page opens', () => {
     const page = renderPage(DASHBOARD_HTML);
     assert.deepEqual(page.fetches.map((f) => f.url), ['/api/v1/budget', '/api/v1/state', '/api/v1/history', '/api/v1/activity?minutes=30', '/api/v1/brain/vitals', '/api/v1/brain/access?limit=50', '/api/v1/brain/clashes?status=open', '/api/v1/system', '/api/v1/brain/clashes?status=open', '/api/v1/brain/vitals']);
-  });
-
-  it('shows only running cards and the compact line to /tasks; the dispatch plan lives on the Tasks page', () => {
-    const page = render(
-      [issueRow(), waiting({ issue_id: '3', issue_identifier: 'acme/app#3', section: 'next', status: 'queued', retry: null, reason: { code: 'ready', text: 'Ready' }, position: 1 }), waiting()],
-      { counts: { ...dashboardState().counts, running: 1, queued: 4 } },
-    );
-    assert.equal(page.$('running').children.length, 1);
-    assert.equal(page.$('running-count').textContent, '01');
-    assert.equal(page.$('tasks-line-text').textContent, '1 Slot belegt · 4 in der Queue');
-    const idle = render([], { counts: { ...dashboardState().counts, running: 3, queued: 0 } });
-    assert.equal(idle.$('tasks-line-text').textContent, '3 Slots belegt · 0 in der Queue');
-  });
-
-  it('links the card title to the issue page and shows model and phase of a running issue', () => {
-    const page = render([issueRow()], { counts: { ...dashboardState().counts, running: 1 } });
-    assert.equal(page.$('running').querySelector('a.agent-link')!.href, '/issue?id=acme%2Fapp%231');
-    const fields = page.$('running').querySelectorAll('dd').map((d) => d.textContent);
-    assert.deepEqual(fields, ['claude-code-default', 'StreamingTurn']);
-  });
-
-  it('offers Pause on a running card and posts the click', () => {
-    const page = render([issueRow()], { counts: { ...dashboardState().counts, running: 1 } });
-    assert.deepEqual(buttons(page).map((b) => b.textContent), ['Pause']);
-    page.click(button(page, 'Pause'));
-    assert.deepEqual(page.fetches.filter((f) => f.method === 'POST').map((f) => `${f.method} ${f.url}`), [`POST /api/v1/acme%2Fapp%231/pause`]);
   });
 
   it('names held models in the alerts panel only', () => {
@@ -1630,20 +1596,6 @@ describe('dashboard page behaviour', () => {
     assert.match(page.$('alerts-list').textContent, /Model-Hold.*opus pausiert · Limit bis \d\d:\d\d/);
     assert.equal(page.$('alerts-count').textContent, '1');
     assert.equal(render([]).$('alerts-count').textContent, '0');
-  });
-
-  const stagesOf = (verdictStage: Record<string, unknown>) => [
-    { id: 'dev', label: 'developer', kind: 'agent', columns: ['In progress'], status: 'active', sessions: [], verdict: null, round: null, ...verdictStage },
-    { id: 'rev', label: 'reviewer', kind: 'agent', columns: ['Review'], status: 'skipped', sessions: [], verdict: null, round: null },
-  ];
-
-  it('draws the pipeline of a card with its verdict, round and skipped stage', () => {
-    const page = render([issueRow({ stages: stagesOf({ verdict: 'changes_needed', round: 1 }) })]);
-    const nodes = page.$('running').querySelectorAll('.pipe-node');
-    assert.equal(nodes.length, 2);
-    assert.match(nodes[0]!.title, /verdict: changes needed · round 1/);
-    assert.match(nodes[1]!.className, /st-skipped/);
-    assert.equal(page.$('running').querySelectorAll('.pipe-node.st-skipped').length, 1);
   });
 
   it('shows the dispatch pause as an amber status chip in the head only when the session limit paused the dispatch', () => {
@@ -1656,11 +1608,6 @@ describe('dashboard page behaviour', () => {
     assert.ok(!render([]).$('ov-chips').children.some((c) => c.textContent === 'Dispatch pausiert'));
   });
 
-  it('disables every control on a bind that does not allow remote control', () => {
-    const page = render([issueRow()], { controls: { retry: false }, counts: { ...dashboardState().counts, running: 1 } });
-    assert.equal(buttons(page).length, 0);
-    assert.match(page.$('running').textContent, /Controls disabled/);
-  });
 });
 
 describe('agent page behaviour', () => {
@@ -2250,7 +2197,7 @@ describe('E0-8 subagents per stage, also after the run', () => {
 });
 
 describe('overview masonry (E3-1)', () => {
-  const CARDS = ['teams-section', 'running-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+  const CARDS = ['teams-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
   const open = async () => {
     const { renderPage } = await import('./helpers.ts');
     return renderPage(DASHBOARD_HTML, dashboardState());
@@ -2302,7 +2249,7 @@ describe('overview masonry (E3-1)', () => {
 
   it('shows empty states as one line inside the card', async () => {
     const page = await open();
-    assert.ok(['p'].includes(page.$('issues-empty').tagName));
+    assert.ok(page.$('teams').querySelector('p.team-empty'));
     assert.doesNotMatch(DASHBOARD_HTML, /class="cursor"|\.agents-empty \{[^}]*(border|dashed)/);
   });
 
@@ -2310,5 +2257,142 @@ describe('overview masonry (E3-1)', () => {
     const { MASONRY_CSS } = await import('../src/http/ui/masonry.ts');
     assert.match(DASHBOARD_HTML, /prefers-reduced-motion: reduce[\s\S]*?animation: none !important; transition: none !important/);
     assert.doesNotMatch(MASONRY_CSS, /transition|animation/);
+  });
+});
+
+describe('agent activity card (E3-6)', () => {
+  const rule = (sel: string) => (DASHBOARD_HTML.match(new RegExp(`\\n\\s*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`)) ?? [])[1] ?? '';
+  const running = (n: number) => Array.from({ length: n }, (_, i) => ({
+    issue_id: `i${i}`, issue_identifier: `acme/app#${i + 1}`, state: 'In progress', role: 'developer', started_at: `2026-10-30T11:${String(10 + (i % 40)).padStart(2, '0')}:00.000Z`,
+    phase: 'working', model: null, stopping: null, seconds_running: 5, last_event: null, last_event_at: null, last_message: null,
+  }));
+
+  it('gives .feed a fixed height with inner scrolling and one-line, ellipsized columns', () => {
+    const feed = rule('.feed');
+    assert.match(feed, /\bheight: 2\d\dpx/);
+    assert.doesNotMatch(feed, /max-height/);
+    assert.match(feed, /overflow-y: auto/);
+    for (const col of ['.feed .t', '.feed .who', '.feed .what']) {
+      assert.match(rule(col), /text-overflow: ellipsis/, col);
+      assert.match(rule(col), /white-space: nowrap/, col);
+    }
+  });
+
+  it('keeps the entry on one line on small screens and disables feed-in for reduced motion', () => {
+    const mobile = DASHBOARD_HTML.match(/@media \(max-width: 640px\) \{\n\s*\.feed li \{[^}]*\}(?:\n\s*\.feed[^}]*\})*/)?.[0] ?? '';
+    assert.match(mobile, /grid-template-columns: [^;]*,[^;]*,/);
+    assert.doesNotMatch(mobile, /grid-column: 1 \/ -1/);
+    assert.match(DASHBOARD_HTML, /@media \(prefers-reduced-motion: reduce\) \{ \.feed li\.fresh \{ animation: none; \} \}/);
+  });
+
+  it('labels the card head "Agent activity" and "live · neueste zuerst"', async () => {
+    const { renderPage } = await import('./helpers.ts');
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const head = page.$('activity-section').querySelector('.section-head');
+    assert.equal(page.$('activity-title').textContent, 'Agent activity');
+    assert.equal(head?.querySelector('.meta')?.textContent, 'live · neueste zuerst');
+  });
+
+  it('renders 30 events as 30 li in one ol and shows the empty state as a single line', async () => {
+    const { renderPage } = await import('./helpers.ts');
+    const empty = renderPage(DASHBOARD_HTML, dashboardState());
+    assert.equal(empty.$('feed').children.length, 1);
+    const page = renderPage(DASHBOARD_HTML, dashboardState({ running: running(30), counts: { ...dashboardState().counts, running: 30 } }));
+    const feed = page.$('feed');
+    assert.equal(feed.tagName, 'ol');
+    assert.equal(feed.children.length, 30);
+    assert.ok(feed.children.every((li) => li.tagName === 'li'));
+    const last = feed.children[0]!;
+    assert.equal(last.children.length, 3);
+    for (const c of last.children) assert.ok(c.title, c.className);
+  });
+});
+
+describe('agent activity card (E3-6) – independent checks', () => {
+  const block = (sel: string): string => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return (DASHBOARD_HTML.match(new RegExp(`\\n\\s*${esc} \\{([^}]*)\\}`)) ?? [])[1] ?? '';
+  };
+  const running = (n: number, extra: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => ({
+    issue_id: `x${i}`, issue_identifier: `acme/app#${i + 1}`, state: 'In progress', role: 'test-engineer',
+    started_at: `2026-10-30T11:${String(10 + (i % 40)).padStart(2, '0')}:00.000Z`,
+    phase: 'working', model: null, stopping: null, seconds_running: 5, last_event: null, last_event_at: null, last_message: null, ...extra,
+  }));
+
+  it('fixed height is roughly eight rows (200–220 px), no max-height, inner scroll', () => {
+    const feed = block('.feed');
+    const h = Number(/(?:^|[;\s])height: (\d+)px/.exec(feed)?.[1]);
+    assert.ok(h >= 200 && h <= 220, `height ${h}`);
+    assert.doesNotMatch(feed, /max-height/);
+    assert.match(feed, /overflow-y: auto/);
+  });
+
+  it('the feed is a list (ol/ul) with overflow-y: auto and the card does not grow with events', async () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState({ running: running(30), counts: { ...dashboardState().counts, running: 30 } }));
+    const feed = page.$('feed');
+    assert.ok(['ol', 'ul'].includes(feed.tagName));
+    assert.equal(feed.children.length, 30);
+    assert.ok(feed.children.every((li) => li.tagName === 'li'));
+    assert.equal(page.$('activity-section').querySelectorAll('.feed').length, 1);
+  });
+
+  it('columns are cut with ellipsis in the CSS and carry the full text in title', () => {
+    for (const col of ['.feed .t', '.feed .who', '.feed .what']) {
+      const r = block(col);
+      assert.match(r, /overflow: hidden/, col);
+      assert.match(r, /text-overflow: ellipsis/, col);
+      assert.match(r, /white-space: nowrap/, col);
+    }
+    assert.doesNotMatch(block('.feed .what'), /overflow-wrap|word-break|white-space: (normal|pre-wrap)/);
+    const long = 'x'.repeat(150);
+    const page = renderPage(DASHBOARD_HTML, dashboardState({
+      running: running(1, { last_event: 'tool_use', last_event_at: '2026-10-30T11:30:00.000Z', last_message: long }),
+      counts: { ...dashboardState().counts, running: 1 },
+    }));
+    const li = page.$('feed').children[0]!;
+    assert.equal(li.children.length, 3);
+    const titles = li.children.map((c) => c.title);
+    assert.ok(titles.every(Boolean), JSON.stringify(titles));
+    assert.ok(titles.some((t) => t.includes('acme/app#1')), 'issue in title');
+    assert.ok(titles.some((t) => t.includes('tool_use')), 'event in title');
+  });
+
+  it('the 640px media query keeps three columns and never spans .what over the row', () => {
+    const m = /@media \(max-width: 640px\) \{([\s\S]*?)\n  \}/g;
+    let all = '';
+    for (let r; (r = m.exec(DASHBOARD_HTML)); ) all += r[1];
+    const feedPart = all.split('\n').filter((l) => l.includes('.feed')).join('\n');
+    assert.match(feedPart, /grid-template-columns:[^;]+,[^;]+,/);
+    assert.doesNotMatch(feedPart, /grid-column/);
+    assert.doesNotMatch(block('.feed .what'), /grid-column/);
+  });
+
+  it('prefers-reduced-motion switches the feed-in animation off', () => {
+    assert.match(DASHBOARD_HTML, /@keyframes feed-in/);
+    assert.match(DASHBOARD_HTML, /@media \(prefers-reduced-motion: reduce\)[^{]*\{[^{}]*\.feed li\.fresh[^{}]*\{[^}]*animation: none/);
+  });
+
+  it('empty state is exactly one li inside the feed, not a separate block', () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const feed = page.$('feed');
+    assert.equal(feed.children.length, 1);
+    assert.equal(feed.children[0]!.tagName, 'li');
+    assert.ok(feed.children[0]!.textContent.trim().length > 0);
+    assert.match(block('.feed .prompt'), /display: block/);
+  });
+
+  it('card head reads "Agent activity" left and "live · neueste zuerst" right', () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState());
+    const head = page.$('activity-section').querySelector('.section-head')!;
+    assert.equal(head.children[0]!.textContent, 'Agent activity');
+    assert.equal(head.children[head.children.length - 1]!.textContent, 'live · neueste zuerst');
+  });
+
+  it('screenshot with demo data exists as a PNG; the activity strip file is untouched', () => {
+    const png = fs.readFileSync(path.join(import.meta.dirname, '..', 'docs', 'screenshots', 'masonry-e3-6-agent-activity-1920.png'));
+    assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+    assert.ok(png.length > 5000);
+    const strip = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'http', 'overview-activity.ts'), 'utf8');
+    assert.doesNotMatch(strip, /\.feed\b|feed-in/);
   });
 });
