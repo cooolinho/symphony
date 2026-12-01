@@ -200,6 +200,18 @@ describe('#624 independent: /stats tokens per role', () => {
     assert.equal(calls.filter((c) => c.startsWith('/api/v1/budget')).every((c) => c === '/api/v1/budget'), true, 'endpoint is called unchanged');
   });
 
+  it('gives every role label the full role name as title (a narrow column must not hide it)', async () => {
+    const page = await stats(report({ 'test-engineer': 900_000, developer: 100_000 }));
+    const labels = page.query('#role-tokens .rt-name');
+    assert.equal(labels.length, 2);
+    for (const l of labels) {
+      const shown = l.textContent.trim();
+      assert.ok(l.title && l.title.length > 0, 'title is set');
+      assert.equal(l.title, shown, 'title carries the full name');
+    }
+    assert.equal(labels[0]!.title, 'Test-engineer');
+  });
+
   it('is its own heading "Tokens je Rolle" and the "Rollen" card stays', async () => {
     const page = await stats(report({ developer: 5 }));
     assert.match(page.root.textContent, /Tokens je Rolle/);
