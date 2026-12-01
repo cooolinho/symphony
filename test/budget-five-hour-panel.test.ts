@@ -79,7 +79,9 @@ describe('#605 chart below the 5 h bar', () => {
     const page = await overview({ window: FORECAST });
     const body = page.$('budget-body');
     const host = chart(page);
-    assert.equal(body.children[1], host);
+    const details = body.children[1]!;
+    assert.equal(details.getAttribute('id'), 'budget-graph');
+    assert.equal(host.parentElement, details);
     assert.equal(body.children[0]!.getAttribute('data-window'), 'five_hour');
     assert.equal(body.children[2]!.getAttribute('data-window'), 'seven_day');
     const svg = host.querySelector('svg')!;
@@ -88,7 +90,8 @@ describe('#605 chart below the 5 h bar', () => {
     for (const v of ['0%', '25%', '50%', '75%', '100%', '125%']) assert.ok(ticks.includes(v), v);
     assert.equal(host.querySelectorAll('path.b5h-line').length, 1);
     page.render(dashboardState());
-    assert.equal(page.$('budget-body').children[1], host);
+    assert.equal(page.$('budget-body').children[1], details);
+    assert.equal(chart(page), host);
   });
 
   it('colours and type come from tokens, no hex colour in the chart code', async () => {

@@ -439,9 +439,15 @@ export interface RenderOptions {
   historyLength?: number;
   /** The frozen clock (ms); default 2026-10-30T12:00:00Z. */
   now?: number;
+  /** Answer of matchMedia(query).matches; default false. */
+  matchMedia?: (query: string) => boolean;
+  /** Pre-filled localStorage, or 'throw' to make getItem/setItem throw. */
+  storage?: Record<string, string> | 'throw';
 }
 
 export interface RenderedPage {
+  /** The page's localStorage content (for assertions on written values). */
+  storage: Map<string, string>;
   document: ReturnType<typeof createFakeDocument>;
   root: FakeElement;
   /** The element with this id; throws when the page has none. */
@@ -474,7 +480,8 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
   const location: Record<string, unknown> = {};
   const setLocation = (u: URL) => Object.assign(location, { href: u.href, origin: u.origin, pathname: u.pathname, search: u.search, hash: u.hash, host: u.host, hostname: u.hostname, protocol: u.protocol });
   setLocation(url);
-  const store = new Map<string, string>();
+  const store = new Map<string, string>(opts.storage && opts.storage !== 'throw' ? Object.entries(opts.storage) : []);
+  const storageThrows = opts.storage === 'throw';
   let timerId = 0;
   const timer = () => ++timerId;
   const intervals: RenderedPage['intervals'] = [];
@@ -482,7 +489,7 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
     document,
     location,
     history: { length: opts.historyLength ?? 1, back: () => { page.backs++; }, replaceState: (_s: unknown, _t: string, u?: string) => u && setLocation(new URL(u, url)), pushState: () => {} },
-    localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: unknown) => void store.set(k, String(v)), removeItem: (k: string) => void store.delete(k) },
+    localStorage: { getItem: (k: string) => { if (storageThrows) throw new Error('SecurityError'); return store.get(k) ?? null; }, setItem: (k: string, v: unknown) => { if (storageThrows) throw new Error('SecurityError'); store.set(k, String(v)); }, removeItem: (k: string) => void store.delete(k) },
     setTimeout: timer,
     setInterval: (fn: () => unknown, ms: number) => (intervals.push({ fn, ms }), ++timerId),
     clearTimeout: () => {},
@@ -497,7 +504,7 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     innerWidth: 1280,
     innerHeight: 800,
-    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    matchMedia: (q: string) => ({ matches: opts.matchMedia ? opts.matchMedia(q) : false, addEventListener: () => {} }),
     fetch: (target: string, init: { method?: string; body?: string } = {}) => {
       const body = init.body === undefined ? undefined : (JSON.parse(init.body) as unknown);
       fetches.push({ url: String(target), method: init.method ?? 'GET', ...(body === undefined ? {} : { body }) });
@@ -534,6 +541,7 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
   };
   if (state !== undefined) render(state);
   const page: RenderedPage = {
+    storage: store,
     backs: 0,
     document,
     root,

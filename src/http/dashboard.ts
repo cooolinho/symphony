@@ -101,7 +101,7 @@ const DASHBOARD_CSS = `
     #stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
-  /* Context budget panel: two window bars, tokens per role, hot-context cards */
+  /* Context budget panel: two window bars, 5 h chart in a details, hot-context cards */
   .budget { min-width: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
   .budget-head h2 { margin: 0; }
   .budget-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -111,11 +111,9 @@ const DASHBOARD_CSS = `
   .budget-win-name { font-weight: 500; }
   .budget-win-pct { font: 500 22px var(--mono); }
   .budget-win-text { margin: 0; font-size: 12.5px; color: var(--fg-3); }
-  .budget-roles { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
-  .budget-role-grid { display: grid; grid-template-columns: 84px minmax(0, 1fr) 44px 52px; gap: 8px; align-items: center; font-size: 12.5px; }
-  .budget-role-name { display: flex; align-items: center; gap: 6px; color: var(--fg-chip); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .budget-role-pct { color: var(--fg-2); text-align: right; }
-  .budget-role-tok { color: var(--fg-3); font-size: 12.5px; text-align: right; }
+  .budget-graph { min-width: 0; }
+  .budget-graph > summary { cursor: pointer; min-height: 44px; display: list-item; padding: 10px 0; }
+  .budget-graph[open] > summary { margin-bottom: 6px; }
   .budget-hot { padding: 10px 12px; border-color: rgba(251, 191, 36, .35); display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 `;
 
@@ -766,25 +764,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     return box;
   }
 
-  /** Tokens per role of the 5 h window as a four-column grid; null without consumption. */
-  function budgetRoles(byRole) {
-    const entries = Object.entries(byRole || {}).filter(([, n]) => typeof n === 'number' && n > 0).sort((a, b) => b[1] - a[1]);
-    if (!entries.length) return null;
-    const total = entries.reduce((sum, [, n]) => sum + n, 0);
-    const wrap = el('div', null, 'budget-roles');
-    wrap.append(el('span', 'Tokens je Rolle', 'lbl'));
-    const grid = el('div', null, 'budget-role-grid');
-    for (const [role, tokens] of entries) {
-      const name = uiOwn(UI_ROLE_NAMES, role) || role.charAt(0).toUpperCase() + role.slice(1);
-      const color = uiOwn(UI_ROLE_COLORS, role) || UI_ROLE_COLORS.symphony;
-      const label = el('span', null, 'budget-role-name');
-      label.append(uiDot(color), el('span', name));
-      grid.append(label, bar((tokens / total) * 100, { height: 6, color }), el('span', Math.round((tokens / total) * 100) + ' %', 'budget-role-pct mono'), el('span', budgetTokens(tokens), 'budget-role-tok mono'));
-    }
-    wrap.append(grid);
-    return wrap;
-  }
-
   /** One amber card per running session from 70 % context, fullest first. */
   function budgetHot(state) {
     const hot = ((state && state.running) || []).filter((r) => r.context && typeof r.context.percent === 'number' && r.context.percent >= 70)
@@ -801,16 +780,48 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     });
   }
 
+  const BUDGET_GRAPH_KEY = 'budget.graph.open';
+  /** Stored choice first ('1'/'0'), else closed on narrow screens (<= 640 px), open otherwise. */
+  function budgetGraphInitial() {
+    try {
+      const v = localStorage.getItem(BUDGET_GRAPH_KEY);
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch {}
+    try {
+      return !(typeof matchMedia === 'function' && matchMedia('(max-width: 640px)').matches);
+    } catch { return true; }
+  }
+  let budgetGraphEl = null;
+  /** The 5 h chart in a lasting details: created once so polls keep its state. */
+  function budgetGraph() {
+    if (budgetGraphEl) return budgetGraphEl;
+    const details = document.createElement('details');
+    details.className = 'budget-graph';
+    details.id = 'budget-graph';
+    const summary = document.createElement('summary');
+    summary.append(el('span', 'Verlauf', 'lbl'));
+    details.append(summary, fiveHour().host);
+    details.open = budgetGraphInitial();
+    let shown = details.open;
+    details.addEventListener('toggle', () => {
+      if (details.open === shown) return;
+      shown = details.open;
+      try { localStorage.setItem(BUDGET_GRAPH_KEY, shown ? '1' : '0'); } catch {}
+      if (shown) fiveHour().measure();
+    });
+    budgetGraphEl = details;
+    return details;
+  }
+
   function budgetSection(report, state) {
     const idle = (w) => w.used_tokens === 0 && !(typeof w.percent === 'number' && Number.isFinite(w.percent));
     const empty = !report || (idle(report.five_hour) && idle(report.seven_day));
     const nodes = [
       budgetWindow(report && report.five_hour, 'five_hour', '5-h-Fenster', empty),
-      fiveHour().host,
+      budgetGraph(),
       budgetWindow(report && report.seven_day, 'seven_day', 'Woche', empty),
     ];
-    const roles = empty ? null : budgetRoles(report.five_hour.by_role);
-    if (roles) nodes.push(roles);
     nodes.push(...budgetHot(state));
     return nodes;
   }
