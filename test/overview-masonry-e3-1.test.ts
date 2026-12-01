@@ -36,7 +36,7 @@ const observedIds = (page: ReturnType<typeof renderPage>) => {
   return [...found[0]!.targets].map((t) => t.id).sort();
 };
 
-const CARDS = ['teams-section', 'running-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+const CARDS = ['teams-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 const CORE = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 
 describe('E3-1 container and cards', () => {
@@ -44,11 +44,11 @@ describe('E3-1 container and cards', () => {
   const box = page.$('ov-masonry');
   const kids = [...box.children];
 
-  it('the core reading order of the issue holds, #alerts follows the budget, #running-section follows Teams live', () => {
+  it('the core reading order of the issue holds, #alerts follows the budget, #budget follows Teams live', () => {
     const ids = kids.map((c) => c.id);
     assert.deepEqual(ids.filter((id) => CORE.includes(id)), CORE);
     assert.equal(ids.indexOf('alerts'), ids.indexOf('budget') + 1);
-    assert.equal(ids.indexOf('running-section'), ids.indexOf('teams-section') + 1);
+    assert.equal(ids.indexOf('budget'), ids.indexOf('teams-section') + 1);
     assert.deepEqual(ids, CARDS);
   });
 
@@ -239,13 +239,12 @@ describe('E3-1 masonry wiring', () => {
 describe('E3-1 empty states are one line inside their card', () => {
   const page = renderPage(DASHBOARD_HTML, dashboardState({ issues: [], counts: { ...dashboardState().counts, running: 0 } }));
 
-  it('Running: the empty state is a single paragraph in the running card, not a block of its own', () => {
-    const empty = page.$('issues-empty');
-    assert.equal(empty.hidden, false);
+  it('Teams live: the empty state is a single paragraph in the teams card, not a block of its own', () => {
+    const empty = page.$('teams').querySelector('p.team-empty')!;
     assert.equal(empty.tagName, 'p');
-    assert.ok(page.$('running-section').contains(empty));
-    assert.match(empty.textContent, /No agents running/);
-    assert.ok(![...page.$('ov-masonry').children].some((c) => c.id === 'issues-empty'));
+    assert.ok(page.$('teams-section').contains(empty));
+    assert.match(empty.textContent, /Kein Team spielt gerade/);
+    assert.ok(![...page.$('ov-masonry').children].some((c) => c.className === 'team-empty'));
   });
 
   it('Alerts: "Alles ruhig" is one list item in the alerts card', () => {

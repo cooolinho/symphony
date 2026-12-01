@@ -292,7 +292,7 @@ describe('tasks page acceptance (E5-1)', () => {
   });
 
   it('the overview links to /tasks; its queue, blocked and slot sections are gone (E5-2)', () => {
-    assert.match(DASHBOARD_HTML, /<a[^>]*href="\/tasks"[^>]*>\s*Alle Tasks\s*<\/a>/);
+    assert.match(DASHBOARD_HTML, /<a[^>]*href="\/tasks"[^>]*>\s*Alle Tasks\b/);
     assert.doesNotMatch(DASHBOARD_HTML, /id="(slot-settings|slots|model-controls|next-section|waiting-section|paused-section|blocked-section)"/);
     for (const label of ['Retry', 'Resume']) assert.ok(!DASHBOARD_HTML.includes(`restartButton(row.issue_identifier, '${label}')`), label);
   });

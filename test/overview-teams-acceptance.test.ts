@@ -246,9 +246,9 @@ describe('overview teams (acceptance)', () => {
     assert.equal(calls, 2);
   });
 
-  it('is part of the overview page: section "Teams" above Running, wired into the render cycle', () => {
+  it('is part of the overview page: section "Teams", no Running section, wired into the render cycle', () => {
     assert.match(DASHBOARD_HTML, /<h2[^>]*>\s*Teams\b/);
-    assert.ok(DASHBOARD_HTML.indexOf('>Teams') < DASHBOARD_HTML.indexOf('>Running'), 'Teams before Running');
+    assert.ok(!DASHBOARD_HTML.includes('>Running'), 'no Running section');
     assert.ok(DASHBOARD_HTML.includes('renderTeams('));
     assert.ok(DASHBOARD_HTML.includes('.team-row'));
   });

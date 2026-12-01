@@ -166,7 +166,7 @@ describe('E4-1 Teams live: empty state with slots and queue', () => {
     assert.equal(host.textContent, EMPTY(0, 6));
   });
 
-  it('uses the singular for exactly one slot (same wording as #tasks-line)', () => {
+  it('uses the singular for exactly one slot (same wording as the former tasks line)', () => {
     const { host, render } = setup();
     render({ issues: [], counts: { running: 1, queued: 0 } });
     assert.equal(host.textContent, 'Kein Team spielt gerade · 1 Slot belegt · 0 in der Queue');
@@ -202,10 +202,10 @@ describe('E4-1 Teams live: empty state with slots and queue', () => {
   });
 });
 
-describe('E4-1 scope: #tasks-line stays, no new state fields', () => {
-  it('keeps #tasks-line and #tasks-line-text on the dashboard and still fills them', () => {
-    assert.ok(DASHBOARD_HTML.includes('id="tasks-line"'));
-    assert.ok(DASHBOARD_HTML.includes('id="tasks-line-text"'));
+describe('E4-2 scope: #tasks-line is gone, no new state fields', () => {
+  it('drops #tasks-line and #tasks-line-text from the dashboard; the empty state keeps the slot/queue wording', () => {
+    assert.ok(!DASHBOARD_HTML.includes('id="tasks-line"'));
+    assert.ok(!DASHBOARD_HTML.includes('id="tasks-line-text"'));
     assert.ok(DASHBOARD_HTML.includes("' in der Queue'"));
     assert.ok(DASHBOARD_HTML.includes('id="teams-section"'));
   });

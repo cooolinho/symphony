@@ -192,13 +192,12 @@ describe('http extension', () => {
     assert.match(page.body, /<nav class="shell-nav" aria-label="Hauptnavigation">/);
     // Markup of the sections; what the page script does with them is covered by 'dashboard page behaviour'.
     assert.doesNotMatch(page.body, /Issues in flight/);
-    assert.match(page.body, /<div class="agents" id="running"><\/div>/);
-    assert.match(page.body, /<span class="count" id="running-count"><\/span>/);
+    assert.doesNotMatch(page.body, /id="(running|running-count|running-section|issues-empty)"/);
     // Slots, queue and blocked moved to the Tasks page (E5-2); the overview keeps a compact line that links there.
     assert.doesNotMatch(page.body, /id="(slot-settings|slots|model-controls|next-section|waiting-section|paused-section|blocked-section)"/);
-    assert.match(page.body, /<p class="tasks-line" id="tasks-line">[^]*<a class="section-link" href="\/tasks">Alle Tasks<\/a>/);
-    assert.match(page.body, /\.pipe-verdict\.vd-warn/);
-    assert.match(page.body, /\.pipe-node\.st-skipped/);
+    assert.doesNotMatch(page.body, /tasks-line/);
+    assert.match(page.body, /<a class="teams-all" href="\/tasks">Alle Tasks/);
+    assert.doesNotMatch(page.body, /\.pipe-node/);
     assert.match(page.body, /id="shell-poll"/);
     assert.doesNotMatch(page.body, /id="(repositories|repo-list|dispatch-gate|dispatch-gate-text)"/);
     assert.doesNotMatch(page.body, /class="dispatch-gate"|\.repo-list \{|\.repo-chip/);
@@ -1586,42 +1585,9 @@ describe('dashboard page behaviour', () => {
       ...over,
     });
   const render = (issues: unknown[], over: Record<string, unknown> = {}, opts = {}) => renderPage(DASHBOARD_HTML, dashboardState({ issues, ...over }), opts);
-  const buttons = (page: ReturnType<typeof renderPage>) => page.query('button.restart');
-  const button = (page: ReturnType<typeof renderPage>, text: string) => {
-    const found = buttons(page).find((b) => b.textContent === text);
-    assert.ok(found, `button ${text}`);
-    return found;
-  };
-
   it('loads the state, the history and the system cards and the budget when the page opens', () => {
     const page = renderPage(DASHBOARD_HTML);
     assert.deepEqual(page.fetches.map((f) => f.url), ['/api/v1/budget', '/api/v1/state', '/api/v1/history', '/api/v1/activity?minutes=30', '/api/v1/brain/vitals', '/api/v1/brain/access?limit=50', '/api/v1/brain/clashes?status=open', '/api/v1/system', '/api/v1/brain/clashes?status=open', '/api/v1/brain/vitals']);
-  });
-
-  it('shows only running cards and the compact line to /tasks; the dispatch plan lives on the Tasks page', () => {
-    const page = render(
-      [issueRow(), waiting({ issue_id: '3', issue_identifier: 'acme/app#3', section: 'next', status: 'queued', retry: null, reason: { code: 'ready', text: 'Ready' }, position: 1 }), waiting()],
-      { counts: { ...dashboardState().counts, running: 1, queued: 4 } },
-    );
-    assert.equal(page.$('running').children.length, 1);
-    assert.equal(page.$('running-count').textContent, '01');
-    assert.equal(page.$('tasks-line-text').textContent, '1 Slot belegt · 4 in der Queue');
-    const idle = render([], { counts: { ...dashboardState().counts, running: 3, queued: 0 } });
-    assert.equal(idle.$('tasks-line-text').textContent, '3 Slots belegt · 0 in der Queue');
-  });
-
-  it('links the card title to the issue page and shows model and phase of a running issue', () => {
-    const page = render([issueRow()], { counts: { ...dashboardState().counts, running: 1 } });
-    assert.equal(page.$('running').querySelector('a.agent-link')!.href, '/issue?id=acme%2Fapp%231');
-    const fields = page.$('running').querySelectorAll('dd').map((d) => d.textContent);
-    assert.deepEqual(fields, ['claude-code-default', 'StreamingTurn']);
-  });
-
-  it('offers Pause on a running card and posts the click', () => {
-    const page = render([issueRow()], { counts: { ...dashboardState().counts, running: 1 } });
-    assert.deepEqual(buttons(page).map((b) => b.textContent), ['Pause']);
-    page.click(button(page, 'Pause'));
-    assert.deepEqual(page.fetches.filter((f) => f.method === 'POST').map((f) => `${f.method} ${f.url}`), [`POST /api/v1/acme%2Fapp%231/pause`]);
   });
 
   it('names held models in the alerts panel only', () => {
@@ -1630,20 +1596,6 @@ describe('dashboard page behaviour', () => {
     assert.match(page.$('alerts-list').textContent, /Model-Hold.*opus pausiert · Limit bis \d\d:\d\d/);
     assert.equal(page.$('alerts-count').textContent, '1');
     assert.equal(render([]).$('alerts-count').textContent, '0');
-  });
-
-  const stagesOf = (verdictStage: Record<string, unknown>) => [
-    { id: 'dev', label: 'developer', kind: 'agent', columns: ['In progress'], status: 'active', sessions: [], verdict: null, round: null, ...verdictStage },
-    { id: 'rev', label: 'reviewer', kind: 'agent', columns: ['Review'], status: 'skipped', sessions: [], verdict: null, round: null },
-  ];
-
-  it('draws the pipeline of a card with its verdict, round and skipped stage', () => {
-    const page = render([issueRow({ stages: stagesOf({ verdict: 'changes_needed', round: 1 }) })]);
-    const nodes = page.$('running').querySelectorAll('.pipe-node');
-    assert.equal(nodes.length, 2);
-    assert.match(nodes[0]!.title, /verdict: changes needed · round 1/);
-    assert.match(nodes[1]!.className, /st-skipped/);
-    assert.equal(page.$('running').querySelectorAll('.pipe-node.st-skipped').length, 1);
   });
 
   it('shows the dispatch pause as an amber status chip in the head only when the session limit paused the dispatch', () => {
@@ -1656,11 +1608,6 @@ describe('dashboard page behaviour', () => {
     assert.ok(!render([]).$('ov-chips').children.some((c) => c.textContent === 'Dispatch pausiert'));
   });
 
-  it('disables every control on a bind that does not allow remote control', () => {
-    const page = render([issueRow()], { controls: { retry: false }, counts: { ...dashboardState().counts, running: 1 } });
-    assert.equal(buttons(page).length, 0);
-    assert.match(page.$('running').textContent, /Controls disabled/);
-  });
 });
 
 describe('agent page behaviour', () => {
@@ -2250,7 +2197,7 @@ describe('E0-8 subagents per stage, also after the run', () => {
 });
 
 describe('overview masonry (E3-1)', () => {
-  const CARDS = ['teams-section', 'running-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+  const CARDS = ['teams-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
   const open = async () => {
     const { renderPage } = await import('./helpers.ts');
     return renderPage(DASHBOARD_HTML, dashboardState());
@@ -2302,7 +2249,7 @@ describe('overview masonry (E3-1)', () => {
 
   it('shows empty states as one line inside the card', async () => {
     const page = await open();
-    assert.ok(['p'].includes(page.$('issues-empty').tagName));
+    assert.ok(page.$('teams').querySelector('p.team-empty'));
     assert.doesNotMatch(DASHBOARD_HTML, /class="cursor"|\.agents-empty \{[^}]*(border|dashed)/);
   });
 
