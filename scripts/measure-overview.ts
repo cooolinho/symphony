@@ -41,7 +41,7 @@ const EXPECTED_COLUMNS: Record<number, number> = { 390: 1, 1440: 3, 1920: 4, 256
 const GAP = 16;
 
 interface Rect { id: string; top: number; left: number; width: number; height: number }
-interface Measure { columns: number; order: string[]; scrollHeight: number; gaps: number[]; maxGapPx: number; brainAccessHeight: number; rects: Rect[] }
+interface Measure { columns: number; order: string[]; scrollHeight: number; gaps: number[]; maxGapPx: number; minGapPx: number; topGapPx: number; brainAccessHeight: number; rects: Rect[] }
 
 const MEASURE = `(() => {
   const c = document.getElementById('ov-masonry');
@@ -57,9 +57,10 @@ const MEASURE = `(() => {
     for (let k = start; k < Math.min(columns, start + span); k++) cols[k].push(r);
   }
   const gaps = [];
-  for (const col of cols) { col.sort((a, b) => a.top - b.top); for (let i = 1; i < col.length; i++) gaps.push(Math.round((col[i].top - (col[i - 1].top + col[i - 1].height)) * 10) / 10); }
+  let topGap = 0;
+  for (const col of cols) { col.sort((a, b) => a.top - b.top); if (col.length) topGap = Math.max(topGap, Math.round((col[0].top - cr.top) * 10) / 10); for (let i = 1; i < col.length; i++) gaps.push(Math.round((col[i].top - (col[i - 1].top + col[i - 1].height)) * 10) / 10); }
   const ba = document.getElementById('brain-access');
-  return { columns, order: rects.map((r) => r.id), scrollHeight: document.documentElement.scrollHeight, gaps, maxGapPx: gaps.length ? Math.max(...gaps) : 0, brainAccessHeight: ba ? ba.getBoundingClientRect().height : -1, rects };
+  return { columns, order: rects.map((r) => r.id), scrollHeight: document.documentElement.scrollHeight, gaps, maxGapPx: gaps.length ? Math.max(...gaps) : 0, minGapPx: gaps.length ? Math.min(...gaps) : 0, topGapPx: topGap, brainAccessHeight: ba ? ba.getBoundingClientRect().height : -1, rects };
 })()`;
 
 let failed = false;
@@ -118,6 +119,8 @@ try {
       check(m.order.join() === EXPECTED_ORDER.join(), `${v.width}px: card order and set match mockup`, m.order.join(' > '));
       if (v.width === 1920) {
         check(m.maxGapPx <= 20, '1920px: max gap in a column <= 20 px', `${m.maxGapPx} px`);
+        check(m.minGapPx >= -0.5, '1920px: no cards overlap in a column (min gap >= 0)', `${m.minGapPx} px`);
+        check(m.topGapPx <= 20, '1920px: first card of each column starts at the container top (<= 20 px)', `${m.topGapPx} px`);
         check(m.scrollHeight <= 2160, '1920x1080: scrollHeight <= 2160', `${m.scrollHeight} px`);
         const h = m.brainAccessHeight;
         check(h <= 336, '1920px: #brain-access <= ~320 px', `${h} px${h > 320 ? ' (above 320, within approx.)' : ''}`);
