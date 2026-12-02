@@ -547,6 +547,6 @@ describe('Brain page: brain disabled (E7-8)', () => {
     await until(() => !p.$('brain-off').hidden);
     await settle();
     assert.equal(p.fetches.filter((f) => f.url.includes('/brain/graph')).length, 0);
-    assert.ok(p.fetches.length <= 5, `${p.fetches.length} requests`);
+    assert.ok(p.fetches.length <= 6, `${p.fetches.length} requests`);
   });
 });

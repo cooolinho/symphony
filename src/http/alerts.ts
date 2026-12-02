@@ -1,10 +1,10 @@
 import { SCALES, rgba } from './ui/palette.ts';
 
 /**
- * Alerts of the overview: one list for everything that needs a look. alerts(state, budget, brain) is a
+ * Alerts of the bell: one list for everything that needs a look. alerts(state, budget, brain) is a
  * pure function over the /api/v1/state snapshot, the /api/v1/budget report and the brain data (open clashes, candidates); renderAlerts() fills
  * the bell badge and the cards of the alerts modal (both live in the shell, see layout.ts) from its result. alertBadge() derives count, tone and
- * aria-label of the bell. All run in the page script after BASE_JS (they use el(), pad2(), uiOwn() and UI_ROLE_NAMES).
+ * aria-label of the bell. All run in every page (page() puts them once between BASE_JS and LAYOUT_JS; the overview feeds them from its 2-s poll, the shell cycle of the other pages every 30 s, see layout.ts; they use el(), pad2(), uiOwn() and UI_ROLE_NAMES).
  *
  * Kinds: clash (state.brain_clashes, optional, open ones only), attention, needs_human, model_hold, brain_clash, brain_backlog (the last two from /api/v1/brain/*, see loadBrainAlerts). Each card is
  * a link; red cards (clash, attention) and amber cards (the rest) differ in border and label colour.
@@ -303,6 +303,21 @@ export const ALERTS_JS = `
     const tone = count === 0 ? null : red > 0 ? 'red' : 'amber';
     const label = count === 0 ? 'Alerts: keine aktiven' : 'Alerts: ' + count + ' aktiv' + (red > 0 ? ', davon ' + red + ' Fehler' : '');
     return { count, red, tone, label };
+  }
+
+  // Brain data of alerts(): { clashes, candidates } from the answers of /api/v1/brain/clashes and /api/v1/brain/vitals.
+  function alertsBrainAnswer(c, v) {
+    return { clashes: Array.isArray(c && c.clashes) ? c.clashes : [], candidates: Number(v && v.candidates) };
+  }
+
+  // Loads the brain data one request after the other (the shell poll); throws when an answer is not ok.
+  async function alertsBrainLoad() {
+    const clashes = await fetch('/api/v1/brain/clashes?status=open', { cache: 'no-store' });
+    if (!clashes.ok) throw new Error('no brain');
+    const c = await clashes.json();
+    const vitals = await fetch('/api/v1/brain/vitals', { cache: 'no-store' });
+    if (!vitals.ok) throw new Error('no brain');
+    return alertsBrainAnswer(c, await vitals.json());
   }
 
   // The shell elements the alerts are rendered into (bell, badge, modal parts).

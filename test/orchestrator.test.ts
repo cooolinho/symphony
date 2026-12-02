@@ -5184,6 +5184,15 @@ describe('issue summary acceptance (#360)', () => {
     assert.deepEqual(fs.readdirSync(path.join(vault, 'Issues')), []);
   });
 
+  it('the snapshot reports health.brain_enabled from brain.enabled (E7-3)', async () => {
+    for (const enabled of [true, false]) {
+      const vault = await newVault();
+      const { s } = retrySetup({ brain: { enabled, path: vault } });
+      assert.equal(s.orchestrator.snapshot().health.brain_enabled, enabled);
+      await s.orchestrator.shutdown(1_000);
+    }
+  });
+
   it('writes nothing when the merge did not happen', async () => {
     const vault = await newVault();
     const { s } = retrySetup({ brain: { enabled: true, path: vault } });
