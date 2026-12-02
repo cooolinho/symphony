@@ -48,7 +48,7 @@ Stufen, die ein Issue nicht braucht, werden ohne Session übersprungen. Einstell
   ([Merge-Gate](docs/adapters/github-project.md#merge-gate))
 - **Modell und Effort pro Issue** per Label (`Model: opus`, `Effort: high`) ([Nutzung](docs/usage.md#choosing-the-model-per-issue))
 - **Issue-Befehle** wie `/plan`, `/concept`, `/refactoring`, der `/auto-code`-Autopilot und `/release`, das aus fertigen Epics eine Version mit Tag und GitHub-Release macht ([Nutzung](docs/usage.md#release-per-issue-release))
-- **Live-Dashboard** mit Team-Ansicht, Änderungs-Feed, Statistik und JSON-API ([Dashboard](docs/usage.md#dashboard-and-api))
+- **Live-Dashboard**: Übersicht im Masonry-Raster (Teams live mit Modell · Phase, Context-Budget mit Limit-Prognose, Brain-Zugriffe 8 von N), Alerts hinter der Glocke im Header mit Alerts-Dialog, Team-Ansicht, Änderungs-Feed, Statistik und JSON-API ([Dashboard](docs/usage.md#dashboard-and-api))
 - **Wissens-Vault (Brain)**, den die Agenten teilen und du prüfst, auch in Obsidian ([Brain](docs/brain.md))
 - **Laravel Boost** und eine Datenbank pro Workspace für Laravel-Apps ([Laravel](docs/laravel-repositories.md))
 - **Docker-Image** hinter Traefik mit optionalen CI-Sidecars, Obsidian und Watchdog ([Docker](docs/docker.md))
