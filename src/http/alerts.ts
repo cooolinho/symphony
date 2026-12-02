@@ -12,6 +12,10 @@ import { SCALES, rgba } from './ui/palette.ts';
  * budgetForecast(budget, gate, now) gives the per-window hint of the budget card (amber forecast, red limit). Limit forecasts are no
  * alerts since E7-1: the budget argument of alerts() is unused.
  *
+ * Seen and history live in the browser (localStorage, no server): alerts.seen (keys kind|title the user has seen), alerts.done (up to 10
+ * alerts that vanished between two polls, newest first, dropped after 24 h) and alerts.active (the list of the previous poll; older than 15 min
+ * counts as none). The bell rings (class unseen) while an active key is not in alerts.seen; the shell calls alertsMarkSeen() on opening the modal.
+ *
  * Time of an entry: attention problems use their own timestamp, else health.last_tick_at; needs-human uses the
  * issue's updated_at, else state.board_fetched_at; model holds use `since`. Entries without a time come last.
  */
@@ -29,6 +33,9 @@ export const ALERTS_CSS = `
   .alert-time { font: 12px var(--mono); color: var(--fg-3, var(--muted)); white-space: nowrap; }
   .alert-title { font-weight: 500; color: var(--fg, var(--text)); overflow-wrap: anywhere; }
   .alert-text { font-size: 13px; color: var(--fg-2, var(--text-2)); overflow-wrap: anywhere; }
+  .alerts-list[hidden], .am-note[hidden] { display: none; }
+  .alert-done { border-color: rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .03); opacity: .8; }
+  .alert-done .alert-kind { color: var(--fg-3, var(--muted)); }
   .alerts-empty { display: flex; gap: 8px; align-items: center; padding: 12px 14px; font-size: 13px; color: var(--fg-2, var(--text-2)); }
 `;
 
@@ -196,6 +203,99 @@ export const ALERTS_JS = `
     return li;
   }
 
+  const ALERT_SEEN_KEY = 'alerts.seen';
+  const ALERT_DONE_KEY = 'alerts.done';
+  const ALERT_ACTIVE_KEY = 'alerts.active';
+  const ALERT_DONE_MAX = 10;
+  const ALERT_DONE_TTL = 24 * 3600000;
+  const ALERT_PREV_MAX_AGE = 15 * 60000;
+  let alertsShown = [];
+
+  function alertKey(a) { return a.kind + '|' + a.title; }
+  // localStorage access never throws: missing storage, forbidden access and broken JSON give null / are ignored.
+  function alertStoreGet(key) {
+    try { const v = localStorage.getItem(key); return v === null || v === undefined ? null : JSON.parse(v); } catch { return null; }
+  }
+  function alertStoreSet(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ }
+  }
+  const alertStr = (v) => typeof v === 'string';
+  const alertHref = (h) => (alertStr(h) && h.startsWith('/') && !h.startsWith('//') ? h : '');
+  function alertSeenLoad() {
+    const v = alertStoreGet(ALERT_SEEN_KEY);
+    return Array.isArray(v) ? v.filter(alertStr) : [];
+  }
+  function alertEntry(e, withTo) {
+    if (!e || typeof e !== 'object' || !alertStr(e.key) || !alertStr(e.kind) || !alertStr(e.title) || !alertStr(e.text) || !Number.isFinite(e.from)) return null;
+    if (withTo && !Number.isFinite(e.to)) return null;
+    const out = { key: e.key, kind: e.kind, title: e.title, text: e.text, href: alertHref(e.href), from: e.from };
+    if (withTo) out.to = e.to;
+    return out;
+  }
+  function alertDoneLoad(now) {
+    const v = alertStoreGet(ALERT_DONE_KEY);
+    if (!Array.isArray(v)) return [];
+    return v.map((e) => alertEntry(e, true)).filter((e) => e && e.to >= now - ALERT_DONE_TTL).slice(0, ALERT_DONE_MAX);
+  }
+  function alertPrevLoad(now) {
+    const v = alertStoreGet(ALERT_ACTIVE_KEY);
+    if (!v || typeof v !== 'object' || !Number.isFinite(v.at) || now - v.at > ALERT_PREV_MAX_AGE || !Array.isArray(v.items)) return null;
+    return v.items.map((e) => alertEntry(e, false)).filter(Boolean);
+  }
+
+  // "HH:MM–HH:MM"; the date (DD.MM.) precedes a time whose day differs from now (from) or from from (to).
+  function alertSpan(from, to, now) {
+    const day = (ms) => { const d = new Date(ms); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
+    const date = (ms) => { const d = new Date(ms); return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '. '; };
+    const clock = (ms) => alertClock(new Date(ms).toISOString());
+    return (day(from) === day(now) ? '' : date(from)) + clock(from) + '–' + (day(to) === day(from) ? '' : date(to)) + clock(to);
+  }
+  function alertDoneItem(d, now) {
+    const li = el('li');
+    const card = el(d.href ? 'a' : 'div', null, 'gi alert alert-done kind-' + d.kind);
+    if (d.href) card.href = d.href;
+    const head = el('div', null, 'alert-head');
+    head.append(el('span', ALERT_KIND[d.kind] || d.kind, 'lbl alert-kind'), el('span', alertSpan(d.from, d.to, now), 'alert-time mono'));
+    card.append(head, el('div', d.title, 'alert-title'), el('div', d.text, 'alert-text'));
+    li.append(card);
+    return li;
+  }
+
+  // History step: compares the list with the previous poll, keeps alerts.done / alerts.seen / alerts.active; returns the done entries.
+  function alertsTrack(list, now, track) {
+    const cur = new Map();
+    for (const a of list) if (!cur.has(alertKey(a))) cur.set(alertKey(a), a);
+    let done = alertDoneLoad(now);
+    const prev = track ? alertPrevLoad(now) : null;
+    if (track) {
+      const before = new Map((prev || []).map((p) => [p.key, p]));
+      const items = [...cur].map(([key, a]) => {
+        const at = Date.parse(a.at);
+        return { key, kind: a.kind, title: a.title, text: a.text, href: alertHref(a.href), from: before.has(key) ? before.get(key).from : Number.isFinite(at) ? Math.min(at, now) : now };
+      });
+      for (const p of prev || []) {
+        if (cur.has(p.key)) continue;
+        done = [{ ...p, to: now }, ...done.filter((d) => d.key !== p.key)];
+      }
+      alertStoreSet(ALERT_ACTIVE_KEY, { at: now, items });
+    }
+    done = done.filter((d) => !cur.has(d.key) && d.to >= now - ALERT_DONE_TTL).slice(0, ALERT_DONE_MAX);
+    alertStoreSet(ALERT_DONE_KEY, done);
+    const seen = alertSeenLoad();
+    if (track) {
+      const keep = new Set([...cur.keys(), ...done.map((d) => d.key)]);
+      alertStoreSet(ALERT_SEEN_KEY, seen.filter((k) => keep.has(k)));
+    }
+    alertsShown = [...cur.keys()];
+    return { done, seen };
+  }
+
+  // The user has seen the active alerts (modal opened): remember their keys, stop the bell ringing.
+  function alertsMarkSeen(ui) {
+    alertStoreSet(ALERT_SEEN_KEY, [...new Set([...alertSeenLoad(), ...alertsShown])]);
+    ui.bell.classList.remove('unseen');
+  }
+
   // Bell badge: { count, red, tone, label }; red counts the entries with a red tone, tone is null at 0.
   function alertBadge(list) {
     const count = list.length;
@@ -208,11 +308,13 @@ export const ALERTS_JS = `
   // The shell elements the alerts are rendered into (bell, badge, modal parts).
   function alertsUi() {
     const get = (id) => document.getElementById(id);
-    return { bell: get('shell-bell'), badge: get('shell-bell-n'), title: get('am-active-t'), list: get('am-list'), active: get('am-active'), empty: get('am-empty'), wait: get('am-wait') };
+    return { doneList: get('am-done-list'), doneEmpty: get('am-done-empty'), bell: get('shell-bell'), badge: get('shell-bell-n'), title: get('am-active-t'), list: get('am-list'), active: get('am-active'), empty: get('am-empty'), wait: get('am-wait') };
   }
 
-  // Fills the bell badge and the modal; never opens the modal.
-  function renderAlerts(list, ui) {
+  // Fills the bell badge and the modal; never opens the modal. opts: { now (ms), track (compare with the previous poll, default true) }.
+  function renderAlerts(list, ui, opts) {
+    const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
+    const st = alertsTrack(list, now, !opts || opts.track !== false);
     const b = alertBadge(list);
     ui.wait.hidden = true;
     if (ui.badge.textContent !== String(b.count)) ui.badge.textContent = String(b.count);
@@ -223,5 +325,10 @@ export const ALERTS_JS = `
     ui.active.hidden = b.count === 0;
     ui.empty.hidden = b.count > 0;
     patchChildren(ui.list, list.map(alertItem));
+    ui.bell.classList.toggle('unseen', alertsShown.some((k) => !st.seen.includes(k)));
+    if (!ui.doneList) return;
+    patchChildren(ui.doneList, st.done.map((d) => alertDoneItem(d, now)));
+    ui.doneList.hidden = st.done.length === 0;
+    ui.doneEmpty.hidden = st.done.length > 0;
   }
 `;

@@ -9,7 +9,7 @@
  * set on the client (one-second timer), LIVE by setLive(); the 5 h chip shows the budget of GET /api/v1/budget (loaded on
  * every page, refreshed every 30 s; onBudget() hands the report to the page script; setBudgetGate() hands the dispatch
  * pause of a polled state to the chip). The alerts bell and its native <dialog id="alerts-modal"> are part of every page; the
- * shell script opens and closes the modal (focus returns to the bell), renderAlerts() of the overview fills badge and list.
+ * shell script opens and closes the modal (focus returns to the bell), renderAlerts() of the overview fills badge and list. A bell with class unseen rings (CSS, not with prefers-reduced-motion); opening the modal clears it and calls shellHooks.alertsOpened.
  */
 
 import { BASE_JS } from '../styles.ts';
@@ -206,6 +206,9 @@ export const LAYOUT_CSS = `
   .bell .n.red { background: #dc2626; }
   .bell .n.amber { background: #d97706; }
   .bell .n[hidden] { display: none; }
+  .bell.unseen svg { animation: bell-ring 2.4s ease-in-out infinite; transform-origin: 50% 10%; }
+  @keyframes bell-ring { 0%, 55%, 100% { transform: rotate(0); } 60% { transform: rotate(14deg); } 66% { transform: rotate(-12deg); } 72% { transform: rotate(9deg); } 78% { transform: rotate(-6deg); } 84% { transform: rotate(3deg); } }
+  @media (prefers-reduced-motion: reduce) { .bell.unseen svg { animation: none; } }
   dialog.alerts-modal { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: min(80vh, 720px); padding: 0; color: var(--fg); background: #0f1729;
     border: 1px solid rgba(255, 255, 255, .14); border-radius: 20px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .9); }
   dialog.alerts-modal[open] { display: flex; flex-direction: column; }
@@ -235,7 +238,7 @@ export const LAYOUT_CSS = `
 /** Shell client code: LIVE badge, 5 h chip, clock and the poll button. Runs in the page's script scope after BASE_JS. */
 export const LAYOUT_JS = `
   // Pages set shellHooks.afterPoll to reload their data after "Jetzt pollen".
-  const shellHooks = { afterPoll: null };
+  const shellHooks = { afterPoll: null, alertsOpened: null };
   // LIVE badge: green with a pulsing dot after a fresh poll, gray OFFLINE after a failed one.
   function setLive(fresh) {
     const live = document.getElementById('shell-live');
@@ -289,7 +292,11 @@ export const LAYOUT_JS = `
     const modal = document.getElementById('alerts-modal');
     const close = document.getElementById('am-close');
     if (!bell || !modal || !close) return;
-    bell.addEventListener('click', () => { if (!modal.open) modal.showModal(); });
+    bell.addEventListener('click', () => {
+      if (!modal.open) modal.showModal();
+      bell.classList.remove('unseen');
+      if (shellHooks.alertsOpened) shellHooks.alertsOpened();
+    });
     close.addEventListener('click', () => modal.close());
     modal.addEventListener('click', (e) => { if (e.target === modal) modal.close(); });
     modal.addEventListener('close', () => bell.focus());
@@ -536,7 +543,8 @@ ${opts.after ?? ''}
     <p class="alerts-empty" id="am-empty" hidden><span class="dot tone-green"></span>Alles ruhig. Kein aktiver Alert.</p>
     <section class="am-sec" id="am-done" aria-labelledby="am-done-t">
       <h3 class="lbl" id="am-done-t">Zuletzt erledigt</h3>
-      <p class="am-note">Noch nichts erledigt.</p>
+      <ul class="alerts-list" id="am-done-list" hidden></ul>
+      <p class="am-note" id="am-done-empty">Noch nichts erledigt.</p>
     </section>
     <p class="am-foot">Limit-Prognosen stehen im Context-Budget, nicht hier.</p>
   </div>

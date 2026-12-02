@@ -447,7 +447,7 @@ export const run = (ctx: vm.Context, code: string): any => vm.runInContext(code,
 
 /** The shell elements renderAlerts(list, ui) fills (bell, badge, modal parts), like alertsUi() finds them on a page. */
 export function fakeAlertsUi() {
-  const ui = { bell: new FakeElement('button'), badge: new FakeElement('span'), title: new FakeElement('h3'), list: new FakeElement('ul'), active: new FakeElement('section'), empty: new FakeElement('p'), wait: new FakeElement('p') };
+  const ui = { doneList: new FakeElement('ul'), doneEmpty: new FakeElement('p'), bell: new FakeElement('button'), badge: new FakeElement('span'), title: new FakeElement('h3'), list: new FakeElement('ul'), active: new FakeElement('section'), empty: new FakeElement('p'), wait: new FakeElement('p') };
   ui.empty.hidden = true;
   return ui;
 }
