@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-02
+
 ### Changed
 - Dashboard: Die Übersicht ist ein Masonry-Raster in voller Breite. Der Abschnitt „Running“ mit Agent-Karten entfällt; ein laufendes Issue erscheint nur noch als Zeile in „Teams live“ mit „Modell · Phase“. Alerts liegen hinter der Glocke im Header (Badge, Alerts-Modal, „Zuletzt erledigt“, auf allen Seiten) statt in einer Alerts-Karte. Das Context-Budget zeigt eine Limit-Prognose, „Brain-Zugriffe“ die 8 jüngsten Einträge („8 von N“) mit Link auf die Brain-Seite (Konzept #612; #652, #653, #658, #659, #660, #661, #662, #663)
 
