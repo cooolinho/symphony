@@ -66,10 +66,9 @@ describe('E4-6 acceptance: panel frame', () => {
     assert.ok(css.includes('22px'));
   });
 
-  it('sits in the same flex row as the alerts panel', async () => {
+  it('sits in the masonry container of the overview', async () => {
     const page = await overview(report({ used: 400_000 }));
-    const row = panel(page).parentElement!;
-    assert.ok(row.contains ? row.contains(page.$('alerts')) : row === page.$('alerts').parentElement);
+    assert.equal(panel(page).parentElement?.id, 'ov-masonry');
   });
 
   it('shows two windows with name and percent', async () => {

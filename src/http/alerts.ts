@@ -1,26 +1,22 @@
 import { SCALES, rgba } from './ui/palette.ts';
 
 /**
- * Alerts panel ("Alerts") of the overview: one list for everything that needs a look. alerts(state, budget, brain) is a
- * pure function over the /api/v1/state snapshot, the /api/v1/budget report and the brain data (open clashes, candidates); renderAlerts() builds the panel from
- * its result. Both run in the page script after BASE_JS (they use el(), pad2(), uiOwn() and UI_ROLE_NAMES).
+ * Alerts of the overview: one list for everything that needs a look. alerts(state, budget, brain) is a
+ * pure function over the /api/v1/state snapshot, the /api/v1/budget report and the brain data (open clashes, candidates); renderAlerts() fills
+ * the bell badge and the cards of the alerts modal (both live in the shell, see layout.ts) from its result. alertBadge() derives count, tone and
+ * aria-label of the bell. All run in the page script after BASE_JS (they use el(), pad2(), uiOwn() and UI_ROLE_NAMES).
  *
- * Kinds: clash (state.brain_clashes, optional, open ones only), attention, needs_human, model_hold, budget, brain_clash, brain_backlog (the last two from /api/v1/brain/*, see loadBrainAlerts). Each card is
+ * Kinds: clash (state.brain_clashes, optional, open ones only), attention, needs_human, model_hold, brain_clash, brain_backlog (the last two from /api/v1/brain/*, see loadBrainAlerts). Each card is
  * a link; red cards (clash, attention) and amber cards (the rest) differ in border and label colour.
  *
- * budgetForecast(budget, gate, now) gives the per-window hint of the budget card (amber forecast, red limit); alerts() shares its amber texts.
+ * budgetForecast(budget, gate, now) gives the per-window hint of the budget card (amber forecast, red limit). Limit forecasts are no
+ * alerts since E7-1: the budget argument of alerts() is unused.
  *
  * Time of an entry: attention problems use their own timestamp, else health.last_tick_at; needs-human uses the
- * issue's updated_at, else state.board_fetched_at; model holds use `since`; budget alerts use the report's
- * generated_at. Entries without a time come last.
+ * issue's updated_at, else state.board_fetched_at; model holds use `since`. Entries without a time come last.
  */
 export const ALERTS_CSS = `
-  #alerts { min-width: 0; }
-  #alerts .section-head { align-items: center; }
-  #alerts .section-head h2 { display: flex; align-items: center; gap: 10px; }
-  .alerts-badge { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: ${rgba(SCALES.red[400], 0.2)};
-    color: ${SCALES.red[200]}; font: 500 12px var(--mono); }
-  .alerts-badge[hidden] { display: none; }
+  .alerts-empty[hidden] { display: none; }
   .alerts-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .alert { display: grid; gap: 4px; padding: 12px 14px; color: inherit; text-decoration: none; border: 1px solid ${rgba(SCALES.amber[400], 0.35)}; }
   .alert:hover { background: rgba(255, 255, 255, .06); text-decoration: none; }
@@ -37,8 +33,8 @@ export const ALERTS_CSS = `
 `;
 
 export const ALERTS_JS = `
-  const ALERT_KIND = { clash: 'Write-Clash', brain_clash: 'Write-Clash', brain_backlog: 'Kandidaten-Rückstau', budget: 'Limit-Prognose', needs_human: 'needs-human', model_hold: 'Model-Hold', attention: 'Fehler' };
-  const ALERT_TONE = { clash: 'red', brain_clash: 'red', brain_backlog: 'amber', attention: 'red', budget: 'amber', needs_human: 'amber', model_hold: 'amber' };
+  const ALERT_KIND = { clash: 'Write-Clash', brain_clash: 'Write-Clash', brain_backlog: 'Kandidaten-Rückstau', needs_human: 'needs-human', model_hold: 'Model-Hold', attention: 'Fehler' };
+  const ALERT_TONE = { clash: 'red', brain_clash: 'red', brain_backlog: 'amber', attention: 'red', needs_human: 'amber', model_hold: 'amber' };
   const BRAIN_BACKLOG_THRESHOLD = 25;
   const BUDGET_TITLE = { five_hour: '5-h-Limit in Sicht', seven_day: '7-Tage-Limit in Sicht' };
   const BUDGET_WINDOW_NAME = { five_hour: '5-h-Fenster', seven_day: '7-Tage-Fenster' };
@@ -65,7 +61,7 @@ export const ALERTS_JS = `
     return typeof limit === 'number' && limit > 0 && typeof w.used_tokens === 'number' ? (w.used_tokens / limit) * 100 : null;
   }
 
-  // Amber forecast of a window ({ title, text }): the source of the budget alert and of the hint on the budget card; null without alert and eta.
+  // Amber forecast of a window ({ title, text }): the source of the hint on the budget card; null without alert and eta.
   function budgetForecastAmber(w, key) {
     if (!w || w.alert !== true || !w.forecast || !w.forecast.eta) return null;
     return {
@@ -166,14 +162,6 @@ export const ALERTS_JS = `
       });
     }
 
-    if (budget) {
-      for (const key of ['five_hour', 'seven_day']) {
-        const f = budgetForecastAmber(budget[key], key);
-        if (!f) continue;
-        out.push({ kind: 'budget', at: budget.generated_at || null, title: f.title, text: f.text, href: '/stats' });
-      }
-    }
-
     // Brain: brain = { clashes: open clashes of /api/v1/brain/clashes, candidates: count of /api/v1/brain/vitals }; null without a brain.
     if (brain) {
       const run = (r) => (r === null || r === undefined ? '—' : r);
@@ -208,20 +196,32 @@ export const ALERTS_JS = `
     return li;
   }
 
-  // The badge shows the number of cards and is hidden at 0; the empty state is one calm card.
-  function renderAlerts(list, host, badge) {
-    const n = list.length;
-    if (badge.textContent !== String(n)) badge.textContent = String(n);
-    badge.hidden = n === 0;
-    badge.setAttribute('aria-label', n + ' Alerts');
-    if (!n) {
-      const empty = el('li');
-      const card = el('div', null, 'gi alerts-empty');
-      card.append(el('span', null, 'dot tone-green'), el('span', 'Alles ruhig'));
-      empty.append(card);
-      patchChildren(host, [empty]);
-      return;
-    }
-    patchChildren(host, list.map(alertItem));
+  // Bell badge: { count, red, tone, label }; red counts the entries with a red tone, tone is null at 0.
+  function alertBadge(list) {
+    const count = list.length;
+    const red = list.filter((a) => ALERT_TONE[a.kind] === 'red').length;
+    const tone = count === 0 ? null : red > 0 ? 'red' : 'amber';
+    const label = count === 0 ? 'Alerts: keine aktiven' : 'Alerts: ' + count + ' aktiv' + (red > 0 ? ', davon ' + red + ' Fehler' : '');
+    return { count, red, tone, label };
+  }
+
+  // The shell elements the alerts are rendered into (bell, badge, modal parts).
+  function alertsUi() {
+    const get = (id) => document.getElementById(id);
+    return { bell: get('shell-bell'), badge: get('shell-bell-n'), title: get('am-active-t'), list: get('am-list'), active: get('am-active'), empty: get('am-empty'), wait: get('am-wait') };
+  }
+
+  // Fills the bell badge and the modal; never opens the modal.
+  function renderAlerts(list, ui) {
+    const b = alertBadge(list);
+    ui.wait.hidden = true;
+    if (ui.badge.textContent !== String(b.count)) ui.badge.textContent = String(b.count);
+    ui.badge.hidden = b.count === 0;
+    ui.badge.className = 'n' + (b.tone ? ' ' + b.tone : '');
+    ui.bell.setAttribute('aria-label', b.label);
+    ui.title.textContent = 'Aktiv · ' + b.count;
+    ui.active.hidden = b.count === 0;
+    ui.empty.hidden = b.count > 0;
+    patchChildren(ui.list, list.map(alertItem));
   }
 `;

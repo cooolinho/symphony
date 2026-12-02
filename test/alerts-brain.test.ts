@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { ALERTS_JS } from '../src/http/alerts.ts';
 import { DASHBOARD_HTML } from '../src/http/dashboard.ts';
 import { BASE_JS } from '../src/http/styles.ts';
-import { FakeElement, domContext, run } from './helpers/fake-dom.ts';
+import { fakeAlertsUi, domContext, run } from './helpers/fake-dom.ts';
 import { renderPage } from './helpers.ts';
 import { dashboardState } from './helpers/page-fixtures.ts';
 
@@ -30,13 +30,11 @@ const list = (s: unknown, b: unknown, brain?: unknown): any[] => {
   return JSON.parse(JSON.stringify(run(ctx, 'alerts(__s, __b, __r)')));
 };
 const render = (l: unknown) => {
-  const host = new FakeElement('ul');
-  const count = new FakeElement('span');
+  const ui = fakeAlertsUi();
   ctx.__l = l;
-  ctx.__h = host;
-  ctx.__c = count;
-  run(ctx, 'renderAlerts(__l, __h, __c)');
-  return { host, count };
+  ctx.__u = ui;
+  run(ctx, 'renderAlerts(__l, __u)');
+  return { host: ui.list, count: ui.badge, ui };
 };
 
 describe('brain alerts: alerts() unit', () => {
@@ -127,13 +125,13 @@ describe('brain alerts: alerts() unit', () => {
     const mixed = render(list(state, null, { clashes: [clash(), clash({ id: 'c2' })], candidates: 25 }));
     assert.equal(mixed.count.textContent, '4');
     assert.equal(mixed.host.children.length, 4);
-    assert.doesNotMatch(mixed.host.textContent, /Alles ruhig/);
+    assert.ok(mixed.ui.empty.hidden);
     const onlyBacklog = render(list({ health: {} }, null, { clashes: [], candidates: 25 }));
     assert.equal(onlyBacklog.count.textContent, '1');
-    assert.doesNotMatch(onlyBacklog.host.textContent, /Alles ruhig/);
+    assert.ok(onlyBacklog.ui.empty.hidden);
     const calm = render(list({ health: {} }, null, { clashes: [], candidates: 24 }));
     assert.equal(calm.count.textContent, '0');
-    assert.match(calm.host.textContent, /Alles ruhig/);
+    assert.ok(!calm.ui.empty.hidden);
   });
 
   it('brain data is rendered as text, never as markup', () => {
@@ -166,7 +164,7 @@ describe('brain alerts: overview page', () => {
     await settle();
     return page;
   }
-  const rows = (p: Awaited<ReturnType<typeof open>>) => p.$('alerts-list').children;
+  const rows = (p: Awaited<ReturnType<typeof open>>) => p.$('am-list').children;
   const gone = { __status: 404, error: { code: 'brain_disabled' } };
 
   it('asks exactly the two brain endpoints (open clashes, vitals)', async () => {
@@ -180,7 +178,7 @@ describe('brain alerts: overview page', () => {
   it('1 open clash + 25 candidates: two entries, counter 2, clash shows path/runs/reason, links as required', async () => {
     const page = await open({ clashes: [clash()] }, { candidates: 25 });
     assert.equal(rows(page).length, 2);
-    assert.equal(page.$('alerts-count').textContent, '2');
+    assert.equal(page.$('shell-bell-n').textContent, '2');
     const clashRow = rows(page).find((r) => r.querySelector('a')!.href === '/brain#clashes')!;
     assert.match(clashRow.textContent, /Wiki\/a\.md/);
     assert.match(clashRow.textContent, /acme\/app#1/);
@@ -192,42 +190,42 @@ describe('brain alerts: overview page', () => {
 
   it('24 candidates: no backlog entry', async () => {
     const page = await open({ clashes: [] }, { candidates: 24 });
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.doesNotMatch(page.$('alerts-list').textContent, /Kandidaten/);
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.doesNotMatch(page.$('am-list').textContent, /Kandidaten/);
+    assert.ok(!page.$('am-empty').hidden);
   });
 
   it('404 brain_disabled on both endpoints: no brain entries, no error text, other alerts intact', async () => {
     const page = await open(gone, gone, { model_holds: [hold] });
     assert.equal(rows(page).length, 1);
     assert.match(rows(page)[0]!.textContent, /opus/);
-    assert.equal(page.$('alerts-count').textContent, '1');
-    const text = page.$('alerts-list').textContent + page.$('ov-subtitle').textContent;
+    assert.equal(page.$('shell-bell-n').textContent, '1');
+    const text = page.$('am-list').textContent + page.$('ov-subtitle').textContent;
     assert.doesNotMatch(text, /nicht erreichbar|brain_disabled|404|Fehler/);
     assert.equal(page.query('.kind-brain_clash').length + page.query('.kind-brain_backlog').length, 0);
   });
 
   it('404 on clashes alone (vitals fine) or vitals alone is skipped silently', async () => {
     const a = await open(gone, { candidates: 30 });
-    assert.equal(a.$('alerts-count').textContent, '0');
-    assert.doesNotMatch(a.$('alerts-list').textContent, /nicht erreichbar/);
+    assert.equal(a.$('shell-bell-n').textContent, '0');
+    assert.doesNotMatch(a.$('am-list').textContent, /nicht erreichbar/);
     const b = await open({ clashes: [clash()] }, gone);
-    assert.equal(b.$('alerts-count').textContent, '0');
-    assert.doesNotMatch(b.$('alerts-list').textContent, /nicht erreichbar/);
+    assert.equal(b.$('shell-bell-n').textContent, '0');
+    assert.doesNotMatch(b.$('am-list').textContent, /nicht erreichbar/);
   });
 
   it('network errors on the brain endpoints do not produce the offline state or an error entry', async () => {
     const page = await open(new Error('down'), new Error('down'));
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
     assert.doesNotMatch(page.$('ov-subtitle').textContent, /nicht erreichbar/);
   });
 
   it('garbage answers (no clashes array, non-numeric candidates) do not break the panel', async () => {
     const page = await open({}, { candidates: 'many' });
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
-    assert.doesNotMatch(page.$('alerts-list').textContent, /undefined|NaN/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
+    assert.doesNotMatch(page.$('am-list').textContent, /undefined|NaN/);
   });
 
   it('brain answers arriving after the state was rendered update the panel without a new state', async () => {
@@ -243,15 +241,15 @@ describe('brain alerts: overview page', () => {
     await settle();
     await settle();
     // no further page.render(): the late brain answer must have re-rendered the list itself
-    assert.equal(page.$('alerts-count').textContent, '2');
+    assert.equal(page.$('shell-bell-n').textContent, '2');
   });
 
   it('later state polls keep the brain entries (not dropped on re-render)', async () => {
     const page = await open({ clashes: [clash()] }, { candidates: 25 });
     page.render(dashboardState());
-    assert.equal(page.$('alerts-count').textContent, '2');
+    assert.equal(page.$('shell-bell-n').textContent, '2');
     page.render(dashboardState({ model_holds: [hold] }));
-    assert.equal(page.$('alerts-count').textContent, '3');
+    assert.equal(page.$('shell-bell-n').textContent, '3');
   });
 
   it('header status chips are not driven by the brain entries', async () => {
@@ -261,6 +259,6 @@ describe('brain alerts: overview page', () => {
 
   it('the brain entries are links (anchors) with the brain hrefs', async () => {
     const page = await open({ clashes: [clash()] }, { candidates: 25 });
-    assert.deepEqual(page.query('#alerts-list a').map((a) => a.href).sort(), ['/brain#candidates', '/brain#clashes']);
+    assert.deepEqual(page.query('#am-list a').map((a) => a.href).sort(), ['/brain#candidates', '/brain#clashes']);
   });
 });

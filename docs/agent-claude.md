@@ -635,7 +635,7 @@ token limit is taken from the SDK utilisation (limit = tokens in the window at t
 `limit_source: "sdk"`) and otherwise calibrated: the usage in the window at the time of the latest `rejected` event of the
 same `rateLimitType` (`limit_source: "calibrated"`). **Fallback:** without an SDK utilisation the ETA is the token
 calculation as before: now + (limit − used) / burn rate, only before `resets_at` (`now` once the limit is reached). `alert` is
-`true` exactly when `eta` is set. `Orchestrator#budgetAlerts()` returns the windows with an alert for the alerts panel,
+`true` exactly when `eta` is set. `Orchestrator#budgetAlerts()` returns the windows with an alert for the forecast hint of the budget card,
 each with `percent` and `source` (`sdk` or `calibrated`); `limit_tokens` may be `null`. The tokens of a run only count once
 it has finished, so running sessions are missing. Other methods than `GET` answer 405.
 

@@ -46,14 +46,13 @@ async function overview(budget: unknown, state: unknown = dashboardState()) {
 const text = (n: { textContent: string }) => n.textContent.replace(/\s+/g, ' ').trim();
 
 describe('E4-6 panel structure', () => {
-  it('is a .g section next to the alerts with label, history link and column layout', async () => {
+  it('is a .g section with label, history link and column layout', async () => {
     const page = await overview(report());
     const panel = page.$('budget');
     assert.match(panel.className, /\bg\b/);
     assert.equal(panel.hidden, false);
     assert.equal(panel.parentElement?.id, 'ov-masonry');
-    assert.equal(page.$('alerts').parentElement?.id, 'ov-masonry');
-    assert.match(page.$('budget-title').className, /\blbl\b/);
+        assert.match(page.$('budget-title').className, /\blbl\b/);
     assert.equal(text(page.$('budget-title')), 'Context-Budget · heute');
     const more = panel.querySelectorAll('a').find((a) => text(a) === 'Verlauf →');
     assert.equal(more?.getAttribute('href'), '/stats');

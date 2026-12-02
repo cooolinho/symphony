@@ -88,29 +88,26 @@ describe('E3-5 budgetForecast (independent)', () => {
   });
 });
 
-describe('E3-5 alert list unchanged (independent)', () => {
-  it('budget alerts keep their pre-change literal texts', () => {
+describe('E3-5 / E7-1 limit forecasts are no alerts (independent)', () => {
+  it('the hint keeps its literal texts, the alert list has no budget entry', () => {
     const b = { generated_at: T('09:59'), five_hour: win(), seven_day: win({ percent_source: 'calibrated' }) };
-    const a = alertList(b).filter((x) => x.kind === 'budget');
-    assert.equal(a.length, 2);
-    assert.deepEqual(a.map((x) => ({ title: x.title, text: x.text, href: x.href, at: x.at })), [
-      { title: '5-h-Limit in Sicht', text: `5-h-Fenster bei 87 % · Limit ca. ${clock(T('11:40'))} · Reset ${clock(T('13:00'))}`, href: '/stats', at: T('09:59') },
-      { title: '7-Tage-Limit in Sicht', text: `Beim aktuellen Verbrauch ist das Limit gegen ${clock(T('11:40'))} erreicht, Reset um ${clock(T('13:00'))}.`, href: '/stats', at: T('09:59') },
+    assert.equal(alertList(b).filter((x) => x.kind === 'budget').length, 0);
+    const hint = fc(b);
+    assert.deepEqual([hint.five_hour, hint.seven_day].map((x: any) => ({ title: x.title, text: x.text })), [
+      { title: '5-h-Limit in Sicht', text: `5-h-Fenster bei 87 % · Limit ca. ${clock(T('11:40'))} · Reset ${clock(T('13:00'))}` },
+      { title: '7-Tage-Limit in Sicht', text: `Beim aktuellen Verbrauch ist das Limit gegen ${clock(T('11:40'))} erreicht, Reset um ${clock(T('13:00'))}.` },
     ]);
   });
 
-  it('no budget alert for alert: false, even at 100 % (red is a card hint only)', () => {
+  it('no budget alert for alert: false, even at 100 %', () => {
     const a = alertList({ five_hour: win({ percent: 100, alert: false }), seven_day: win({ alert: false }) });
     assert.equal(a.filter((x) => x.kind === 'budget').length, 0);
   });
 
-  it('amber text without resets_at has no Reset part, same in hint and alert', () => {
-    const b = { five_hour: win({ resets_at: null }), seven_day: win({ resets_at: null, percent_source: 'calibrated' }) };
-    const hint = fc(b);
-    const al = alertList(b).filter((x) => x.kind === 'budget');
+  it('amber hint text without resets_at has no Reset part', () => {
+    const hint = fc({ five_hour: win({ resets_at: null }), seven_day: win({ resets_at: null, percent_source: 'calibrated' }) });
     assert.doesNotMatch(hint.five_hour.text, /Reset/);
-    assert.equal(al[0].text, hint.five_hour.text);
-    assert.equal(al[1].text, hint.seven_day.text);
+    assert.doesNotMatch(hint.seven_day.text, /Reset/);
   });
 });
 
@@ -149,10 +146,9 @@ describe('E3-5 budget card (independent)', () => {
     assert.doesNotMatch(r.className, /(^|\s)amber(\s|$)/);
   });
 
-  it('hint text equals "<Prognose|Limit> · title · text" of the alert for the same report (amber)', async () => {
+  it('hint text equals "<Prognose|Limit> · title · text" of budgetForecast for the same report (amber)', async () => {
     const budget = { generated_at: '2026-10-30T12:00:00.000Z', five_hour: dwin({ alert: true, percent: 66, forecast: { limit_tokens: 2e6, eta: ETA } }), seven_day: dwin({ window: 'seven_day' }) };
-    ctx.__s = { health: {} }; ctx.__b = budget;
-    const alert = (JSON.parse(JSON.stringify(run(ctx, 'alerts(__s, __b)'))) as any[]).find((a) => a.kind === 'budget');
+    const alert = fc(budget, null, Date.parse('2026-10-30T12:00:00Z')).five_hour;
     const page = await overview({ alert: true, percent: 66, forecast: { limit_tokens: 2e6, eta: ETA } }, {});
     const hint = txt(page.query('.budget-win')[0]!.querySelectorAll('[role="status"]')[0]!);
     assert.ok(hint.includes(alert.title), hint);

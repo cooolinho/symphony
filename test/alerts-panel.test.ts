@@ -24,21 +24,24 @@ const list = (s: unknown, b: unknown, brain?: unknown): any[] => {
   ctx.__r = brain;
   return JSON.parse(JSON.stringify(run(ctx, 'alerts(__s, __b, __r)')));
 };
+const bellUi = () => {
+  const ui = { bell: new FakeElement('button'), badge: new FakeElement('span'), title: new FakeElement('h3'), list: new FakeElement('ul'), active: new FakeElement('section'), empty: new FakeElement('p'), wait: new FakeElement('p') };
+  ui.empty.hidden = true;
+  return ui;
+};
 const render = (l: unknown) => {
-  const host = new FakeElement('ul');
-  const count = new FakeElement('span');
+  const ui = bellUi();
   ctx.__l = l;
-  ctx.__h = host;
-  ctx.__c = count;
-  run(ctx, 'renderAlerts(__l, __h, __c)');
-  return { host, count };
+  ctx.__u = ui;
+  run(ctx, 'renderAlerts(__l, __u)');
+  return { host: ui.list, count: ui.badge, ui };
 };
 
 describe('alerts(state, budget)', () => {
-  it('builds attention, hold and budget entries, newest first', () => {
+  it('builds attention and hold entries, newest first, and no budget entry', () => {
     const l = list(state, budget);
-    assert.deepEqual(l.map((a) => a.kind), ['budget', 'attention', 'model_hold']);
-    assert.deepEqual(l.map((a) => a.href), ['/stats', '/stats', '/issue?id=acme%2Fapp%233']);
+    assert.deepEqual(l.map((a) => a.kind), ['attention', 'model_hold']);
+    assert.deepEqual(l.map((a) => a.href), ['/stats', '/issue?id=acme%2Fapp%233']);
     for (const a of l) assert.ok(a.at && a.title && a.text);
   });
 
@@ -87,22 +90,23 @@ describe('alerts(state, budget, brain)', () => {
 describe('renderAlerts', () => {
   it('shows count, kind label, relative time, title, text and link', () => {
     const { host, count } = render(list(state, budget));
-    assert.equal(count.textContent, '3');
-    assert.equal(host.children.length, 3);
-    const hold = host.children[2]!;
+    assert.equal(count.textContent, '2');
+    assert.equal(host.children.length, 2);
+    const hold = host.children[1]!;
     assert.equal(hold.querySelector('.alert-kind')!.textContent, 'Model-Hold');
     assert.equal(hold.querySelector('a')!.href, '/issue?id=acme%2Fapp%233');
     assert.match(hold.textContent, /fable pausiert · Limit bis \d\d:\d\d/);
     assert.match(hold.querySelector('.alert-time')!.textContent, /^vor \d+ (min|h|d)$|^gerade eben$/);
   });
 
-  it('shows "Alles ruhig" with a green dot when empty', () => {
-    const { host, count } = render(list({ health: { dispatch_errors: [] }, issues: [], blocked: [], model_holds: [] }, null));
+  it('shows the empty state of the modal when empty: no badge, no list', () => {
+    const { host, count, ui } = render(list({ health: { dispatch_errors: [] }, issues: [], blocked: [], model_holds: [] }, null));
     assert.equal(count.textContent, '0');
-    assert.equal(host.children.length, 1);
-    assert.ok(host.children[0]!.querySelector('.gi.alerts-empty'));
-    assert.equal(host.children[0]!.textContent, 'Alles ruhig');
-    assert.ok(host.querySelector('.dot.tone-green'));
+    assert.ok(count.hidden);
+    assert.equal(host.children.length, 0);
+    assert.ok(ui.active.hidden);
+    assert.ok(!ui.empty.hidden);
+    assert.ok(ui.wait.hidden);
   });
 
   it('agoDe formats German relative times', () => {
@@ -116,22 +120,25 @@ describe('renderAlerts', () => {
 });
 
 describe('overview page', () => {
-  it('has the panel, aria-live counter and German texts; old sections are gone', () => {
-    assert.match(DASHBOARD_HTML, /<h2 class="lbl" id="alerts-title">Alerts<\/h2><span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>/);
+  it('has no alerts card any more; old sections are gone', () => {
+    assert.doesNotMatch(DASHBOARD_HTML, /id="alerts"|id="alerts-count"|id="alerts-list"|class="alerts-badge"/);
     assert.doesNotMatch(DASHBOARD_HTML, /id="problems"|id="model-holds"|Needs attention|model-hold-list/);
     assert.doesNotMatch(DASHBOARD_HTML, /id="model-controls"|renderModelControls/);
-    for (const t of ['Alles ruhig', 'An dich übergeben', 'Limit in Sicht', 'pausiert', 'vor ']) assert.ok(ALERTS_JS.includes(t), t);
+    for (const t of ['An dich übergeben', 'pausiert', 'vor ']) assert.ok(ALERTS_JS.includes(t), t);
     assert.ok(!ALERTS_JS.includes('innerHTML'));
   });
 });
 
-describe('alerts(state, budget): card text per source', () => {
+describe('alerts(state, budget): forecast hint text per source (budgetForecastAmber)', () => {
   const clock = (iso: string) => {
     const d = new Date(iso);
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   };
-  const card = (extra: Record<string, unknown>, key = 'five_hour') =>
-    list(state, { generated_at: T('11:00'), [key]: { alert: true, resets_at: T('13:00'), forecast: { eta: T('12:00'), limit_tokens: null }, ...extra } }).find((a) => a.kind === 'budget');
+  const card = (extra: Record<string, unknown>, key = 'five_hour') => {
+    ctx.__b = { generated_at: T('11:00'), [key]: { alert: true, resets_at: T('13:00'), forecast: { eta: T('12:00'), limit_tokens: null }, ...extra } };
+    ctx.__k = key;
+    return JSON.parse(JSON.stringify(run(ctx, 'budgetForecastAmber(__b[__k], __k)')));
+  };
 
   it('SDK source names window, percent, limit time and reset', () => {
     assert.equal(card({ percent_source: 'sdk', percent: 87.4 }).text, '5-h-Fenster bei 87 % · Limit ca. ' + clock(T('12:00')) + ' · Reset ' + clock(T('13:00')));

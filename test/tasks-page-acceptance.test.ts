@@ -42,7 +42,7 @@ const withHistory = (entries: Obj[], results: Obj[] = [], s: Obj = state()) => (
 describe('tasks page acceptance (E5-1)', () => {
   it('has six sections with headings in the specified order, all in one grid', () => {
     const headings = [...TASKS_HTML.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
-    assert.deepEqual(headings, ['Läuft', 'Als Nächstes', 'Wartet', 'Pausiert', 'Blockiert', 'Kürzlich erledigt']);
+    assert.deepEqual(headings, ['Läuft', 'Als Nächstes', 'Wartet', 'Pausiert', 'Blockiert', 'Kürzlich erledigt', 'Alerts']); // the last one is the alerts modal of the shell
     assert.match(TASKS_HTML, /display:\s*grid/);
     assert.match(TASKS_HTML, /grid-template-columns:\s*repeat\(auto-fit, minmax\(230px, 1fr\)\)/, 'auto-fit collapses the grid on narrow screens');
   });
@@ -184,7 +184,7 @@ describe('tasks page acceptance (E5-1)', () => {
 
   it('renders no button at all when controls.retry is false, but keeps the cards', () => {
     const p = renderPage(TASKS_HTML, state({ controls: { retry: false } }));
-    assert.equal(p.query('button').length, 0);
+    assert.equal(p.query('main button').length, 0);
     assert.equal(p.query('.tasks-grid .task-card').length, 5);
     // and the buttons come back when the state allows control again
     p.render(state({ controls: { retry: true } }));
