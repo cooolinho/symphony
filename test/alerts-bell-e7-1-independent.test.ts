@@ -157,6 +157,13 @@ describe('shell markup on every page', () => {
     assert.match(LAYOUT_CSS, /@media \(prefers-reduced-transparency: reduce\)[^]*alerts-modal/);
     assert.match(LAYOUT_CSS, /\.n\.red|\.n\.amber/);
   });
+  it('390 px: the modal rule sets width AND max-width itself (the UA dialog:modal max-width would leave a 17 px margin)', () => {
+    const rule = /dialog\.alerts-modal \{([^}]*)\}/.exec(LAYOUT_CSS)?.[1] ?? '';
+    assert.match(rule, /(^|[\s;])width: min\(560px, calc\(100vw - 24px\)\)/);
+    assert.match(rule, /(^|[\s;])max-width: calc\(100vw - 24px\)/, 'max-width in the same rule');
+    assert.match(rule, /(^|[\s;])max-height: /);
+    assert.doesNotMatch(LAYOUT_CSS, /dialog\.alerts-modal[^{]*\{[^}]*max-width: (none|calc\(100% )/);
+  });
   it('page CSS for the cards reaches every shell page, the card CSS of #alerts is gone', () => {
     assert.doesNotMatch(ALERTS_CSS, /#alerts\b|alerts-badge/);
     for (const [name, html] of PAGES) assert.ok(html.includes('.alert-red'), name + ' has the alert card styles');
