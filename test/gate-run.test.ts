@@ -298,6 +298,8 @@ describe('API and repository log: a passed check with steps', () => {
     try {
       await orchestrator.tickNow();
       await until(() => orchestrator.issueDetail('acme/app#g')?.gate?.finished_at != null, 5_000, 'finished gate');
+      // finished_at can show before the check status leaves "running": wait for the status too (flaky in CI)
+      await until(() => orchestrator.issueDetail('acme/app#g')?.gate?.checks?.[0]?.status === 'passed', 5_000, 'passed check');
       const detail = JSON.parse((await request(server.port, `/api/v1/${encodeURIComponent('acme/app#g')}`)).body);
       const [ci] = detail.gate.checks;
       assert.equal(ci.status, 'passed');
