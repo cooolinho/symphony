@@ -389,7 +389,7 @@ describe('#605 window range: now, forecast, eta marker', () => {
     assert.ok(paint(fc[0]!, 'stroke-dasharray') !== '' && paint(fc[0]!, 'stroke-dasharray') !== 'none', 'forecast is dashed');
     assert.equal(all(page, 'circle.b5h-eta').length, 1);
     assert.deepEqual(all(page, 'text.b5h-eta-lbl').map(text), [`Limit ca. ${hm(ETA_MS)}`]);
-    assert.ok(text(page.$('budget')).includes(`Limit ca. ${hm(ETA_MS)}`), 'bar text carries the same time');
+    assert.ok(page.query('.budget-win-text').every((n) => !text(n).includes('Limit ca.')), 'the line carries no forecast any more');
     assert.equal(all(page, 'line.b5h-reset').length, 0);
   });
 

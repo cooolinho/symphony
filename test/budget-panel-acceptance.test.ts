@@ -116,7 +116,7 @@ describe('E4-6 acceptance: forecast hatch and text', () => {
     assert.equal(left, 60);
     assert.equal(left + width, 100);
     assert.equal(width, 40);
-    assert.ok(panel(page).textContent.includes(`Burn 90k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`));
+    assert.ok(panel(page).textContent.includes(`Burn 90k Tokens/h · Reset ${hm(RESET)}`));
   });
 
   it('hatch is coloured per window', async () => {

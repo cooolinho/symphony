@@ -173,7 +173,8 @@ describe('#605 range switch, now, forecast, limit marker', () => {
     const label = text(host.querySelector('text.b5h-eta-lbl')!);
     assert.equal(label, 'Limit ca. ' + hm(ETA));
     const barText = text(page.query('.budget-win-text')[0]!);
-    assert.ok(barText.includes('Limit ca. ' + hm(ETA)), barText);
+    assert.ok(!barText.includes('Limit ca.'), barText);
+    assert.ok(barText.includes('Reset'), barText);
   });
 
   it('no limit marker without an ETA in the budget report', async () => {

@@ -76,7 +76,7 @@ describe('E4-6 windows', () => {
     const pct = five!.querySelectorAll('.budget-win-pct')[0]!;
     assert.equal(text(pct), '75 %');
     assert.equal(pct.style.color, '#fbbf24');
-    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Burn 120k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`);
+    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Burn 120k Tokens/h · Reset ${hm(RESET)}`);
     // week at 90 % without ETA: red, no hatch
     assert.equal(seven!.querySelectorAll('.budget-win-pct')[0]!.style.color, UI_RED);
     assert.notEqual(seven!.querySelectorAll('.budget-win-pct')[0]!.style.color, '#7dd3fc');
@@ -253,7 +253,10 @@ describe('E4-9 SDK utilisation, pause and weekday', () => {
     assert.equal(text(five!.querySelectorAll('.budget-win-pct')[0]!), '100 %');
     assert.equal(five!.querySelectorAll('.budget-win-pct')[0]!.style.color, UI_RED);
     assert.equal(five!.querySelectorAll('.ui-bar-forecast').length, 0);
-    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Limit erreicht · pausiert bis ${hm(until)}`);
+    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `laut SDK · Stand ${hm(EVENT)} · Burn 120k Tokens/h · Reset ${hm(RESET)}`);
+    const fc = five!.querySelectorAll('.fc');
+    assert.equal(fc.length, 1);
+    assert.equal(text(fc[0]!), `Limit5-h-Limit erreicht · Dispatch pausiert bis ${hm(until)}`);
     assert.doesNotMatch(text(seven!), /pausiert/);
     const c = chipOf(page);
     assert.equal(c.text, '5h 100 %');
@@ -271,7 +274,8 @@ describe('E4-9 SDK utilisation, pause and weekday', () => {
     const [five, seven] = page.query('.budget-win');
     assert.equal(text(five!.querySelectorAll('.budget-win-pct')[0]!), '60 %');
     assert.equal(text(seven!.querySelectorAll('.budget-win-pct')[0]!), '100 %');
-    assert.match(text(seven!.querySelectorAll('.budget-win-text')[0]!), /^Limit erreicht · pausiert bis /);
+    assert.doesNotMatch(text(seven!.querySelectorAll('.budget-win-text')[0]!), /pausiert/);
+    assert.match(text(seven!.querySelectorAll('.fc')[0]!), /^Limit7-Tage-Limit erreicht · Dispatch pausiert bis /);
     assert.equal(chipOf(page).text, '5h 60 %');
   });
 
