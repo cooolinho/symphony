@@ -116,7 +116,8 @@ from **`roles/<role>.md`**. Board, repositories, models, tokens and switches liv
 
 - **Live overview:** system cards (CPU, memory, disk, load, agent slots, GitHub API budget), the context budget of the
   5-hour window and the week, the teams at work and an activity stream, updated live over Server-Sent Events. The alerts
-  sit behind the bell in the header: a badge with the number of active alerts and a dialog with the list.
+  sit behind the bell in the header, on every page: a badge with the number of active alerts and a dialog with the list.
+  The overview feeds the bell from its live poll; the other pages update it every 30 s from the same state and budget data.
 - **Tasks:** what runs, what starts next and why an issue waits (column limits, model holds, backoff, pauses, blockers),
   with controls for the agent slots, retry, start now, pause and resume.
 - **Team view per issue:** the stages of the issue as a score, the running session with its subagents, the execution
