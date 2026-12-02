@@ -9,7 +9,7 @@
  * set on the client (one-second timer), LIVE by setLive(); the 5 h chip shows the budget of GET /api/v1/budget (loaded on
  * every page, refreshed every 30 s; onBudget() hands the report to the page script; setBudgetGate() hands the dispatch
  * pause of a polled state to the chip). The alerts bell and its native <dialog id="alerts-modal"> are part of every page; the
- * shell script opens and closes the modal (focus returns to the bell), renderAlerts() of the overview fills badge and list. A bell with class unseen rings (CSS, not with prefers-reduced-motion); opening the modal clears it and calls shellHooks.alertsOpened.
+ * shell script opens and closes the modal (focus returns to the bell), renderAlerts() fills badge and list: the overview feeds it from its own 2 s poll (data-alerts="page"), on every other page the shell cycle (budget, state, brain every 30 s, paused in a hidden tab) does (data-alerts="shell"). A bell with class unseen rings (CSS, not with prefers-reduced-motion); opening the modal clears it and calls shellHooks.alertsOpened.
  */
 
 import { BASE_JS } from '../styles.ts';
@@ -17,7 +17,7 @@ import { SYMPHONY_VERSION } from '../../version.ts';
 import type { BoardLink } from '../../tracker/types.ts';
 import { isHttpsUrl } from '../../util/text.ts';
 import { iconSvg } from '../icons.ts';
-import { ALERTS_CSS } from '../alerts.ts';
+import { ALERTS_CSS, ALERTS_JS } from '../alerts.ts';
 import { TOKENS_CSS } from './tokens.ts';
 
 export type NavKey = 'overview' | 'changes' | 'tasks' | 'brain' | 'stats';
@@ -113,6 +113,8 @@ export interface PageOptions {
   after?: string;
   /** The page script; runs after BASE_JS and LAYOUT_JS inside the same function scope (they stay out of the global scope). */
   scripts: string;
+  /** Who feeds the bell: 'shell' (default; the shell cycle polls state and brain every 30 s) or 'page' (the overview, from its own 2-s poll). */
+  alertsSource?: 'shell' | 'page';
   /** Page CSS, appended to the tokens and the shell CSS. */
   styles?: string;
 }
@@ -302,7 +304,7 @@ export const LAYOUT_JS = `
     modal.addEventListener('close', () => bell.focus());
   })();
 
-  // 5 h chip and budget loader: one GET /api/v1/budget on load and every 30 s, shared by the chip and the page script.
+  // 5 h chip and shell cycle: one GET /api/v1/budget on load and every 30 s, shared by the chip and the page script; pages other than the overview then also load state and brain data for the bell.
   /** Utilisation in percent: the window's percent (SDK value or calibrated, may exceed 100), else used / limit, null without either. */
   function budgetPercent(w) {
     if (w && typeof w.percent === 'number' && Number.isFinite(w.percent)) return w.percent;
@@ -415,8 +417,43 @@ export const LAYOUT_JS = `
       try { fn(report, raw); } catch {}
     }
   }
-  loadBudget();
-  setInterval(loadBudget, 30000);
+
+  // Bell of the pages other than the overview (data-alerts="shell"): the shell cycle fills it every 30 s from state and brain.
+  const shellBellNode = document.getElementById('shell-bell');
+  const shellAlertsOn = !!shellBellNode && shellBellNode.getAttribute('data-alerts') === 'shell' && typeof renderAlerts === 'function';
+  let shellBusy = false;
+  let shellMissed = false;
+  /** State, then (brain enabled) the brain data, one request after the other; any failure keeps the last badge. */
+  async function shellAlertsLoad() {
+    try {
+      const res = await fetch('/api/v1/state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const state = await res.json();
+      const brain = state.health && state.health.brain_enabled === true ? await alertsBrainLoad() : null;
+      setBudgetGate(state.health ? state.health.dispatch_gate : null);
+      renderAlerts(alerts(state, budgetRaw, brain), alertsUi(), { track: true });
+    } catch {}
+  }
+  /** One shell cycle: budget, then the alerts data. Paused in a hidden tab (shellAlertsOn), then run on return. */
+  async function shellCycle() {
+    if (shellAlertsOn && document.hidden) { shellMissed = true; return; }
+    shellMissed = false;
+    await loadBudget();
+    // A hanging budget request must not block later cycles: only the alerts part never overlaps itself.
+    if (!shellAlertsOn || shellBusy) return;
+    shellBusy = true;
+    try {
+      await shellAlertsLoad();
+    } finally {
+      shellBusy = false;
+    }
+  }
+  if (shellAlertsOn) {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && shellMissed) shellCycle(); });
+    shellHooks.alertsOpened = () => alertsMarkSeen(alertsUi());
+  }
+  shellCycle();
+  setInterval(shellCycle, 30000);
 `;
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -522,7 +559,7 @@ export function page(opts: PageOptions): string {
   <div class="shell-meta">
     <a class="sh-chip mono shell-budget" href="/#budget" id="shell-budget" title="5-h-Fenster">5h —</a>
     ${BOARD_SLOT}
-    <button type="button" class="bell" id="shell-bell" aria-haspopup="dialog" aria-controls="alerts-modal" aria-label="Alerts">${BELL_ICON}<span class="n" id="shell-bell-n" aria-hidden="true" hidden>0</span></button>
+    <button type="button" class="bell" id="shell-bell" aria-haspopup="dialog" aria-controls="alerts-modal" data-alerts="${opts.alertsSource === 'page' ? 'page' : 'shell'}" aria-label="Alerts">${BELL_ICON}<span class="n" id="shell-bell-n" aria-hidden="true" hidden>0</span></button>
     <span class="sh-chip mono shell-version" id="shell-version" title="Symphony-Version">v${escapeHtml(SYMPHONY_VERSION)}</span>
     <time class="shell-clock mono" id="shell-clock" aria-label="Uhr" title="Uhr">--:--:--</time>${poll}
   </div>
@@ -553,6 +590,7 @@ ${opts.after ?? ''}
 <script>
 (() => {
 ${BASE_JS}
+${ALERTS_JS}
 ${LAYOUT_JS}
 ${opts.scripts}
 })();

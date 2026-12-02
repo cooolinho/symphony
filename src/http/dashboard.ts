@@ -1,4 +1,3 @@
-import { ALERTS_JS } from './alerts.ts';
 import { MASONRY_CSS, MASONRY_JS } from './ui/masonry.ts';
 import { BUDGET_CHART_CSS, BUDGET_CHART_JS } from './budget-chart.ts';
 import { ACTIVITY_CSS, ACTIVITY_JS } from './overview-activity.ts';
@@ -133,6 +132,7 @@ export const DASHBOARD_HTML = page({
   nav: 'overview',
   aurora: AURORA.overview,
   pollNow: true,
+  alertsSource: 'page',
   styles: TEAMS_CSS + HEAD_CSS + ACTIVITY_CSS + BRAIN_CSS + BUDGET_CHART_CSS + DASHBOARD_CSS + MASONRY_CSS,
   body: `
   <div class="page-title ov-head">
@@ -218,7 +218,7 @@ ${BRAIN_PANELS_HTML}
   scripts: `
 (() => {
 ${TEAMS_JS}
-${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
+${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
 
   const $ = (id) => document.getElementById(id);
   let ovMasonry = null;
@@ -713,9 +713,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
         fetch('/api/v1/brain/vitals', { cache: 'no-store' }),
       ]);
       if (!clashes.ok || !vitals.ok) throw new Error('no brain');
-      const c = await clashes.json();
-      const v = await vitals.json();
-      brainAnswer = { clashes: Array.isArray(c.clashes) ? c.clashes : [], candidates: Number(v.candidates) };
+      brainAnswer = alertsBrainAnswer(await clashes.json(), await vitals.json());
     } catch {
       brainAnswer = null;
     }

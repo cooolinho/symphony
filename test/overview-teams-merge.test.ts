@@ -46,6 +46,6 @@ describe('E2-3 Teams next to Alerts on the overview', () => {
     const s = script();
     assert.match(s, /live\(load, pollEvery\(load, 2000\)\)/);
     assert.match(s, /setInterval\(\(\) => \{\s*tickTeams\(Date\.now\(\)\);[^}]*\}, 1000\)/);
-    assert.match(s, /setInterval\(loadBudget, 30000\)/);
+    assert.match(s, /setInterval\(shellCycle, 30000\)/);
   });
 });
