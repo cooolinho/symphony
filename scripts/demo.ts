@@ -7,7 +7,8 @@
  * every 2 s) and a made-up GitHub API budget. Changes, Brain and Statistik show the made-up history of scripts/demo-seed.ts
  * (runs of two weeks, commits and merges, a knowledge vault). docs/preview.gif is recorded from this demo.
  *
- *   node scripts/demo.ts [port]      (SYMPHONY_DEMO_BUDGET=over: the current 5 h window is over the limit)
+ *   node scripts/demo.ts [port]      (SYMPHONY_DEMO_BUDGET=over: the current 5 h window is over the limit;
+ *                                  SYMPHONY_DEMO_STATE=idle: no team runs or waits, empty state of Teams live)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +73,7 @@ const issue = (id: string, state: string, title: string, overrides: Partial<Issu
     id,
   });
 
-const tracker = new FakeTracker([
+const issues = [
   // Running: 12 holds the only Agent review slot, 13 and 11 start once 16 and 18 free their slots.
   issue('12', 'Agent review', 'Fix timezone drift in due dates', { priority: 1 }),
   issue('13', 'Ready', 'Refactor the notification fan-out', { description: '/refactoring app/Notifications', priority: 2 }),
@@ -93,7 +94,10 @@ const tracker = new FakeTracker([
     blocked_by: [{ id: 'b1', identifier: 'acme/app#9', state: 'OPEN' }],
     native_ref: { repository: 'acme/app', number: 21, dispatch_note: 'blocked by acme/app#9' },
   }),
-]);
+];
+// SYMPHONY_DEMO_STATE=idle: only issues that cannot start, so no team runs or waits (empty state of Teams live).
+const idle = process.env.SYMPHONY_DEMO_STATE === 'idle';
+const tracker = new FakeTracker(idle ? issues.filter((i) => i.id === '20' || i.id === '21') : issues);
 // Without the "symphony" label (tracker.required_labels).
 tracker.issues.set('23', { ...issue('23', 'Ready', 'Spike: evaluate a new PDF renderer', { priority: 2 }), labels: ['spike'] });
 tracker.issueRepository = () => 'acme/app';
