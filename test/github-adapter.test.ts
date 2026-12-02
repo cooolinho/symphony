@@ -1361,6 +1361,16 @@ describe('github_project create_sub_issue', () => {
     assert.equal(ops('SymphonyCreateSubIssue').length, 1);
   });
 
+  it('refuses a 101st sub-issue under one parent, also below a higher tree limit', async () => {
+    const { github, run, ops } = await setup();
+    const full = Array.from({ length: 100 }, (_, index) => ({ id: `I_${index}`, number: 100 + index, title: `Sub ${index}`, state: 'CLOSED', url: 'u', projectItems: { nodes: [] } }));
+    github.subIssues.set('I_A', full);
+    const refused = await run({ title: 'One more' }, 150);
+    assert.equal(refused.ok === false ? refused.error.category : null, 'limit_reached');
+    assert.match(refused.ok === false ? refused.error.message : '', /GitHub's maximum per issue/);
+    assert.equal(ops('SymphonyCreateSubIssue').length, 0);
+  });
+
   it('is not allowed without a limit in the context', async () => {
     const { run, github } = await setup();
     const result = await run({ title: 'Nope' }, null);

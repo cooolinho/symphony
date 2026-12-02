@@ -139,7 +139,9 @@ the issue is added to the board and its status is set to `sub_issue_status`. The
   (a previous call failed half-way), it is added. A sub-issue that is already on the board keeps its column.
 - The limit comes from GitHub, not from a counter: with `max_sub_issues` open sub-issues the call fails with
   `limit_reached`. Closed sub-issues do not count, so the limit holds across retries and continuation sessions. The
-  count covers the whole tree (see `parent`), so the limit cannot be got around by nesting.
+  count covers the whole tree (see `parent`), so the limit cannot be got around by nesting. Independent of it, GitHub
+  allows 100 sub-issues (open or closed) per issue; a call for the 101st under one parent also fails with
+  `limit_reached`.
 - **`parent`** is the number of an **open sub-issue of the session's issue** (an epic created earlier); the new issue is
   created under it, so the tree has two levels and never more. The duplicate check then compares titles among that
   parent's open sub-issues. A parent that is not an open direct sub-issue fails with `invalid_argument` before any

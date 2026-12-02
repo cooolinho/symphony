@@ -867,8 +867,9 @@ describe('roles config', () => {
       assert.match(invalid({ commands: 'refactoring' }), /roles\.auditor\.commands must be a list of strings/);
       assert.match(invalid({ run_checks: 'sometimes' }), /roles\.auditor\.run_checks must be true or false/);
       assert.match(invalid({ max_sub_issues: 0 }), /roles\.auditor\.max_sub_issues must be an integer >= 1/);
-      assert.match(invalid({ max_sub_issues: 101 }), /roles\.auditor\.max_sub_issues must be at most 100 \(got 101\)/);
-      assert.equal(invalid({ max_sub_issues: 100 }), '');
+      assert.match(invalid({ max_sub_issues: 501 }), /roles\.auditor\.max_sub_issues must be at most 500 \(got 501\)/);
+      assert.equal(invalid({ max_sub_issues: 500 }), '');
+      assert.equal(invalid({ max_sub_issues: 150 }), '');
     });
 
     it('parses sub_issue_status and wait_for_sub_issues, off by default', () => {
