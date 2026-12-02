@@ -206,7 +206,7 @@ export const LAYOUT_CSS = `
   .bell .n.red { background: #dc2626; }
   .bell .n.amber { background: #d97706; }
   .bell .n[hidden] { display: none; }
-  dialog.alerts-modal { width: min(560px, calc(100vw - 24px)); max-height: min(80vh, 720px); padding: 0; color: var(--fg); background: #0f1729;
+  dialog.alerts-modal { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: min(80vh, 720px); padding: 0; color: var(--fg); background: #0f1729;
     border: 1px solid rgba(255, 255, 255, .14); border-radius: 20px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .9); }
   dialog.alerts-modal[open] { display: flex; flex-direction: column; }
   dialog.alerts-modal::backdrop { background: rgba(3, 6, 14, .72); }
@@ -528,7 +528,7 @@ ${opts.after ?? ''}
 <dialog class="alerts-modal" id="alerts-modal" aria-labelledby="am-title">
   <div class="am-head"><h2 id="am-title">Alerts</h2><button type="button" class="am-close" id="am-close" aria-label="Alerts schließen">Esc ✕</button></div>
   <div class="am-body">
-    <p class="alerts-empty am-wait" id="am-wait">Noch keine Daten. Aktive Alerts zeigt die Übersicht.</p>
+    <p class="alerts-empty am-wait" id="am-wait">Noch keine Daten.</p>
     <section class="am-sec" id="am-active" aria-labelledby="am-active-t" hidden>
       <h3 class="lbl" id="am-active-t">Aktiv · 0</h3>
       <ul class="alerts-list" id="am-list"></ul>

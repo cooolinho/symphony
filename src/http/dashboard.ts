@@ -158,7 +158,6 @@ export const DASHBOARD_HTML = page({
     <div class="budget-body" id="budget-body"></div>
   </section>
 
-
   <section class="panel" id="system-panel" aria-labelledby="system-title">
     <div class="section-head"><h2 id="system-title">System</h2><span class="sys-host" id="system-host"></span></div>
     <div class="syscards" id="system-cards" role="group" aria-label="System"></div>

@@ -149,3 +149,12 @@ describe('overview feeds bell and modal', () => {
     assert.equal(page.$('shell-bell-n').className, 'n red');
   });
 });
+
+describe('E7-1 modal width at 390 px', () => {
+  it('dialog.alerts-modal sets max-width itself (the UA rule would leave 17 px)', async () => {
+    const { LAYOUT_CSS } = await import('../src/http/ui/layout.ts');
+    const rule = /dialog\.alerts-modal \{[^}]*\}/.exec(LAYOUT_CSS)![0];
+    assert.match(rule, /max-width: calc\(100vw - 24px\)/);
+    assert.match(rule, /max-height:/);
+  });
+});
