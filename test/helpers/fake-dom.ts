@@ -185,6 +185,14 @@ export class FakeElement {
   set open(v: boolean) {
     this.flag('open', !!v);
   }
+  showModal(): void {
+    this.open = true;
+  }
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatch('close');
+  }
   get disabled(): boolean {
     return this.attributes.has('disabled');
   }
@@ -436,3 +444,10 @@ export function scriptContext(...sources: string[]): vm.Context {
 export const createDocument = createFakeDocument;
 export const domContext = scriptContext;
 export const run = (ctx: vm.Context, code: string): any => vm.runInContext(code, ctx);
+
+/** The shell elements renderAlerts(list, ui) fills (bell, badge, modal parts), like alertsUi() finds them on a page. */
+export function fakeAlertsUi() {
+  const ui = { bell: new FakeElement('button'), badge: new FakeElement('span'), title: new FakeElement('h3'), list: new FakeElement('ul'), active: new FakeElement('section'), empty: new FakeElement('p'), wait: new FakeElement('p') };
+  ui.empty.hidden = true;
+  return ui;
+}

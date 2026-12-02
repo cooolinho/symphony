@@ -159,7 +159,7 @@ describe('without Brain', () => {
   it('shows no error/alert for the missing Brain and the rest of the overview still renders', async () => {
     const page = await open((u) => (u.startsWith('/api/v1/brain/') ? { __status: 404, error: { code: 'brain_disabled' } } : dashboardState()));
     assert.ok(!/brain_disabled|Fehler/i.test(page.$('brain-panel').textContent + page.$('brain-access').textContent));
-    assert.ok(page.$('alerts-list') !== null);
+    assert.ok(page.$('am-list') !== null);
   });
 
   it('recovers (panels appear) once the Brain API answers later, and hides again when it goes away', async () => {

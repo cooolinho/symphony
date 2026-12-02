@@ -36,7 +36,7 @@ const observedIds = (page: ReturnType<typeof renderPage>) => {
   return [...found[0]!.targets].map((t) => t.id).sort();
 };
 
-const CARDS = ['teams-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+const CARDS = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 const CORE = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 
 describe('E3-1 container and cards', () => {
@@ -44,10 +44,9 @@ describe('E3-1 container and cards', () => {
   const box = page.$('ov-masonry');
   const kids = [...box.children];
 
-  it('the core reading order of the issue holds, #alerts follows the budget, #budget follows Teams live', () => {
+  it('the core reading order of the issue holds, #budget follows Teams live', () => {
     const ids = kids.map((c) => c.id);
     assert.deepEqual(ids.filter((id) => CORE.includes(id)), CORE);
-    assert.equal(ids.indexOf('alerts'), ids.indexOf('budget') + 1);
     assert.equal(ids.indexOf('budget'), ids.indexOf('teams-section') + 1);
     assert.deepEqual(ids, CARDS);
   });
@@ -160,11 +159,9 @@ describe('E3-1 masonry wiring', () => {
     page.render(dashboardState());
     assert.ok(observedIds(page).includes('brain-panel'));
     page.$('brain-panel').hidden = true;
-    page.$('alerts').hidden = true;
     page.render(dashboardState());
     const ids = observedIds(page);
     assert.ok(!ids.includes('brain-panel'));
-    assert.ok(!ids.includes('alerts'));
     assert.ok(ids.includes('budget'));
   });
 
@@ -216,7 +213,7 @@ describe('E3-1 masonry wiring', () => {
     await settle();
     await settle();
     assert.ok(page.$('ov-masonry').classList.contains('masonry-on'));
-    assert.ok(observedIds(page).includes('alerts'));
+    assert.ok(observedIds(page).includes('budget'));
   });
 
   it('without ResizeObserver the page renders without error and stays a plain grid with all cards in place', () => {
@@ -226,7 +223,7 @@ describe('E3-1 masonry wiring', () => {
     assert.ok(!box.classList.contains('masonry-on'));
     assert.deepEqual([...box.children].map((c) => c.id), CARDS);
     assert.ok(page.$('stats-tiles') || page.$('stats'));
-    assert.ok(page.$('alerts-list').children.length > 0);
+    assert.ok(page.$('am-empty'));
   });
 
   it('the overview still polls /api/v1/state every 2 s', () => {
@@ -247,10 +244,10 @@ describe('E3-1 empty states are one line inside their card', () => {
     assert.ok(![...page.$('ov-masonry').children].some((c) => c.className === 'team-empty'));
   });
 
-  it('Alerts: "Alles ruhig" is one list item in the alerts card', () => {
-    const lis = page.$('alerts').querySelectorAll('li');
-    assert.equal(lis.length, 1);
-    assert.equal(lis[0]!.textContent, 'Alles ruhig');
+  it('Alerts: "Alles ruhig" is one line in the alerts modal, there is no alerts card', () => {
+    assert.ok(![...page.$('ov-masonry').children].some((c) => c.id === 'alerts'));
+    assert.equal(page.$('am-empty').textContent, 'Alles ruhig. Kein aktiver Alert.');
+    assert.equal(page.$('am-list').children.length, 0);
   });
 
   it('no empty-state style draws a dashed full-width block any more', () => {

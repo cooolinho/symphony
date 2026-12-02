@@ -1,4 +1,4 @@
-import { ALERTS_CSS, ALERTS_JS } from './alerts.ts';
+import { ALERTS_JS } from './alerts.ts';
 import { MASONRY_CSS, MASONRY_JS } from './ui/masonry.ts';
 import { BUDGET_CHART_CSS, BUDGET_CHART_JS } from './budget-chart.ts';
 import { ACTIVITY_CSS, ACTIVITY_JS } from './overview-activity.ts';
@@ -133,7 +133,7 @@ export const DASHBOARD_HTML = page({
   nav: 'overview',
   aurora: AURORA.overview,
   pollNow: true,
-  styles: TEAMS_CSS + ALERTS_CSS + HEAD_CSS + ACTIVITY_CSS + BRAIN_CSS + BUDGET_CHART_CSS + DASHBOARD_CSS + MASONRY_CSS,
+  styles: TEAMS_CSS + HEAD_CSS + ACTIVITY_CSS + BRAIN_CSS + BUDGET_CHART_CSS + DASHBOARD_CSS + MASONRY_CSS,
   body: `
   <div class="page-title ov-head">
     <div class="ov-title">
@@ -158,10 +158,6 @@ export const DASHBOARD_HTML = page({
     <div class="budget-body" id="budget-body"></div>
   </section>
 
-  <section id="alerts" class="panel alerts" aria-labelledby="alerts-title">
-    <div class="section-head"><h2 class="lbl" id="alerts-title">Alerts</h2><span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>0</span></div>
-    <ul class="alerts-list" id="alerts-list"></ul>
-  </section>
 
   <section class="panel" id="system-panel" aria-labelledby="system-title">
     <div class="section-head"><h2 id="system-title">System</h2><span class="sys-host" id="system-host"></span></div>
@@ -723,7 +719,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     } catch {
       brainAnswer = null;
     }
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), $('alerts-list'), $('alerts-count'));
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi());
   }
 
   /** Active dispatch pause (until, ISO) of a window from the last state, else null. */
@@ -879,7 +875,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     renderBudget();
     const h = state.health;
     const list = alerts(state, budgetAnswer, brainAnswer);
-    renderAlerts(list, $('alerts-list'), $('alerts-count'));
+    renderAlerts(list, alertsUi());
     setLive(true);
     renderHead(state, Date.now(), true);
     renderActivityLegend($('tool-activity-legend'), actRoles(state, activityData ? activityData.events : []));
@@ -933,7 +929,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       renderBudget();
       setLive(false);
       renderHead(null, Date.now(), false);
-      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], $('alerts-list'), $('alerts-count'));
+      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], alertsUi());
       ovMasonrySync();
     }
     loading = false;
@@ -948,7 +944,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     budgetAnswer = raw;
     renderBudget();
     loadFiveHour();
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), $('alerts-list'), $('alerts-count'));
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi());
   });
   load();
   loadHistory();

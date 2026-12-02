@@ -201,8 +201,8 @@ describe('http extension', () => {
     assert.match(page.body, /id="shell-poll"/);
     assert.doesNotMatch(page.body, /id="(repositories|repo-list|dispatch-gate|dispatch-gate-text)"/);
     assert.doesNotMatch(page.body, /class="dispatch-gate"|\.repo-list \{|\.repo-chip/);
-    assert.match(page.body, /<section id="alerts" class="panel alerts"/);
-    assert.match(page.body, /<span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>/);
+    assert.doesNotMatch(page.body, /id="alerts"|id="alerts-count"|id="alerts-list"|alerts-badge/);
+    assert.match(page.body, /id="shell-bell"/);
     assert.doesNotMatch(page.body, /id="model-holds"|id="problems"/);
     assert.doesNotMatch(page.body, /\bonclick=/);
 
@@ -1593,9 +1593,9 @@ describe('dashboard page behaviour', () => {
   it('names held models in the alerts panel only', () => {
     const hold = { model: 'opus', source: 'limit', until: '2026-10-30T14:00:00Z', since: '2026-10-30T11:00:00Z', issue_identifier: ID, text: 'weekly limit' };
     const page = render([waiting({ status: 'queued', retry: null, reason: null, model_hold: hold })], { model_holds: [hold] });
-    assert.match(page.$('alerts-list').textContent, /Model-Hold.*opus pausiert · Limit bis \d\d:\d\d/);
-    assert.equal(page.$('alerts-count').textContent, '1');
-    assert.equal(render([]).$('alerts-count').textContent, '0');
+    assert.match(page.$('am-list').textContent, /Model-Hold.*opus pausiert · Limit bis \d\d:\d\d/);
+    assert.equal(page.$('shell-bell-n').textContent, '1');
+    assert.equal(render([]).$('shell-bell-n').textContent, '0');
   });
 
   it('shows the dispatch pause as an amber status chip in the head only when the session limit paused the dispatch', () => {
@@ -2197,7 +2197,7 @@ describe('E0-8 subagents per stage, also after the run', () => {
 });
 
 describe('overview masonry (E3-1)', () => {
-  const CARDS = ['teams-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+  const CARDS = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
   const open = async () => {
     const { renderPage } = await import('./helpers.ts');
     return renderPage(DASHBOARD_HTML, dashboardState());

@@ -88,119 +88,25 @@ describe('E3-5 budgetForecast (independent)', () => {
   });
 });
 
-describe('E3-5 alert list unchanged (independent)', () => {
-  it('budget alerts keep their pre-change literal texts', () => {
+describe('E3-5 / E7-1 limit forecasts are no alerts (independent)', () => {
+  it('the hint keeps its literal texts, the alert list has no budget entry', () => {
     const b = { generated_at: T('09:59'), five_hour: win(), seven_day: win({ percent_source: 'calibrated' }) };
-    const a = alertList(b).filter((x) => x.kind === 'budget');
-    assert.equal(a.length, 2);
-    assert.deepEqual(a.map((x) => ({ title: x.title, text: x.text, href: x.href, at: x.at })), [
-      { title: '5-h-Limit in Sicht', text: `5-h-Fenster bei 87 % · Limit ca. ${clock(T('11:40'))} · Reset ${clock(T('13:00'))}`, href: '/stats', at: T('09:59') },
-      { title: '7-Tage-Limit in Sicht', text: `Beim aktuellen Verbrauch ist das Limit gegen ${clock(T('11:40'))} erreicht, Reset um ${clock(T('13:00'))}.`, href: '/stats', at: T('09:59') },
+    assert.equal(alertList(b).filter((x) => x.kind === 'budget').length, 0);
+    const hint = fc(b);
+    assert.deepEqual([hint.five_hour, hint.seven_day].map((x: any) => ({ title: x.title, text: x.text })), [
+      { title: '5-h-Limit in Sicht', text: `5-h-Fenster bei 87 % · Limit ca. ${clock(T('11:40'))} · Reset ${clock(T('13:00'))}` },
+      { title: '7-Tage-Limit in Sicht', text: `Beim aktuellen Verbrauch ist das Limit gegen ${clock(T('11:40'))} erreicht, Reset um ${clock(T('13:00'))}.` },
     ]);
   });
 
-  it('no budget alert for alert: false, even at 100 % (red is a card hint only)', () => {
+  it('no budget alert for alert: false, even at 100 %', () => {
     const a = alertList({ five_hour: win({ percent: 100, alert: false }), seven_day: win({ alert: false }) });
     assert.equal(a.filter((x) => x.kind === 'budget').length, 0);
   });
 
-  it('amber text without resets_at has no Reset part, same in hint and alert', () => {
-    const b = { five_hour: win({ resets_at: null }), seven_day: win({ resets_at: null, percent_source: 'calibrated' }) };
-    const hint = fc(b);
-    const al = alertList(b).filter((x) => x.kind === 'budget');
+  it('amber hint text without resets_at has no Reset part', () => {
+    const hint = fc({ five_hour: win({ resets_at: null }), seven_day: win({ resets_at: null, percent_source: 'calibrated' }) });
     assert.doesNotMatch(hint.five_hour.text, /Reset/);
-    assert.equal(al[0].text, hint.five_hour.text);
-    assert.equal(al[1].text, hint.seven_day.text);
+    assert.doesNotMatch(hint.seven_day.text, /Reset/);
   });
-});
-
-// ---- Fake DOM of the overview page. renderPage clock: 2026-10-30T12:00:00Z ----
-const RESET = '2026-10-30T14:00:00.000Z';
-const ETA = '2026-10-30T13:00:00.000Z';
-const hm = (iso: string) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const dwin = (o: Record<string, unknown> = {}) => ({
-  window: 'five_hour', used_tokens: 1_000_000, burn_rate_per_min: 1000, resets_at: RESET, percent: 50, percent_source: 'sdk',
-  forecast: { limit_tokens: 2_000_000, limit_source: 'sdk', eta: null }, alert: false, by_role: {}, ...o,
-});
-async function overview(five: Record<string, unknown>, seven: Record<string, unknown>, state: any = dashboardState()) {
-  const budget = { five_hour: dwin(five), seven_day: dwin({ window: 'seven_day', ...seven }), generated_at: '2026-10-30T12:00:00.000Z' };
-  const page = renderPage(DASHBOARD_HTML, state, {
-    fetch: (url) => (url === '/api/v1/budget' ? budget : url === '/api/v1/state' ? state : url === '/api/v1/history' ? { recent: [] } : {}),
-  });
-  await until(() => page.fetches.some((f) => f.url === '/api/v1/budget'), 3_000, 'budget fetch');
-  await new Promise((r) => setTimeout(r, 30));
-  return page;
-}
-const txt = (n: { textContent: string }) => n.textContent.replace(/\s+/g, ' ').trim();
-const hintCount = (w: any) => w.querySelectorAll('[role="status"]').length;
-
-describe('E3-5 budget card (independent)', () => {
-  it('both windows can show a hint at the same time, amber and red, each under its own bar', async () => {
-    const page = await overview({ alert: true, percent: 66, forecast: { limit_tokens: 2e6, eta: ETA } }, { percent: 100 });
-    const [five, seven] = page.query('.budget-win');
-    assert.equal(hintCount(five), 1);
-    assert.equal(hintCount(seven), 1);
-    const a = five!.querySelectorAll('[role="status"]')[0]!;
-    const r = seven!.querySelectorAll('[role="status"]')[0]!;
-    assert.ok(txt(a).startsWith('Prognose'));
-    assert.ok(txt(a).includes('5-h-Limit in Sicht'));
-    assert.ok(txt(r).startsWith('Limit'));
-    assert.ok(txt(r).includes('7-Tage-Limit erreicht'));
-    assert.doesNotMatch(r.className, /(^|\s)amber(\s|$)/);
-  });
-
-  it('hint text equals "<Prognose|Limit> · title · text" of the alert for the same report (amber)', async () => {
-    const budget = { generated_at: '2026-10-30T12:00:00.000Z', five_hour: dwin({ alert: true, percent: 66, forecast: { limit_tokens: 2e6, eta: ETA } }), seven_day: dwin({ window: 'seven_day' }) };
-    ctx.__s = { health: {} }; ctx.__b = budget;
-    const alert = (JSON.parse(JSON.stringify(run(ctx, 'alerts(__s, __b)'))) as any[]).find((a) => a.kind === 'budget');
-    const page = await overview({ alert: true, percent: 66, forecast: { limit_tokens: 2e6, eta: ETA } }, {});
-    const hint = txt(page.query('.budget-win')[0]!.querySelectorAll('[role="status"]')[0]!);
-    assert.ok(hint.includes(alert.title), hint);
-    assert.ok(hint.includes(alert.text), hint);
-    assert.ok(hint.indexOf(alert.title) < hint.indexOf(alert.text));
-    assert.equal(alert.text, `5-h-Fenster bei 66 % · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`);
-  });
-
-  it('the line above the bar never carries the forecast, at 100 %, with pause, or with eta', async () => {
-    const untilIso = '2026-10-30T13:30:00.000Z';
-    const s = dashboardState() as any;
-    s.health.dispatch_gate = { reason: 'session_limit', window: 'five_hour', until: untilIso, issue_identifier: 'acme/app#1' };
-    const page = await overview({ alert: true, percent: 100, forecast: { limit_tokens: 2e6, eta: ETA } }, { alert: true, percent: 66, forecast: { limit_tokens: 2e7, eta: ETA } }, s);
-    for (const w of page.query('.budget-win')) {
-      const line = txt(w.querySelectorAll('.budget-win-text')[0]!);
-      assert.doesNotMatch(line, /Limit ca\.|Limit erreicht|pausiert|in Sicht/, line);
-      assert.match(line, /Reset/);
-    }
-  });
-
-  it('hint is a sibling of the line element, one per window', async () => {
-    const page = await overview({ percent: 100 }, {});
-    const five = page.query('.budget-win')[0]!;
-    assert.equal(hintCount(five), 1);
-    assert.equal(five.querySelectorAll('.budget-win-text')[0]!.querySelectorAll('[role="status"]').length, 0);
-    assert.equal(page.query('.budget-win')[1]!.querySelectorAll('[role="status"]').length, 0);
-  });
-
-  it('pause below 100 % and no alert: red hint, "Dispatch pausiert bis" with the clock', async () => {
-    const untilIso = '2026-10-30T13:15:00.000Z';
-    const s = dashboardState() as any;
-    s.health.dispatch_gate = { reason: 'session_limit', window: 'seven_day', until: untilIso, issue_identifier: 'acme/app#1' };
-    const page = await overview({}, { percent: 40 }, s);
-    const [five, seven] = page.query('.budget-win');
-    assert.equal(hintCount(five), 0);
-    assert.equal(txt(seven!.querySelectorAll('[role="status"]')[0]!), `Limit7-Tage-Limit erreicht · Dispatch pausiert bis ${hm(untilIso)}`);
-  });
-
-  it('empty report (no data) shows no hint', async () => {
-    const page = await overview({ used_tokens: 0, percent: null, percent_source: 'none', forecast: null }, { used_tokens: 0, percent: null, percent_source: 'none', forecast: null });
-    assert.equal(page.query('.budget-win [role="status"]').length, 0);
-  });
-});
-
-describe('E3-5 screenshots (independent)', () => {
-  for (const f of ['prognose-1920', 'prognose-390', 'limit-1920', 'limit-390']) {
-    it(`docs/screenshots/masonry-e3-5-budget-${f}.png exists`, () => {
-      assert.ok(existsSync(`docs/screenshots/masonry-e3-5-budget-${f}.png`));
-    });
-  }
 });

@@ -47,17 +47,11 @@ describe('budgetForecast', () => {
     assert.equal(fc({ seven_day: win({ percent: 40, alert: false }) }, { window: 'seven_day', until: T('09:00') }).seven_day, null);
   });
 
-  it('hint and alert carry the same title and text for the same report', () => {
+  it('forecasts are no alerts any more, budgetForecastAmber stays usable', () => {
     const b = { generated_at: T('09:59'), five_hour: win(), seven_day: win({ percent_source: 'calibrated' }) };
-    const hint = fc(b);
-    const alerts = alertList(b).filter((a) => a.kind === 'budget');
-    assert.equal(alerts.length, 2);
-    assert.deepEqual(alerts.map((a) => [a.title, a.text]).sort(), [hint.five_hour, hint.seven_day].map((h: any) => [h.title, h.text]).sort());
-  });
-
-  it('the alert stays in the list at 100 % with alert: true', () => {
-    const a = alertList({ five_hour: win({ percent: 100 }), seven_day: win({ alert: false }) }).filter((x) => x.kind === 'budget');
-    assert.equal(a.length, 1);
-    assert.equal(a[0].title, '5-h-Limit in Sicht');
+    assert.equal(alertList(b).filter((a) => a.kind === 'budget').length, 0);
+    assert.equal(alertList({ five_hour: win({ percent: 100 }), seven_day: win({ alert: false }) }).length, 0);
+    assert.equal(run(ctx, 'typeof budgetForecastAmber'), 'function');
+    assert.equal(fc(b).five_hour.title, '5-h-Limit in Sicht');
   });
 });

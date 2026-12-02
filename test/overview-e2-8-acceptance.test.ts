@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { DASHBOARD_HTML } from '../src/http/dashboard.ts';
 import type { FakeElement } from './helpers/fake-dom.ts';
 import { renderPage, until } from './helpers.ts';
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 import { dashboardState, issueRow } from './helpers/page-fixtures.ts';
 
 // E2-8 (#383), independent acceptance tests derived from the issue text: title block, alerts panel, activity strip.
@@ -105,15 +106,17 @@ describe('E2-8 alerts panel', () => {
   });
   const budget = { generated_at: iso(-60), five_hour: { alert: true, resets_at: iso(7200), forecast: { eta: iso(1800) } }, seven_day: { alert: false } };
   const load = (s: unknown, b: unknown = budget) => renderPage(DASHBOARD_HTML, s as Record<string, unknown>, { fetch: (url) => (url.startsWith('/api/v1/budget') ? b : s) });
-  const cards = (page: ReturnType<typeof renderPage>): FakeElement[] => page.query('#alerts-list a.gi');
+  const cards = (page: ReturnType<typeof renderPage>): FakeElement[] => page.query('#am-list a.gi');
   const labelOf = (c: FakeElement): string => c.querySelector('.lbl')!.textContent;
 
-  it('panel head: .lbl "Alerts" and a count badge', () => {
+  it('modal head: .lbl "Aktiv · N" and the bell badge with the same number', () => {
     const page = load(state);
-    assert.equal(page.$('alerts-title').textContent, 'Alerts');
-    assert.ok(page.$('alerts-title').classList.contains('lbl'));
-    assert.equal(page.$('alerts-count').textContent, String(page.query('#alerts-list li').length));
-    assert.ok(!page.$('alerts-count').hidden);
+    const n = page.query('#am-list li').length;
+    assert.equal(page.$('am-title').textContent, 'Alerts');
+    assert.ok(page.$('am-active-t').classList.contains('lbl'));
+    assert.equal(page.$('am-active-t').textContent, 'Aktiv · ' + n);
+    assert.equal(page.$('shell-bell-n').textContent, String(n));
+    assert.ok(!page.$('shell-bell-n').hidden);
   });
 
   it('shows cards for write clash, needs-human, model hold and attention error, each a link with kind label', async () => {
@@ -126,7 +129,7 @@ describe('E2-8 alerts panel', () => {
     assert.equal(byLabel.get('Write-Clash')!.getAttribute('href'), '/brain');
     assert.equal(byLabel.get('needs-human')!.getAttribute('href'), '/issue?id=' + encodeURIComponent('acme/app#12'));
     for (const c of list) assert.equal(c.tagName.toLowerCase(), 'a', 'the whole card is the link');
-    assert.equal(page.$('alerts-count').textContent, String(list.length));
+    assert.equal(page.$('shell-bell-n').textContent, String(list.length));
   });
 
   it('texts follow the issue wording', () => {
@@ -137,13 +140,10 @@ describe('E2-8 alerts panel', () => {
     assert.match(text('Model-Hold'), new RegExp(`fable pausiert · Limit bis ${clock(iso(3600))}`));
   });
 
-  it('limit forecast text and link (budget alert)', async () => {
+  it('a limit forecast is no card any more', async () => {
     const page = load(state);
-    await until(() => cards(page).some((c) => /Limit gegen/.test(c.textContent)), 3000, 'forecast card');
-    const card = cards(page).find((c) => /Limit gegen/.test(c.textContent))!;
-    assert.match(card.textContent, new RegExp(`Beim aktuellen Verbrauch ist das Limit gegen ${clock(iso(1800))} erreicht, Reset um ${clock(iso(7200))}\\.`));
-    assert.equal(card.getAttribute('href'), '/stats');
-    assert.equal(labelOf(card), 'Limit-Prognose');
+    await settle();
+    assert.ok(!cards(page).some((c) => /Limit gegen|Limit-Prognose/.test(c.textContent)));
   });
 
   it('every card has head row (label + time), title and text parts', () => {
@@ -155,46 +155,27 @@ describe('E2-8 alerts panel', () => {
     }
   });
 
-  it('empty state: one .gi card with a green dot and "Alles ruhig", no badge', () => {
+  it('empty state: "Alles ruhig. Kein aktiver Alert." with a green dot, no badge, no list', () => {
     const page = renderPage(DASHBOARD_HTML, dashboardState({ health: health() }));
-    const items = page.query('#alerts-list li');
-    assert.equal(items.length, 1);
-    const card = items[0]!.querySelector('.gi')!;
-    assert.ok(card, 'a .gi card');
-    assert.equal(card.textContent, 'Alles ruhig');
-    assert.ok(card.querySelector('.tone-green') || card.querySelector('.ui-dot'), 'a green dot');
-    assert.ok(page.$('alerts-count').hidden, 'badge hidden at 0');
+    assert.equal(page.query('#am-list li').length, 0);
+    const empty = page.$('am-empty');
+    assert.ok(!empty.hidden);
+    assert.equal(empty.textContent, 'Alles ruhig. Kein aktiver Alert.');
+    assert.ok(empty.querySelector('.tone-green'), 'a green dot');
+    assert.ok(page.$('shell-bell-n').hidden, 'badge hidden at 0');
   });
 
   it('badge goes back to hidden when the alerts disappear on the next render', () => {
     const page = load(state);
-    assert.ok(!page.$('alerts-count').hidden);
+    assert.ok(!page.$('shell-bell-n').hidden);
     page.render(dashboardState({ health: health() }));
-    assert.ok(page.$('alerts-count').hidden);
-    assert.equal(page.query('#alerts-list li')[0]!.textContent, 'Alles ruhig');
+    assert.ok(page.$('shell-bell-n').hidden);
+    assert.ok(!page.$('am-empty').hidden);
   });
 
   it('resolved clashes do not make a card', () => {
     const page = renderPage(DASHBOARD_HTML, dashboardState({ health: health(), brain_clashes: [{ id: 'r', path: 'a.md', status: 'resolved', at: [iso(-100), iso(-50)] }] }));
-    assert.equal(page.query('#alerts-list li')[0]!.textContent, 'Alles ruhig');
-  });
-
-  it('CSS: panel is a masonry card next to the budget panel and sets no margin of its own', () => {
-    assert.doesNotMatch(decl('#alerts'), /margin/);
-    const page = renderPage(DASHBOARD_HTML, dashboardState());
-    const row = page.$('alerts').parentNode!;
-    assert.equal(row.id, 'ov-masonry');
-    assert.ok(row.contains(page.$('budget')), 'alerts and budget share a parent');
-  });
-
-  it('CSS: badge 24 px round, rgba(248,113,113,.2), #fecaca, mono 12 px', () => {
-    const d = decl('.alerts-badge');
-    assert.match(d, /width:\s*24px/);
-    assert.match(d, /height:\s*24px/);
-    assert.match(d, /border-radius:\s*(50%|999px|12px)/);
-    assert.match(d, /rgba\(248,\s*113,\s*113,\s*0?\.2\)/);
-    assert.match(d, /#fecaca/i);
-    assert.match(d, /12px var\(--mono\)/);
+    assert.ok(!page.$('am-empty').hidden);
   });
 
   it('CSS: card padding 12px 14px, red/amber borders and label colours', () => {
@@ -205,13 +186,12 @@ describe('E2-8 alerts panel', () => {
     assert.match(decl('.alert-amber .alert-kind'), /#fcd34d/i);
   });
 
-  it('cards carry the tone class of their kind (clash and attention red; forecast, needs-human, hold amber)', async () => {
+  it('cards carry the tone class of their kind (clash and attention red; needs-human, hold amber)', async () => {
     const page = load(state);
-    await until(() => cards(page).some((c) => /Limit gegen/.test(c.textContent)), 3000, 'forecast card');
+    await settle();
     const tone = (c: FakeElement) => (c.classList.contains('alert-red') ? 'red' : c.classList.contains('alert-amber') ? 'amber' : 'none');
     const by = Object.fromEntries(cards(page).map((c) => [labelOf(c), tone(c)]));
     assert.equal(by['Write-Clash'], 'red');
-    assert.equal(by['Limit-Prognose'], 'amber');
     assert.equal(by['needs-human'], 'amber');
     assert.equal(by['Model-Hold'], 'amber');
     const attention = cards(page).find((c) => /tracker kaputt/.test(c.textContent))!;
