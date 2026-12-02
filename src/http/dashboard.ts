@@ -705,6 +705,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
   // Open brain clashes and the candidate count for the alerts; null without a brain (404 brain_disabled) or on any error.
   let brainAnswer = null;
+  let alertsTracking = false; // true after the first brain answer: before that the list is incomplete, no history step
   async function loadBrainAlerts() {
     try {
       const [clashes, vitals] = await Promise.all([
@@ -718,7 +719,8 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     } catch {
       brainAnswer = null;
     }
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi());
+    alertsTracking = true;
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi(), { track: alertsTracking });
   }
 
   /** Active dispatch pause (until, ISO) of a window from the last state, else null. */
@@ -874,7 +876,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     renderBudget();
     const h = state.health;
     const list = alerts(state, budgetAnswer, brainAnswer);
-    renderAlerts(list, alertsUi());
+    renderAlerts(list, alertsUi(), { track: alertsTracking });
     setLive(true);
     renderHead(state, Date.now(), true);
     renderActivityLegend($('tool-activity-legend'), actRoles(state, activityData ? activityData.events : []));
@@ -928,7 +930,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       renderBudget();
       setLive(false);
       renderHead(null, Date.now(), false);
-      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], alertsUi());
+      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], alertsUi(), { track: false });
       ovMasonrySync();
     }
     loading = false;
@@ -936,6 +938,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   shellHooks.afterPoll = load;
+  shellHooks.alertsOpened = () => alertsMarkSeen(alertsUi());
 
   renderActivity();
   onBudget((report, raw) => {
@@ -943,7 +946,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     budgetAnswer = raw;
     renderBudget();
     loadFiveHour();
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi());
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi(), { track: alertsTracking });
   });
   load();
   loadHistory();
