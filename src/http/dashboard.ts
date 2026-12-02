@@ -6,7 +6,7 @@ import { BRAIN_CSS, BRAIN_JS, BRAIN_PANELS_HTML } from './overview-brain.ts';
 import { HEAD_CSS, HEAD_JS } from './overview-head.ts';
 import { TEAMS_CSS, TEAMS_JS } from './overview-teams.ts';
 import { AURORA, page } from './ui/layout.ts';
-import { SYSTEM_COLORS } from './ui/palette.ts';
+import { SCALES, SYSTEM_COLORS, rgba } from './ui/palette.ts';
 
 const DASHBOARD_CSS = `
   /* Matrix rain: a few faint glyph columns behind everything, disabled for small screens and reduced motion. */
@@ -111,6 +111,11 @@ const DASHBOARD_CSS = `
   .budget-win-name { font-weight: 500; }
   .budget-win-pct { font: 500 22px var(--mono); }
   .budget-win-text { margin: 0; font-size: 12.5px; color: var(--fg-3); }
+  .fc { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 6px 10px; border-radius: 8px; font-size: 12.5px; color: ${SCALES.amber[300]};
+    background: ${rgba(SCALES.amber[400], 0.08)}; border: 1px solid ${rgba(SCALES.amber[400], 0.3)}; }
+  .fc.red { color: ${SCALES.red[300]}; background: ${rgba(SCALES.red[400], 0.08)}; border-color: ${rgba(SCALES.red[400], 0.35)}; }
+  .fc b { font-weight: 500; }
+  .fc .fc-k { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .04em; }
   .budget-graph { min-width: 0; }
   .budget-graph > summary { cursor: pointer; min-height: 44px; display: list-item; padding: 10px 0; }
   .budget-graph[open] > summary { margin-bottom: 6px; }
@@ -727,20 +732,28 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   function budgetWindowText(w, key, empty) {
-    const paused = windowPause(key);
-    if (paused) return 'Limit erreicht · pausiert bis ' + budgetHm(paused);
     if (empty) return BUDGET_NO_DATA;
     const reset = budgetResetHm(w, key);
     const burn = w.burn_rate_per_min > 0 ? 'Burn ' + budgetTokens(w.burn_rate_per_min * 60) + ' Tokens/h' : null;
     let base = 'Reset ' + reset;
-    if (w.forecast && w.forecast.eta) base = (burn ? burn + ' · ' : '') + 'Limit ca. ' + budgetHm(w.forecast.eta) + ' · Reset ' + reset;
+    if (w.forecast && w.forecast.eta) base = burn ? burn + ' · Reset ' + reset : 'Reset ' + reset;
     else if (burn && w.forecast && w.resets_at) base = 'Reset ' + reset + ' · reicht bei aktuellem Tempo';
     else if (burn) base = burn + ' · Reset ' + reset;
     const src = budgetSourceText(w, key);
     return src ? src + ' · ' + base : base;
   }
 
-  function budgetWindow(w, key, name, empty) {
+  /** Hint node under a bar: div.fc[role=status] with kind, bold title and text; built without innerHTML. */
+  function budgetForecastNode(f) {
+    const node = el('div', null, 'fc' + (f.level === 'red' ? ' red' : ''));
+    node.setAttribute('role', 'status');
+    const body = el('span');
+    body.append(el('b', f.title), el('span', ' · ' + f.text));
+    node.append(el('span', f.level === 'red' ? 'Limit' : 'Prognose', 'fc-k'), body);
+    return node;
+  }
+
+  function budgetWindow(w, key, name, empty, forecast) {
     const box = el('div', null, 'budget-win');
     box.setAttribute('data-window', key);
     const paused = windowPause(key);
@@ -761,6 +774,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       barNode.setAttribute('aria-valuetext', fmtCompact(w.used_tokens) + ' Tokens, Grenze unbekannt');
     }
     box.append(head, barNode, el('p', budgetWindowText(w, key, empty), 'budget-win-text'));
+    if (forecast) box.append(budgetForecastNode(forecast));
     return box;
   }
 
@@ -817,10 +831,11 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   function budgetSection(report, state) {
     const idle = (w) => w.used_tokens === 0 && !(typeof w.percent === 'number' && Number.isFinite(w.percent));
     const empty = !report || (idle(report.five_hour) && idle(report.seven_day));
+    const fc = budgetForecast(report, state && state.health && state.health.dispatch_gate);
     const nodes = [
-      budgetWindow(report && report.five_hour, 'five_hour', '5-h-Fenster', empty),
+      budgetWindow(report && report.five_hour, 'five_hour', '5-h-Fenster', empty, fc.five_hour),
       budgetGraph(),
-      budgetWindow(report && report.seven_day, 'seven_day', 'Woche', empty),
+      budgetWindow(report && report.seven_day, 'seven_day', 'Woche', empty, fc.seven_day),
     ];
     nodes.push(...budgetHot(state));
     return nodes;

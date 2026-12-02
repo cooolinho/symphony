@@ -8,6 +8,8 @@ import { SCALES, rgba } from './ui/palette.ts';
  * Kinds: clash (state.brain_clashes, optional, open ones only), attention, needs_human, model_hold, budget, brain_clash, brain_backlog (the last two from /api/v1/brain/*, see loadBrainAlerts). Each card is
  * a link; red cards (clash, attention) and amber cards (the rest) differ in border and label colour.
  *
+ * budgetForecast(budget, gate, now) gives the per-window hint of the budget card (amber forecast, red limit); alerts() shares its amber texts.
+ *
  * Time of an entry: attention problems use their own timestamp, else health.last_tick_at; needs-human uses the
  * issue's updated_at, else state.board_fetched_at; model holds use `since`; budget alerts use the report's
  * generated_at. Entries without a time come last.
@@ -45,6 +47,55 @@ export const ALERTS_JS = `
   function alertClock(iso) {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? '--:--' : pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  const BUDGET_REACHED_TITLE = { five_hour: '5-h-Limit erreicht', seven_day: '7-Tage-Limit erreicht' };
+
+  // Active dispatch pause (until, ISO) of a window from health.dispatch_gate, else null.
+  function alertBudgetPause(gate, key, now) {
+    if (!gate || typeof gate !== 'object' || gate.window !== key) return null;
+    const until = Date.parse(gate.until || '');
+    return Number.isFinite(until) && until > now ? gate.until : null;
+  }
+  // Used share of a window in percent, null when unknown.
+  function alertBudgetPercent(w) {
+    if (!w || w.percent_source === 'none') return null;
+    if (typeof w.percent === 'number' && Number.isFinite(w.percent)) return w.percent;
+    const limit = w.forecast && w.forecast.limit_tokens;
+    return typeof limit === 'number' && limit > 0 && typeof w.used_tokens === 'number' ? (w.used_tokens / limit) * 100 : null;
+  }
+
+  // Amber forecast of a window ({ title, text }): the source of the budget alert and of the hint on the budget card; null without alert and eta.
+  function budgetForecastAmber(w, key) {
+    if (!w || w.alert !== true || !w.forecast || !w.forecast.eta) return null;
+    return {
+      title: BUDGET_TITLE[key],
+      text: w.percent_source === 'sdk' && typeof w.percent === 'number'
+        ? BUDGET_WINDOW_NAME[key] + ' bei ' + Math.round(w.percent) + ' % · Limit ca. ' + alertClock(w.forecast.eta) + (w.resets_at ? ' · Reset ' + alertClock(w.resets_at) : '')
+        : 'Beim aktuellen Verbrauch ist das Limit gegen ' + alertClock(w.forecast.eta) + ' erreicht' + (w.resets_at ? ', Reset um ' + alertClock(w.resets_at) + '.' : '.'),
+    };
+  }
+  // Red hint of a window ({ title, text }): limit reached (100 %) or dispatch paused for it; null otherwise.
+  function budgetForecastRed(w, key, gate, now) {
+    const until = alertBudgetPause(gate, key, now);
+    const pct = alertBudgetPercent(w);
+    if (!until && !(pct !== null && pct >= 100)) return null;
+    return {
+      title: BUDGET_REACHED_TITLE[key],
+      text: until ? 'Dispatch pausiert bis ' + alertClock(until) : w && w.resets_at ? 'Reset ' + alertClock(w.resets_at) : 'Reset unbekannt',
+    };
+  }
+  // Hint per window: { five_hour, seven_day }, each null or { level: 'amber'|'red', title, text }. Red beats amber.
+  function budgetForecast(budget, gate, now) {
+    const t = now === undefined ? Date.now() : now;
+    const out = {};
+    for (const key of ['five_hour', 'seven_day']) {
+      const w = budget ? budget[key] : null;
+      const red = budgetForecastRed(w, key, gate, t);
+      const amber = red ? null : budgetForecastAmber(w, key);
+      out[key] = red ? { level: 'red', ...red } : amber ? { level: 'amber', ...amber } : null;
+    }
+    return out;
   }
 
   // Relative German time: "gerade eben", "vor 5 min", "vor 2 h", "vor 3 d"; "—" without a valid time.
@@ -117,17 +168,9 @@ export const ALERTS_JS = `
 
     if (budget) {
       for (const key of ['five_hour', 'seven_day']) {
-        const w = budget[key];
-        if (!w || w.alert !== true || !w.forecast || !w.forecast.eta) continue;
-        out.push({
-          kind: 'budget',
-          at: budget.generated_at || null,
-          title: BUDGET_TITLE[key],
-          text: w.percent_source === 'sdk' && typeof w.percent === 'number'
-            ? BUDGET_WINDOW_NAME[key] + ' bei ' + Math.round(w.percent) + ' % · Limit ca. ' + alertClock(w.forecast.eta) + (w.resets_at ? ' · Reset ' + alertClock(w.resets_at) : '')
-            : 'Beim aktuellen Verbrauch ist das Limit gegen ' + alertClock(w.forecast.eta) + ' erreicht' + (w.resets_at ? ', Reset um ' + alertClock(w.resets_at) + '.' : '.'),
-          href: '/stats',
-        });
+        const f = budgetForecastAmber(budget[key], key);
+        if (!f) continue;
+        out.push({ kind: 'budget', at: budget.generated_at || null, title: f.title, text: f.text, href: '/stats' });
       }
     }
 
