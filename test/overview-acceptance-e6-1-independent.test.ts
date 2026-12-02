@@ -145,6 +145,13 @@ describe('#637 measurement script and demo idle switch', () => {
     assert.match(script, /overview-idle-1920\.png/);
   });
 
+  it('measure-overview.ts also checks that cards do not overlap and that no hole sits above the first card of a column', () => {
+    assert.match(script, /minGapPx/);
+    assert.match(script, /topGapPx/);
+    assert.match(script, /no cards overlap in a column/);
+    assert.match(script, /first card of each column starts at the container top/);
+  });
+
   it('measure-overview.ts expects 1/3/4/6 columns', () => {
     assert.match(script, /390: 1, 1440: 3, 1920: 4, 2560: 6/);
   });
