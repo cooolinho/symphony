@@ -407,8 +407,11 @@ const ROLE_KEYS = new Set([
   'agents',
   'claude',
 ]);
-/** GitHub allows 100 sub-issues per issue. */
-const MAX_SUB_ISSUES_LIMIT = 100;
+/**
+ * Upper bound of `max_sub_issues`. It counts the whole tree (an issue's sub-issues and theirs), so it may exceed the
+ * 100 sub-issues GitHub allows per issue; `create_sub_issue` refuses the 101st under one parent.
+ */
+const MAX_SUB_ISSUES_LIMIT = 500;
 const PIPELINE_KEYS = new Set([
   'profiles',
   'max_review_rounds',

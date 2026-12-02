@@ -70,7 +70,8 @@ Referenced in `WORKFLOW.md` as `${VAR:-default}`.
 
 ### Sub-issue limits
 
-How many sub-issues a role may file per run.
+How many sub-issues a role may file per run (1–500). GitHub allows 100 per issue, so more than 100 only fit when the
+role spreads them over epics.
 
 | Variable | Default | Role |
 |---|---|---|
