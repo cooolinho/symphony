@@ -1,6 +1,6 @@
 /**
  * Page shell shared by every dashboard page: the aurora background (blurred colour circles plus a dot grid), the
- * floating glass header (logo, LIVE badge, main navigation with icons, 5 h chip, version, clock, optional "Jetzt pollen"
+ * floating glass header (logo, LIVE badge, main navigation with icons, 5 h chip, alerts bell, version, clock, optional "Jetzt pollen"
  * button, poll progress strip) and optional breadcrumbs. page() builds the complete HTML document around a page's own
  * markup, CSS and script. pageHeader(), breadcrumbs(), twoColumns(), panel() and sectionLink() are pure markup builders.
  *
@@ -8,7 +8,8 @@
  * shell adds (.g) and the shell never nests a .g in a .g, so a page stays within four stacked blur layers. The clock is
  * set on the client (one-second timer), LIVE by setLive(); the 5 h chip shows the budget of GET /api/v1/budget (loaded on
  * every page, refreshed every 30 s; onBudget() hands the report to the page script; setBudgetGate() hands the dispatch
- * pause of a polled state to the chip).
+ * pause of a polled state to the chip). The alerts bell and its native <dialog id="alerts-modal"> are part of every page; the
+ * shell script opens and closes the modal (focus returns to the bell), renderAlerts() fills badge and list: the overview feeds it from its own 2 s poll (data-alerts="page"), on every other page the shell cycle (budget, state, brain every 30 s, paused in a hidden tab) does (data-alerts="shell"). A bell with class unseen rings (CSS, not with prefers-reduced-motion); opening the modal clears it and calls shellHooks.alertsOpened.
  */
 
 import { BASE_JS } from '../styles.ts';
@@ -16,12 +17,14 @@ import { SYMPHONY_VERSION } from '../../version.ts';
 import type { BoardLink } from '../../tracker/types.ts';
 import { isHttpsUrl } from '../../util/text.ts';
 import { iconSvg } from '../icons.ts';
+import { ALERTS_CSS, ALERTS_JS } from '../alerts.ts';
 import { TOKENS_CSS } from './tokens.ts';
 
 export type NavKey = 'overview' | 'changes' | 'tasks' | 'brain' | 'stats';
 
 const LOGO_ICON = iconSvg('logo', 20).replace('stroke="currentColor"', 'stroke="#fff"');
 const REFRESH_ICON = iconSvg('refresh', 16);
+const BELL_ICON = iconSvg('bell', 18);
 const NAV_ICON_NAMES: Record<NavKey, string> = { overview: 'home', changes: 'changes', tasks: 'tasks', brain: 'brain', stats: 'stats' };
 const navIcon = (key: NavKey): string => iconSvg(NAV_ICON_NAMES[key], 16);
 
@@ -110,6 +113,8 @@ export interface PageOptions {
   after?: string;
   /** The page script; runs after BASE_JS and LAYOUT_JS inside the same function scope (they stay out of the global scope). */
   scripts: string;
+  /** Who feeds the bell: 'shell' (default; the shell cycle polls state and brain every 30 s) or 'page' (the overview, from its own 2-s poll). */
+  alertsSource?: 'shell' | 'page';
   /** Page CSS, appended to the tokens and the shell CSS. */
   styles?: string;
 }
@@ -192,6 +197,34 @@ export const LAYOUT_CSS = `
 
   .sr-only, .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
 
+  /* Alerts bell with badge (red with a red alert, else amber) and the native alerts modal */
+  .bell { position: relative; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: 999px; cursor: pointer; flex: none;
+    color: var(--fg-chip, var(--fg)); background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .12); }
+  .bell:hover { border-color: rgba(255, 255, 255, .24); color: var(--fg-strong); }
+  .bell:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .bell svg { width: 18px; height: 18px; }
+  .bell .n { position: absolute; top: -3px; right: -3px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; display: grid; place-items: center;
+    font: 600 10.5px var(--mono); color: #fff; background: #dc2626; border: 2px solid var(--bg); }
+  .bell .n.red { background: #dc2626; }
+  .bell .n.amber { background: #d97706; }
+  .bell .n[hidden] { display: none; }
+  .bell.unseen svg { animation: bell-ring 2.4s ease-in-out infinite; transform-origin: 50% 10%; }
+  @keyframes bell-ring { 0%, 55%, 100% { transform: rotate(0); } 60% { transform: rotate(14deg); } 66% { transform: rotate(-12deg); } 72% { transform: rotate(9deg); } 78% { transform: rotate(-6deg); } 84% { transform: rotate(3deg); } }
+  @media (prefers-reduced-motion: reduce) { .bell.unseen svg { animation: none; } }
+  dialog.alerts-modal { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: min(80vh, 720px); padding: 0; color: var(--fg); background: #0f1729;
+    border: 1px solid rgba(255, 255, 255, .14); border-radius: 20px; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .9); }
+  dialog.alerts-modal[open] { display: flex; flex-direction: column; }
+  dialog.alerts-modal::backdrop { background: rgba(3, 6, 14, .72); }
+  .am-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px 8px; flex: none; }
+  .am-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .am-close { min-height: 44px; font: 12px var(--mono); color: var(--fg); background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+  .am-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .am-body { padding: 0 18px 18px; overflow-y: auto; min-height: 0; display: grid; gap: 14px; align-content: start; }
+  .am-sec { display: grid; gap: 8px; }
+  .am-sec[hidden] { display: none; }
+  .am-note, .am-foot { margin: 0; font-size: 12px; color: var(--fg-3, var(--muted)); }
+
   @media (max-width: 640px) {
     .shell-head { gap: 6px 10px; }
     .shell-nav { order: 3; flex-basis: 100%; }
@@ -199,13 +232,15 @@ export const LAYOUT_CSS = `
   }
   @media (prefers-reduced-transparency: reduce) {
     .aurora { display: none; }
+    dialog.alerts-modal { background: var(--solid); }
+    dialog.alerts-modal::backdrop { background: rgba(3, 6, 14, .94); }
   }
 `;
 
 /** Shell client code: LIVE badge, 5 h chip, clock and the poll button. Runs in the page's script scope after BASE_JS. */
 export const LAYOUT_JS = `
   // Pages set shellHooks.afterPoll to reload their data after "Jetzt pollen".
-  const shellHooks = { afterPoll: null };
+  const shellHooks = { afterPoll: null, alertsOpened: null };
   // LIVE badge: green with a pulsing dot after a fresh poll, gray OFFLINE after a failed one.
   function setLive(fresh) {
     const live = document.getElementById('shell-live');
@@ -253,7 +288,23 @@ export const LAYOUT_JS = `
   })();
 
 
-  // 5 h chip and budget loader: one GET /api/v1/budget on load and every 30 s, shared by the chip and the page script.
+  // Alerts bell: opens the native modal, Esc / backdrop click / close button close it, focus returns to the bell.
+  (function alertsModal() {
+    const bell = document.getElementById('shell-bell');
+    const modal = document.getElementById('alerts-modal');
+    const close = document.getElementById('am-close');
+    if (!bell || !modal || !close) return;
+    bell.addEventListener('click', () => {
+      if (!modal.open) modal.showModal();
+      bell.classList.remove('unseen');
+      if (shellHooks.alertsOpened) shellHooks.alertsOpened();
+    });
+    close.addEventListener('click', () => modal.close());
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.close(); });
+    modal.addEventListener('close', () => bell.focus());
+  })();
+
+  // 5 h chip and shell cycle: one GET /api/v1/budget on load and every 30 s, shared by the chip and the page script; pages other than the overview then also load state and brain data for the bell.
   /** Utilisation in percent: the window's percent (SDK value or calibrated, may exceed 100), else used / limit, null without either. */
   function budgetPercent(w) {
     if (w && typeof w.percent === 'number' && Number.isFinite(w.percent)) return w.percent;
@@ -366,8 +417,43 @@ export const LAYOUT_JS = `
       try { fn(report, raw); } catch {}
     }
   }
-  loadBudget();
-  setInterval(loadBudget, 30000);
+
+  // Bell of the pages other than the overview (data-alerts="shell"): the shell cycle fills it every 30 s from state and brain.
+  const shellBellNode = document.getElementById('shell-bell');
+  const shellAlertsOn = !!shellBellNode && shellBellNode.getAttribute('data-alerts') === 'shell' && typeof renderAlerts === 'function';
+  let shellBusy = false;
+  let shellMissed = false;
+  /** State, then (brain enabled) the brain data, one request after the other; any failure keeps the last badge. */
+  async function shellAlertsLoad() {
+    try {
+      const res = await fetch('/api/v1/state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const state = await res.json();
+      const brain = state.health && state.health.brain_enabled === true ? await alertsBrainLoad() : null;
+      setBudgetGate(state.health ? state.health.dispatch_gate : null);
+      renderAlerts(alerts(state, budgetRaw, brain), alertsUi(), { track: true });
+    } catch {}
+  }
+  /** One shell cycle: budget, then the alerts data. Paused in a hidden tab (shellAlertsOn), then run on return. */
+  async function shellCycle() {
+    if (shellAlertsOn && document.hidden) { shellMissed = true; return; }
+    shellMissed = false;
+    await loadBudget();
+    // A hanging budget request must not block later cycles: only the alerts part never overlaps itself.
+    if (!shellAlertsOn || shellBusy) return;
+    shellBusy = true;
+    try {
+      await shellAlertsLoad();
+    } finally {
+      shellBusy = false;
+    }
+  }
+  if (shellAlertsOn) {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && shellMissed) shellCycle(); });
+    shellHooks.alertsOpened = () => alertsMarkSeen(alertsUi());
+  }
+  shellCycle();
+  setInterval(shellCycle, 30000);
 `;
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -457,7 +543,7 @@ export function page(opts: PageOptions): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>${escapeHtml(opts.title)}</title>
-<style>${TOKENS_CSS}${LAYOUT_CSS}${opts.styles ?? ''}</style>
+<style>${TOKENS_CSS}${LAYOUT_CSS}${ALERTS_CSS}${opts.styles ?? ''}</style>
 </head>
 <body>
 <div class="shell-root">
@@ -473,6 +559,7 @@ export function page(opts: PageOptions): string {
   <div class="shell-meta">
     <a class="sh-chip mono shell-budget" href="/#budget" id="shell-budget" title="5-h-Fenster">5h —</a>
     ${BOARD_SLOT}
+    <button type="button" class="bell" id="shell-bell" aria-haspopup="dialog" aria-controls="alerts-modal" data-alerts="${opts.alertsSource === 'page' ? 'page' : 'shell'}" aria-label="Alerts">${BELL_ICON}<span class="n" id="shell-bell-n" aria-hidden="true" hidden>0</span></button>
     <span class="sh-chip mono shell-version" id="shell-version" title="Symphony-Version">v${escapeHtml(SYMPHONY_VERSION)}</span>
     <time class="shell-clock mono" id="shell-clock" aria-label="Uhr" title="Uhr">--:--:--</time>${poll}
   </div>
@@ -482,10 +569,28 @@ ${opts.crumbs ? breadcrumbs(opts.crumbs) + '\n' : ''}<p class="sr-only" id="anno
 <main id="main" class="shell-main">${opts.body}</main>
 </div>
 ${opts.after ?? ''}
+<dialog class="alerts-modal" id="alerts-modal" aria-labelledby="am-title">
+  <div class="am-head"><h2 id="am-title">Alerts</h2><button type="button" class="am-close" id="am-close" aria-label="Alerts schließen">Esc ✕</button></div>
+  <div class="am-body">
+    <p class="alerts-empty am-wait" id="am-wait">Noch keine Daten.</p>
+    <section class="am-sec" id="am-active" aria-labelledby="am-active-t" hidden>
+      <h3 class="lbl" id="am-active-t">Aktiv · 0</h3>
+      <ul class="alerts-list" id="am-list"></ul>
+    </section>
+    <p class="alerts-empty" id="am-empty" hidden><span class="dot tone-green"></span>Alles ruhig. Kein aktiver Alert.</p>
+    <section class="am-sec" id="am-done" aria-labelledby="am-done-t">
+      <h3 class="lbl" id="am-done-t">Zuletzt erledigt</h3>
+      <ul class="alerts-list" id="am-done-list" hidden></ul>
+      <p class="am-note" id="am-done-empty">Noch nichts erledigt.</p>
+    </section>
+    <p class="am-foot">Limit-Prognosen stehen im Context-Budget, nicht hier.</p>
+  </div>
+</dialog>
 </div>
 <script>
 (() => {
 ${BASE_JS}
+${ALERTS_JS}
 ${LAYOUT_JS}
 ${opts.scripts}
 })();

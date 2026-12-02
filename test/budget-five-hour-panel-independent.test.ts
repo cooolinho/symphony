@@ -184,10 +184,10 @@ describe('#605 panel frame', () => {
     assert.ok(plot.querySelector('.b5h-tip'));
   });
 
-  it('keeps bars, week, tokens per role of the panel', async () => {
+  it('keeps bars and week of the panel (tokens per role moved to /stats)', async () => {
     const page = await open({ series: { window: makeSeries('window', [underWindow()]) } });
     assert.equal(page.query('.budget-win').length, 2);
-    assert.ok(text(page.$('budget')).includes('Tokens je Rolle'));
+    assert.ok(!text(page.$('budget')).includes('Tokens je Rolle'));
     assert.ok(text(page.$('budget')).includes('70 %'));
   });
 
@@ -389,7 +389,7 @@ describe('#605 window range: now, forecast, eta marker', () => {
     assert.ok(paint(fc[0]!, 'stroke-dasharray') !== '' && paint(fc[0]!, 'stroke-dasharray') !== 'none', 'forecast is dashed');
     assert.equal(all(page, 'circle.b5h-eta').length, 1);
     assert.deepEqual(all(page, 'text.b5h-eta-lbl').map(text), [`Limit ca. ${hm(ETA_MS)}`]);
-    assert.ok(text(page.$('budget')).includes(`Limit ca. ${hm(ETA_MS)}`), 'bar text carries the same time');
+    assert.ok(page.query('.budget-win-text').every((n) => !text(n).includes('Limit ca.')), 'the line carries no forecast any more');
     assert.equal(all(page, 'line.b5h-reset').length, 0);
   });
 

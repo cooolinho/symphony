@@ -1,6 +1,6 @@
 # Konzept: Übersicht in voller Breite mit Masonry-Raster
 
-Status: Mockup A abgenommen am 2026-11-24 · Version des Konzepts: 2 (Alerts-Glocke, Limit-Prognose im Context-Budget)
+Status: umgesetzt in v1.10.0 (Mockup A abgenommen am 2026-11-24) · Version des Konzepts: 2 (Alerts-Glocke, Limit-Prognose im Context-Budget)
 
 Mockup (verbindliche Vorlage): [mockup.html](mockup.html) mit drei Zuständen (`?state=live|idle|calm`) und offenem
 Alerts-Modal (`?alerts=1`)

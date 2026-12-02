@@ -21,28 +21,31 @@ const state = {
   issues: [{ issue_identifier: 'acme/app#12', title: 'Hilfe', labels: ['needs-human'], updated_at: T('08:00'), review_rounds: 3 }],
   model_holds: [{ model: 'fable', source: 'limit', since: T('07:00'), until: T('12:00'), text: 'x', issue_identifier: 'acme/app#3' }],
 };
-const budget = { generated_at: T('11:00'), five_hour: { alert: true, resets_at: T('13:00'), forecast: { eta: T('12:00') } }, seven_day: { alert: false } };
+const budget = { generated_at: T('11:00'), five_hour: { alert: true, resets_at: T('13:00'), forecast: { eta: T('12:00') } }, seven_day: { alert: false } }; // forecasts are no alerts since E7-1
 const list = (s: unknown, b: unknown = null): any[] => { ctx.__s = s; ctx.__b = b; return JSON.parse(JSON.stringify(run(ctx, 'alerts(__s, __b)'))); };
+const bellUi = () => {
+  const ui = { bell: new FakeElement('button'), badge: new FakeElement('span'), title: new FakeElement('h3'), list: new FakeElement('ul'), active: new FakeElement('section'), empty: new FakeElement('p'), wait: new FakeElement('p') };
+  ui.empty.hidden = true;
+  return ui;
+};
 const render = (l: unknown) => {
-  const host = new FakeElement('ul');
-  const badge = new FakeElement('span');
-  ctx.__l = l; ctx.__h = host; ctx.__c = badge;
-  run(ctx, 'renderAlerts(__l, __h, __c)');
-  return { host, badge };
+  const ui = bellUi();
+  ctx.__l = l; ctx.__u = ui;
+  run(ctx, 'renderAlerts(__l, __u)');
+  return { host: ui.list, badge: ui.badge, ui };
 };
 
 describe('alert cards', () => {
   const all = list(state, budget);
   const byKind = (k: string) => all.find((a) => a.kind === k);
 
-  it('builds the five kinds, newest first, ignoring resolved clashes', () => {
-    assert.deepEqual(all.map((a) => a.kind), ['budget', 'attention', 'clash', 'needs_human', 'model_hold']);
+  it('builds the four kinds, newest first, ignoring resolved clashes and forecasts', () => {
+    assert.deepEqual(all.map((a) => a.kind), ['attention', 'clash', 'needs_human', 'model_hold']);
   });
 
   it('writes the texts of the issue', () => {
     assert.equal(byKind('clash').text, 'Developer (#5) wollte 3 min nach Reviewer (#4) schreiben – abgewiesen, Hash passt nicht. Beide Fassungen prüfen.');
     assert.equal(byKind('clash').title, 'notes/api.md');
-    assert.equal(byKind('budget').text, `Beim aktuellen Verbrauch ist das Limit gegen ${clock(T('12:00'))} erreicht, Reset um ${clock(T('13:00'))}.`);
     assert.equal(byKind('needs_human').text, 'Nach 3 Review-Runden an dich übergeben.');
     assert.equal(byKind('model_hold').text, `fable pausiert · Limit bis ${clock(T('12:00'))}`);
   });
@@ -57,17 +60,17 @@ describe('alert cards', () => {
   it('links each kind to its target', () => {
     assert.deepEqual(
       Object.fromEntries(all.map((a) => [a.kind, a.href])),
-      { budget: '/stats', attention: '/stats', clash: '/brain', needs_human: '/issue?id=acme%2Fapp%2312', model_hold: '/issue?id=acme%2Fapp%233' },
+      { attention: '/stats', clash: '/brain', needs_human: '/issue?id=acme%2Fapp%2312', model_hold: '/issue?id=acme%2Fapp%233' },
     );
   });
 
   it('renders a link card .gi per alert with label, time, title and text; red for clash/attention, amber for the rest', () => {
     const { host } = render(all);
     const cards = host.querySelectorAll('a.gi.alert');
-    assert.equal(cards.length, 5);
+    assert.equal(cards.length, 4);
     const expect: Record<string, [string, string]> = {
       clash: ['Write-Clash', 'alert-red'], attention: ['Fehler', 'alert-red'],
-      budget: ['Limit-Prognose', 'alert-amber'], needs_human: ['needs-human', 'alert-amber'], model_hold: ['Model-Hold', 'alert-amber'],
+      needs_human: ['needs-human', 'alert-amber'], model_hold: ['Model-Hold', 'alert-amber'],
     };
     all.forEach((a, i) => {
       const card = cards[i]!;
@@ -83,7 +86,7 @@ describe('alert cards', () => {
 
   it('has the border and label colours of the issue in the CSS', () => {
     const css = ALERTS_CSS.replace(/\s+/g, '');
-    for (const v of ['rgba(248,113,113,0.4)', 'rgba(251,191,36,0.35)', '#fca5a5', '#fcd34d', 'rgba(248,113,113,0.2)', '#fecaca', 'padding:12px14px']) {
+    for (const v of ['rgba(248,113,113,0.4)', 'rgba(251,191,36,0.35)', '#fca5a5', '#fcd34d', 'padding:12px14px']) {
       assert.ok(css.includes(v), v);
     }
   });
@@ -92,36 +95,34 @@ describe('alert cards', () => {
 describe('alerts badge and empty state', () => {
   it('shows the number in the badge and hides it at 0', () => {
     const { badge } = render(list(state, budget));
-    assert.equal(badge.textContent, '5');
+    assert.equal(badge.textContent, '4');
     assert.equal(badge.hidden, false);
     const none = render([]);
     assert.equal(none.badge.textContent, '0');
     assert.equal(none.badge.hidden, true);
   });
 
-  it('shows one calm card with a green dot', () => {
-    const { host } = render([]);
-    assert.equal(host.children.length, 1);
-    assert.ok(host.querySelector('.gi.alerts-empty'));
-    assert.ok(host.querySelector('.dot.tone-green'));
-    assert.equal(host.textContent, 'Alles ruhig');
+  it('shows the calm message of the modal instead of a list entry', () => {
+    const { host, ui } = render([]);
+    assert.equal(host.children.length, 0);
+    assert.ok(!ui.empty.hidden);
   });
 });
 
-describe('alerts and budget on the page', () => {
-  it('are direct children of the masonry container, alerts right behind the budget, without own margin', () => {
+describe('alerts card is gone from the page', () => {
+  it('the masonry container has no #alerts child and the bell is in the shell', () => {
     const page = renderPage(DASHBOARD_HTML, dashboardState());
     const ids = [...page.$('ov-masonry').children].map((c) => c.id);
-    assert.equal(ids.indexOf('alerts'), ids.indexOf('budget') + 1);
-    assert.match(DASHBOARD_HTML, /#alerts \{ min-width: 0; \}/);
-    assert.equal(page.$('alerts-title').textContent, 'Alerts');
+    assert.ok(!ids.includes('alerts'));
+    assert.doesNotMatch(DASHBOARD_HTML, /#alerts \{/);
+    assert.equal(page.$('am-title').textContent, 'Alerts');
   });
 
   it('shows a clash card and the clash chip once the state carries brain_clashes', () => {
     const page = renderPage(DASHBOARD_HTML, dashboardState());
     page.render(dashboardState({ brain_clashes: state.brain_clashes }));
-    assert.equal(page.$('alerts-count').textContent, '1');
-    assert.match(page.$('alerts-list').textContent, /Write-Clash/);
+    assert.equal(page.$('shell-bell-n').textContent, '1');
+    assert.match(page.$('am-list').textContent, /Write-Clash/);
     assert.match(page.$('ov-chips').textContent, /1 Write-Clash/);
   });
 });

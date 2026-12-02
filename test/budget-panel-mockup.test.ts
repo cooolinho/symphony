@@ -46,19 +46,17 @@ async function overview(budget: unknown, state: unknown = dashboardState()) {
 const text = (n: { textContent: string }) => n.textContent.replace(/\s+/g, ' ').trim();
 
 describe('E4-6 panel structure', () => {
-  it('is a .g section next to the alerts with label, history link and column layout', async () => {
+  it('is a .g section with label, history link and column layout', async () => {
     const page = await overview(report());
     const panel = page.$('budget');
     assert.match(panel.className, /\bg\b/);
     assert.equal(panel.hidden, false);
     assert.equal(panel.parentElement?.id, 'ov-masonry');
-    assert.equal(page.$('alerts').parentElement?.id, 'ov-masonry');
-    assert.match(page.$('budget-title').className, /\blbl\b/);
+        assert.match(page.$('budget-title').className, /\blbl\b/);
     assert.equal(text(page.$('budget-title')), 'Context-Budget · heute');
     const more = panel.querySelectorAll('a').find((a) => text(a) === 'Verlauf →');
     assert.equal(more?.getAttribute('href'), '/stats');
     assert.ok(DASHBOARD_HTML.includes('flex-direction: column; gap: 14px'));
-    assert.ok(DASHBOARD_HTML.includes('84px minmax(0, 1fr) 44px 52px'));
   });
 });
 
@@ -77,7 +75,7 @@ describe('E4-6 windows', () => {
     const pct = five!.querySelectorAll('.budget-win-pct')[0]!;
     assert.equal(text(pct), '75 %');
     assert.equal(pct.style.color, '#fbbf24');
-    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Burn 120k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`);
+    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Burn 120k Tokens/h · Reset ${hm(RESET)}`);
     // week at 90 % without ETA: red, no hatch
     assert.equal(seven!.querySelectorAll('.budget-win-pct')[0]!.style.color, UI_RED);
     assert.notEqual(seven!.querySelectorAll('.budget-win-pct')[0]!.style.color, '#7dd3fc');
@@ -125,18 +123,15 @@ describe('E4-6 windows', () => {
   });
 });
 
-describe('E4-6 tokens per role', () => {
-  it('sorted descending, compact tokens, shares, roles without usage missing', async () => {
+describe('#624 tokens per role moved to /stats', () => {
+  it('overview shows no tokens-per-role list even with by_role filled; code and CSS are gone', async () => {
     const page = await overview(report({ byRole: { analyst: 640_000, developer: 1_200_000, tester: 0, reviewer: 160_000 } }));
-    const names = page.query('.budget-role-name').map(text);
-    assert.deepEqual(names, ['Developer', 'Analyst', 'Reviewer']);
-    assert.deepEqual(page.query('.budget-role-tok').map(text), ['1.2M', '640k', '160k']);
-    assert.deepEqual(page.query('.budget-role-pct').map(text), ['60 %', '32 %', '8 %']);
-    const bars = page.query('.budget-role-grid .ui-bar');
-    assert.equal(bars.length, 3);
-    assert.ok(bars[0]!.classList.contains('ui-bar-h6'));
-    assert.equal(bars[0]!.querySelectorAll('.ui-bar-fill')[0]!.style.background, ROLE_COLORS.developer);
-    assert.equal(text(page.query('.budget-roles .lbl')[0]!), 'Tokens je Rolle');
+    assert.equal(page.query('.budget-roles').length, 0);
+    assert.equal(page.query('.budget-role-name').length, 0);
+    assert.ok(!text(page.$('budget')).includes('Tokens je Rolle'));
+    const { DASHBOARD_HTML } = await import('../src/http/dashboard.ts');
+    assert.ok(!DASHBOARD_HTML.includes('budget-role'));
+    assert.ok(!DASHBOARD_HTML.includes('budgetRoles'));
   });
 });
 
@@ -257,7 +252,10 @@ describe('E4-9 SDK utilisation, pause and weekday', () => {
     assert.equal(text(five!.querySelectorAll('.budget-win-pct')[0]!), '100 %');
     assert.equal(five!.querySelectorAll('.budget-win-pct')[0]!.style.color, UI_RED);
     assert.equal(five!.querySelectorAll('.ui-bar-forecast').length, 0);
-    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `Limit erreicht · pausiert bis ${hm(until)}`);
+    assert.equal(text(five!.querySelectorAll('.budget-win-text')[0]!), `laut SDK · Stand ${hm(EVENT)} · Burn 120k Tokens/h · Reset ${hm(RESET)}`);
+    const fc = five!.querySelectorAll('.fc');
+    assert.equal(fc.length, 1);
+    assert.equal(text(fc[0]!), `Limit5-h-Limit erreicht · Dispatch pausiert bis ${hm(until)}`);
     assert.doesNotMatch(text(seven!), /pausiert/);
     const c = chipOf(page);
     assert.equal(c.text, '5h 100 %');
@@ -275,7 +273,8 @@ describe('E4-9 SDK utilisation, pause and weekday', () => {
     const [five, seven] = page.query('.budget-win');
     assert.equal(text(five!.querySelectorAll('.budget-win-pct')[0]!), '60 %');
     assert.equal(text(seven!.querySelectorAll('.budget-win-pct')[0]!), '100 %');
-    assert.match(text(seven!.querySelectorAll('.budget-win-text')[0]!), /^Limit erreicht · pausiert bis /);
+    assert.doesNotMatch(text(seven!.querySelectorAll('.budget-win-text')[0]!), /pausiert/);
+    assert.match(text(seven!.querySelectorAll('.fc')[0]!), /^Limit7-Tage-Limit erreicht · Dispatch pausiert bis /);
     assert.equal(chipOf(page).text, '5h 60 %');
   });
 

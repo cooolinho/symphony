@@ -458,7 +458,7 @@ message), every Skill tool call per skill, the tool calls made inside subagents 
 of Boost's skills were really available. All of this is in `GET /api/v1/state` (`running[].integrations`,
 `tool_calls`, `subagent_tool_calls`, `skill_calls`, `agent_calls`), in `run_trace` of `GET /api/v1/<identifier>` and in the `run_finished`
 line of the repository log (`integrations`, `integration_tools`, `integration_skills`, `tool_calls`, `subagent_tool_calls`, `skill_calls`,
-`agent_calls`). The dashboard shows it as the Boost chip on the agent card, the *Laravel Boost* section of the agent
+`agent_calls`). The dashboard shows it in the *Laravel Boost* section of the issue (agent)
 page and the *Tools* (with *Skills loaded* and *Subagents used*) and *Laravel Boost & integrations* sections of the
 statistics page.
 
@@ -635,7 +635,7 @@ token limit is taken from the SDK utilisation (limit = tokens in the window at t
 `limit_source: "sdk"`) and otherwise calibrated: the usage in the window at the time of the latest `rejected` event of the
 same `rateLimitType` (`limit_source: "calibrated"`). **Fallback:** without an SDK utilisation the ETA is the token
 calculation as before: now + (limit − used) / burn rate, only before `resets_at` (`now` once the limit is reached). `alert` is
-`true` exactly when `eta` is set. `Orchestrator#budgetAlerts()` returns the windows with an alert for the alerts panel,
+`true` exactly when `eta` is set. `Orchestrator#budgetAlerts()` returns the windows with an alert for the forecast hint of the budget card,
 each with `percent` and `source` (`sdk` or `calibrated`); `limit_tokens` may be `null`. The tokens of a run only count once
 it has finished, so running sessions are missing. Other methods than `GET` answer 405.
 

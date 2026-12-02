@@ -60,18 +60,15 @@ describe('E4-6 acceptance: panel frame', () => {
     assert.equal(text(link), 'Verlauf →');
     const css = norm(DASHBOARD_HTML);
     assert.ok(css.includes('flex-direction:column;gap:14px'));
-    assert.ok(css.includes('border-top:1pxsolidrgba(255,255,255,.08)'));
-    assert.ok(css.includes('grid-template-columns:84pxminmax(0,1fr)44px52px'));
     assert.ok(css.includes('padding:10px12px'));
     assert.ok(css.includes('rgba(251,191,36,.35)'));
     assert.ok(css.includes('font-weight:500'));
     assert.ok(css.includes('22px'));
   });
 
-  it('sits in the same flex row as the alerts panel', async () => {
+  it('sits in the masonry container of the overview', async () => {
     const page = await overview(report({ used: 400_000 }));
-    const row = panel(page).parentElement!;
-    assert.ok(row.contains ? row.contains(page.$('alerts')) : row === page.$('alerts').parentElement);
+    assert.equal(panel(page).parentElement?.id, 'ov-masonry');
   });
 
   it('shows two windows with name and percent', async () => {
@@ -118,7 +115,7 @@ describe('E4-6 acceptance: forecast hatch and text', () => {
     assert.equal(left, 60);
     assert.equal(left + width, 100);
     assert.equal(width, 40);
-    assert.ok(panel(page).textContent.includes(`Burn 90k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`));
+    assert.ok(panel(page).textContent.includes(`Burn 90k Tokens/h · Reset ${hm(RESET)}`));
   });
 
   it('hatch is coloured per window', async () => {
@@ -172,36 +169,12 @@ describe('E4-6 acceptance: no data', () => {
   }
 });
 
-describe('E4-6 acceptance: tokens per role', () => {
-  it('sorted descending, compact tokens, no zero roles, bars 6px in role colour', async () => {
-    const page = await overview(report({
-      used: 500_000,
-      byRole: { tester: 0, reviewer: 640_000, developer: 1_200_000, analyst: 160_000 },
-    }));
+describe('#624 acceptance: tokens per role not in the overview', () => {
+  it('no list with by_role filled, bars of the two windows stay', async () => {
+    const page = await overview(report({ used: 500_000, byRole: { tester: 0, reviewer: 640_000, developer: 1_200_000, analyst: 160_000 } }));
     const p = panel(page);
-    assert.ok(text(p).includes('Tokens je Rolle'));
-    const t = text(p);
-    const iDev = t.search(/developer/i);
-    const iRev = t.search(/reviewer/i);
-    const iAna = t.search(/analyst/i);
-    assert.ok(iDev >= 0 && iDev < iRev && iRev < iAna, `order in: ${t}`);
-    assert.ok(!/tester/i.test(t));
-    assert.ok(t.includes('1.2M'));
-    assert.ok(t.includes('640k'));
-    assert.ok(t.includes('160k'));
-    // shares of the total 2.0M: 60 / 32 / 8
-    assert.ok(/60 %/.test(t) && /32 %/.test(t) && /8 %/.test(t));
-    const roleBars = p.querySelectorAll('.ui-bar').slice(2);
-    assert.equal(roleBars.length, 3);
-    for (const b of roleBars) assert.ok(b.classList.contains('ui-bar-h6'));
-    assert.deepEqual(roleBars.map((b) => b.getAttribute('aria-valuenow')), ['60', '32', '8']);
-    const fills = roleBars.map((b) => b.querySelectorAll('.ui-bar-fill')[0]!.style.background);
-    assert.equal(new Set(fills).size, 3, 'each role has its own colour');
-  });
-
-  it('no roles section when no role has consumption', async () => {
-    const page = await overview(report({ used: 500_000, byRole: { developer: 0 } }));
-    assert.ok(!text(panel(page)).includes('Tokens je Rolle'));
+    assert.ok(!text(p).includes('Tokens je Rolle'));
+    assert.equal(p.querySelectorAll('.ui-bar').length, 2);
   });
 });
 

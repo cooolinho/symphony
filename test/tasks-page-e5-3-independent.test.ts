@@ -146,7 +146,7 @@ describe('E5-3 independent: glass pill', () => {
     assert.equal(pillButtons(p).length, 0);
     assert.equal(text(p.$('task-slot-count')), '1 / 3');
     assert.equal(p.query('#task-pill .ui-chip').length, 1);
-    assert.equal(p.query('button').length, 0, 'no button anywhere on the page');
+    assert.equal(p.query('main button').length, 0, 'no button anywhere on the page');
     // control comes back on the next state
     p.render(withSlots(3, 1));
     assert.equal(pillButtons(p).length, 2);
@@ -343,7 +343,7 @@ describe('E5-3 independent: cards', () => {
   it('without controlAllowed no button in any column, cards stay', () => {
     const s = dashboardState({ controls: { retry: false }, issues: [row(1), queued(2, 'next', 'ready', { position: 1 }), queued(3, 'paused', 'paused', { paused: { source: 'operator' } })] });
     const p = open(s);
-    assert.equal(p.query('button').length, 0);
+    assert.equal(p.query('main button').length, 0);
     assert.equal(p.query('article').length, 3);
   });
 

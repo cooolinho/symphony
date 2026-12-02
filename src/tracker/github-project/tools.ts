@@ -22,6 +22,9 @@ import {
   repositoryLabelsQuery,
 } from './queries.ts';
 
+/** The sub-issues GitHub allows under one issue. */
+const SUB_ISSUES_PER_PARENT = 100;
+
 type Json = Record<string, unknown>;
 
 /** Stage-result markers are Symphony's alone: an agent's text must not carry one (case and spacing do not matter). */
@@ -591,6 +594,11 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
           }
           if (used >= max) {
             return fail('limit_reached', `this issue already has ${used} open sub-issues (limit ${max}); put the rest into the report instead`);
+          }
+          // GitHub's own maximum per issue (closed sub-issues count too); only reachable with a tree limit above it.
+          if (siblings.length >= SUB_ISSUES_PER_PARENT) {
+            const full = parentNumber === null ? 'this issue' : `#${parentNumber}`;
+            return fail('limit_reached', `${full} already has ${SUB_ISSUES_PER_PARENT} sub-issues, GitHub's maximum per issue; create the rest under another parent (see \`parent\`) or put them into the report`);
           }
 
           const unknownLabels: string[] = [];

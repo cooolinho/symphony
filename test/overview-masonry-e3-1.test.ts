@@ -36,7 +36,7 @@ const observedIds = (page: ReturnType<typeof renderPage>) => {
   return [...found[0]!.targets].map((t) => t.id).sort();
 };
 
-const CARDS = ['teams-section', 'running-section', 'budget', 'alerts', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
+const CARDS = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 const CORE = ['teams-section', 'budget', 'system-panel', 'stats', 'tool-activity', 'brain-panel', 'brain-access', 'activity-section'];
 
 describe('E3-1 container and cards', () => {
@@ -44,11 +44,10 @@ describe('E3-1 container and cards', () => {
   const box = page.$('ov-masonry');
   const kids = [...box.children];
 
-  it('the core reading order of the issue holds, #alerts follows the budget, #running-section follows Teams live', () => {
+  it('the core reading order of the issue holds, #budget follows Teams live', () => {
     const ids = kids.map((c) => c.id);
     assert.deepEqual(ids.filter((id) => CORE.includes(id)), CORE);
-    assert.equal(ids.indexOf('alerts'), ids.indexOf('budget') + 1);
-    assert.equal(ids.indexOf('running-section'), ids.indexOf('teams-section') + 1);
+    assert.equal(ids.indexOf('budget'), ids.indexOf('teams-section') + 1);
     assert.deepEqual(ids, CARDS);
   });
 
@@ -57,11 +56,9 @@ describe('E3-1 container and cards', () => {
     for (const id of CARDS) assert.equal(page.$(id).parentElement, box, id);
   });
 
-  it('page head, repositories and the dispatch gate stay above the container, outside of it', () => {
-    for (const id of ['repositories', 'dispatch-gate']) {
-      const el = page.document.getElementById(id) as FakeElement | null;
-      if (el) assert.ok(!box.contains(el), id);
-    }
+  it('repositories and the dispatch gate are chips in the head now: the old bars are gone', () => {
+    for (const id of ['repositories', 'dispatch-gate']) assert.equal(page.document.getElementById(id), null, id);
+    assert.ok(!box.contains(page.$('ov-chips')));
   });
 
   it('every card is a section whose aria-labelledby names a heading that exists once and sits inside the card', () => {
@@ -162,11 +159,9 @@ describe('E3-1 masonry wiring', () => {
     page.render(dashboardState());
     assert.ok(observedIds(page).includes('brain-panel'));
     page.$('brain-panel').hidden = true;
-    page.$('alerts').hidden = true;
     page.render(dashboardState());
     const ids = observedIds(page);
     assert.ok(!ids.includes('brain-panel'));
-    assert.ok(!ids.includes('alerts'));
     assert.ok(ids.includes('budget'));
   });
 
@@ -218,7 +213,7 @@ describe('E3-1 masonry wiring', () => {
     await settle();
     await settle();
     assert.ok(page.$('ov-masonry').classList.contains('masonry-on'));
-    assert.ok(observedIds(page).includes('alerts'));
+    assert.ok(observedIds(page).includes('budget'));
   });
 
   it('without ResizeObserver the page renders without error and stays a plain grid with all cards in place', () => {
@@ -228,7 +223,7 @@ describe('E3-1 masonry wiring', () => {
     assert.ok(!box.classList.contains('masonry-on'));
     assert.deepEqual([...box.children].map((c) => c.id), CARDS);
     assert.ok(page.$('stats-tiles') || page.$('stats'));
-    assert.ok(page.$('alerts-list').children.length > 0);
+    assert.ok(page.$('am-empty'));
   });
 
   it('the overview still polls /api/v1/state every 2 s', () => {
@@ -241,19 +236,18 @@ describe('E3-1 masonry wiring', () => {
 describe('E3-1 empty states are one line inside their card', () => {
   const page = renderPage(DASHBOARD_HTML, dashboardState({ issues: [], counts: { ...dashboardState().counts, running: 0 } }));
 
-  it('Running: the empty state is a single paragraph in the running card, not a block of its own', () => {
-    const empty = page.$('issues-empty');
-    assert.equal(empty.hidden, false);
+  it('Teams live: the empty state is a single paragraph in the teams card, not a block of its own', () => {
+    const empty = page.$('teams').querySelector('p.team-empty')!;
     assert.equal(empty.tagName, 'p');
-    assert.ok(page.$('running-section').contains(empty));
-    assert.match(empty.textContent, /No agents running/);
-    assert.ok(![...page.$('ov-masonry').children].some((c) => c.id === 'issues-empty'));
+    assert.ok(page.$('teams-section').contains(empty));
+    assert.match(empty.textContent, /Kein Team spielt gerade/);
+    assert.ok(![...page.$('ov-masonry').children].some((c) => c.className === 'team-empty'));
   });
 
-  it('Alerts: "Alles ruhig" is one list item in the alerts card', () => {
-    const lis = page.$('alerts').querySelectorAll('li');
-    assert.equal(lis.length, 1);
-    assert.equal(lis[0]!.textContent, 'Alles ruhig');
+  it('Alerts: "Alles ruhig" is one line in the alerts modal, there is no alerts card', () => {
+    assert.ok(![...page.$('ov-masonry').children].some((c) => c.id === 'alerts'));
+    assert.equal(page.$('am-empty').textContent, 'Alles ruhig. Kein aktiver Alert.');
+    assert.equal(page.$('am-list').children.length, 0);
   });
 
   it('no empty-state style draws a dashed full-width block any more', () => {

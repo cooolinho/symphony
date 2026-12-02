@@ -50,8 +50,6 @@ const open = async (fetch: (url: string) => unknown) => {
   return page;
 };
 const rowsOf = (page: Awaited<ReturnType<typeof open>>) => page.$('brain-access-list').querySelectorAll('li');
-const chipsOf = (page: Awaited<ReturnType<typeof open>>) => page.$('brain-roles').querySelectorAll('button');
-const pressed = (page: Awaited<ReturnType<typeof open>>) => chipsOf(page).filter((c) => c.getAttribute('aria-pressed') === 'true');
 
 describe('Brain-Vitals', () => {
   it('is visible and shows the four tiles, the footer and no /brain link', async () => {
@@ -78,87 +76,57 @@ describe('Brain-Vitals', () => {
 });
 
 describe('Brain-Zugriffe', () => {
-  it('requests the last 50 entries once and lists all rows with role, op, note and purpose', async () => {
+  it('requests the last 50 entries once and lists all rows with time, role, op and note', async () => {
     const seen: string[] = [];
     const page = await open(api(fixture, seen));
-    assert.ok(seen.some((u) => u.startsWith('/api/v1/brain/access?') && u.includes('limit=50')));
+    assert.equal(seen.filter((u) => u.startsWith('/api/v1/brain/access')).length, 1);
+    assert.ok(seen.includes('/api/v1/brain/access?limit=50'));
     assert.equal(rowsOf(page).length, 4);
     assert.equal(page.$('brain-count').textContent, '4 von 4');
+    assert.equal(page.$('brain-access-title').textContent.replace(/\s+/g, ' ').trim(), 'Brain-Zugriffe 4 von 4');
     const first = rowsOf(page)[0]!;
-    assert.equal(first.querySelector('.brain-role')!.textContent, 'Developer');
-    assert.equal(first.querySelector('.brain-op')!.textContent, 'READ');
-    assert.equal(first.querySelector('.brain-name')!.textContent, 'alpha.md');
-    assert.equal(first.querySelector('.brain-purpose')!.textContent, 'Kontext holen');
+    assert.equal(first.querySelector('.brain-line-who')!.textContent, 'Developer');
+    assert.equal(first.querySelector('.brain-line-op')!.textContent, 'READ');
+    assert.equal(first.querySelector('.brain-line-note')!.textContent, 'Notes/alpha.md');
   });
 
-  it('shows "Zweck fehlt" for empty and blank purposes only', async () => {
+  it('shows 8 of 50 with the counter "8 von 50", newest first', async () => {
+    const page = await open(api(Array.from({ length: 50 }, (_, i) => entry(i))));
+    assert.equal(rowsOf(page).length, 8);
+    assert.equal(page.$('brain-count').textContent, '8 von 50');
+    assert.equal(rowsOf(page)[0]!.querySelector('.brain-line-note')!.textContent, 'Notes/n0.md');
+    assert.equal(rowsOf(page)[7]!.querySelector('.brain-line-note')!.textContent, 'Notes/n7.md');
+  });
+
+  it('links to the Brain page section Zugriffe', async () => {
     const page = await open(api(fixture));
-    assert.equal(page.$('brain-access-list').querySelectorAll('.brain-nopurpose').length, 2);
+    const a = page.query('#brain-access .section-head a')[0]!;
+    assert.equal(a.getAttribute('href'), '/brain#zugriffe');
+    assert.equal(a.textContent, 'Alle auf der Brain-Seite →');
+  });
+
+  it('has no chips, search field or day labels', async () => {
+    const page = await open(api(fixture));
+    assert.equal(page.query('#brain-q').length, 0);
+    assert.equal(page.query('#brain-roles').length, 0);
+    assert.equal(page.query('#brain-access button.ui-fchip').length, 0);
+    assert.equal(page.query('#brain-access .brain-day').length, 0);
+    assert.doesNotMatch(DASHBOARD_HTML, /brainBind\(|brainSetProfile\(/);
   });
 
   it('renders agent-written texts as text, never as markup', async () => {
-    const page = await open(api([entry(1, { path_or_query: 'Notes/<img src=x>.md', purpose: '<b>x</b>' })]));
-    assert.equal(page.$('brain-access-list').querySelectorAll('img, b').length, 0);
-    assert.ok(page.$('brain-access-list').textContent.includes('<b>x</b>'));
+    const page = await open(api([entry(1, { path_or_query: 'Notes/<img src=x>.md' })]));
+    assert.equal(page.$('brain-access-list').querySelectorAll('img').length, 0);
+    assert.ok(page.$('brain-access-list').textContent.includes('<img src=x>'));
   });
 
-  it('has Alle, the profile roles, seen roles and Symphony as chips, one pressed', async () => {
-    const page = await open(api(fixture));
-    const labels = chipsOf(page).map((c) => c.textContent);
-    assert.equal(labels[0], 'Alle');
-    assert.equal(labels.at(-1), 'Symphony');
-    assert.ok(!labels.includes('Docs'));
-    assert.ok(['Developer', 'Architect', 'Reviewer'].every((l) => labels.includes(l)));
-    assert.equal(pressed(page).length, 1);
-    assert.equal(pressed(page)[0]!.textContent, 'Alle');
-  });
-
-  it('a role chip filters client side without any request', async () => {
-    const seen: string[] = [];
-    const page = await open(api(fixture, seen));
-    const n = seen.length;
-    chipsOf(page).find((c) => c.textContent === 'Developer')!.click();
-    assert.equal(rowsOf(page).length, 2);
-    assert.equal(page.$('brain-count').textContent, '2 von 4');
-    assert.equal(pressed(page).length, 1);
-    chipsOf(page).find((c) => c.textContent === 'Reviewer')!.click();
-    assert.equal(rowsOf(page).length, 1);
-    assert.equal(seen.length, n);
-  });
-
-  it('the role filter survives the 30 s reload', async () => {
-    const page = await open(api(fixture));
-    chipsOf(page).find((c) => c.textContent === 'Reviewer')!.click();
-    for (const t of page.intervals.filter((i) => i.ms === 30000)) await t.fn();
-    await settle();
-    assert.equal(rowsOf(page).length, 1);
-    assert.equal(pressed(page)[0]!.textContent, 'Reviewer');
-  });
-
-  it('shows the empty states', async () => {
+  it('shows one empty line', async () => {
     const page = await open(api([]));
-    assert.equal(page.$('brain-access-list').querySelector('.brain-empty')!.textContent, 'Noch keine Brain-Zugriffe heute');
-    const full = await open(api(fixture));
-    chipsOf(full).find((c) => c.textContent === 'Symphony')!.click();
-    assert.equal(full.$('brain-access-list').querySelector('.brain-empty')!.textContent, 'Keine Zugriffe für diesen Filter');
-  });
-});
-
-describe('search field', () => {
-  it('has a label with a screen reader text and filters path and purpose without a request', async () => {
-    const seen: string[] = [];
-    const page = await open(api(fixture, seen));
-    assert.equal(page.$('brain-q').getAttribute('type'), 'search');
-    assert.ok(page.query('label').some((l) => l.getAttribute('for') === 'brain-q' && l.textContent.includes('Zugriffe durchsuchen')));
-    const n = seen.length;
-    const input = page.$('brain-q');
-    input.value = 'ZEBRA';
-    input.dispatch('input');
-    assert.equal(rowsOf(page).length, 1);
-    input.value = 'review ergebnis';
-    input.dispatch('input');
-    assert.equal(rowsOf(page).length, 1);
-    assert.equal(seen.length, n);
+    const empty = page.$('brain-access-list').querySelectorAll('.brain-empty');
+    assert.equal(empty.length, 1);
+    assert.equal(empty[0]!.textContent, 'Noch keine Zugriffe');
+    assert.equal(rowsOf(page).length, 0);
+    assert.equal(page.$('brain-count').textContent, '0 von 0');
   });
 });
 
@@ -191,7 +159,7 @@ describe('without Brain', () => {
   it('shows no error/alert for the missing Brain and the rest of the overview still renders', async () => {
     const page = await open((u) => (u.startsWith('/api/v1/brain/') ? { __status: 404, error: { code: 'brain_disabled' } } : dashboardState()));
     assert.ok(!/brain_disabled|Fehler/i.test(page.$('brain-panel').textContent + page.$('brain-access').textContent));
-    assert.ok(page.$('alerts-list') !== null);
+    assert.ok(page.$('am-list') !== null);
   });
 
   it('recovers (panels appear) once the Brain API answers later, and hides again when it goes away', async () => {

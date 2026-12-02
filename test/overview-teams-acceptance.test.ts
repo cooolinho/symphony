@@ -207,21 +207,21 @@ describe('overview teams (acceptance)', () => {
   it('empty state: "Kein Team spielt gerade" and it is replaced once a team runs', () => {
     const { host, render } = setup();
     render({ issues: [] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     render({ issues: [issue(1, null)] });
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
     render({ issues: [issue(1, runInfo())] });
     assert.ok(!host.textContent.includes('Kein Team spielt gerade'));
     assert.equal(host.byClass('team-row').length, 1);
     render({ issues: [] });
     assert.equal(host.byClass('team-row').length, 0);
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
   it('a state without issues array does not throw', () => {
     const { host, render } = setup();
     assert.doesNotThrow(() => render({}));
-    assert.equal(host.textContent, 'Kein Team spielt gerade');
+    assert.equal(host.textContent, 'Kein Team spielt gerade · 0 Slots belegt · 0 in der Queue');
   });
 
   it('renders 20 running issues in under 50 ms using one replaceChildren call', () => {
@@ -246,9 +246,9 @@ describe('overview teams (acceptance)', () => {
     assert.equal(calls, 2);
   });
 
-  it('is part of the overview page: section "Teams" above Running, wired into the render cycle', () => {
+  it('is part of the overview page: section "Teams", no Running section, wired into the render cycle', () => {
     assert.match(DASHBOARD_HTML, /<h2[^>]*>\s*Teams\b/);
-    assert.ok(DASHBOARD_HTML.indexOf('>Teams') < DASHBOARD_HTML.indexOf('>Running'), 'Teams before Running');
+    assert.ok(!DASHBOARD_HTML.includes('>Running'), 'no Running section');
     assert.ok(DASHBOARD_HTML.includes('renderTeams('));
     assert.ok(DASHBOARD_HTML.includes('.team-row'));
   });

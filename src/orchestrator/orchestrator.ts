@@ -4191,6 +4191,8 @@ export class Orchestrator {
         pricing_file: this.#deps.pricing?.path ?? null,
         pricing_error: this.#deps.pricing?.lastError ?? null,
         history_dir: this.#deps.history?.dir ?? null,
+        // The shell fetches the brain data of the alerts bell only when the brain is on.
+        brain_enabled: config.brain.enabled === true,
       },
     };
   }

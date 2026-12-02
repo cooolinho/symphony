@@ -62,6 +62,7 @@ type Page = Awaited<ReturnType<typeof overview>>;
 const win = (page: Page, i: number) => page.query('.budget-win')[i]!;
 const pctOf = (page: Page, i: number) => win(page, i).querySelectorAll('.budget-win-pct')[0]!;
 const textOf = (page: Page, i: number) => text(win(page, i).querySelectorAll('.budget-win-text')[0]!);
+const fcOf = (page: Page, i: number) => text(win(page, i).querySelectorAll('.fc')[0]!);
 const barOf = (page: Page, i: number) => win(page, i).querySelectorAll('.ui-bar')[0]!;
 const chip = (page: Page) => {
   const n = page.$('shell-budget');
@@ -180,13 +181,13 @@ describe('E4-9 panel above 100 % and colours', () => {
 describe('E4-9 source text', () => {
   it('sdk: source, burn, limit and reset in one text', async () => {
     const page = await overview(rep(sdkFive(72)));
-    assert.equal(textOf(page, 0), `laut SDK · Stand ${hm(EVENT)} · Burn 120k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`);
+    assert.equal(textOf(page, 0), `laut SDK · Stand ${hm(EVENT)} · Burn 120k Tokens/h · Reset ${hm(RESET)}`);
   });
 
   it('calibrated: estimate text keeps burn and limit', async () => {
     const page = await overview(rep(fiveWin({ used_tokens: 1_500_000, percent: 75, percent_source: 'calibrated', sdk: null })));
     assert.equal(text(pctOf(page, 0)), '75 %');
-    assert.equal(textOf(page, 0), `geschätzt aus Tokens · Burn 120k Tokens/h · Limit ca. ${hm(ETA)} · Reset ${hm(RESET)}`);
+    assert.equal(textOf(page, 0), `geschätzt aus Tokens · Burn 120k Tokens/h · Reset ${hm(RESET)}`);
   });
 
   it('none: dash, "Noch kein Event seit dem Reset" with a reset, "Noch kein Rate-Limit-Event" without, unknown limit kept', async () => {
@@ -234,7 +235,8 @@ describe('E4-9 dispatch pause', () => {
     assert.equal(pctOf(page, 0).style.color, UI_RED);
     assert.equal(barOf(page, 0).getAttribute('aria-valuenow'), '100');
     assert.equal(win(page, 0).querySelectorAll('.ui-bar-forecast').length, 0);
-    assert.equal(textOf(page, 0), `Limit erreicht · pausiert bis ${hm(FUTURE)}`);
+    assert.equal(textOf(page, 0), `laut SDK · Stand ${hm(EVENT)} · Burn 120k Tokens/h · Reset ${hm(RESET)}`);
+    assert.equal(fcOf(page, 0), `Limit5-h-Limit erreicht · Dispatch pausiert bis ${hm(FUTURE)}`);
     assert.equal(chip(page).text, '5h 100 %');
     assert.match(chip(page).tone, /tone-red/);
     // the week is untouched
@@ -253,7 +255,8 @@ describe('E4-9 dispatch pause', () => {
     const none = fiveWin({ percent: null, percent_source: 'none', sdk: null, forecast: null });
     const page = await overview(rep(none), gateState(FUTURE));
     assert.equal(text(pctOf(page, 0)), '100 %');
-    assert.equal(textOf(page, 0), `Limit erreicht · pausiert bis ${hm(FUTURE)}`);
+    assert.doesNotMatch(textOf(page, 0), /pausiert/);
+    assert.equal(fcOf(page, 0), `Limit5-h-Limit erreicht · Dispatch pausiert bis ${hm(FUTURE)}`);
   });
 
   it('seven_day pause: week 100 % red with pause text, 5 h window and chip untouched', async () => {
@@ -261,7 +264,8 @@ describe('E4-9 dispatch pause', () => {
     assert.equal(text(pctOf(page, 1)), '100 %');
     assert.equal(pctOf(page, 1).style.color, UI_RED);
     assert.equal(win(page, 1).querySelectorAll('.ui-bar-forecast').length, 0);
-    assert.equal(textOf(page, 1), `Limit erreicht · pausiert bis ${hm('2026-11-04T10:00:00.000Z')}`);
+    assert.doesNotMatch(textOf(page, 1), /pausiert/);
+    assert.equal(fcOf(page, 1), `Limit7-Tage-Limit erreicht · Dispatch pausiert bis ${hm('2026-11-04T10:00:00.000Z')}`);
     assert.equal(text(pctOf(page, 0)), '60 %');
     assert.doesNotMatch(textOf(page, 0), /pausiert/);
     assert.equal(chip(page).text, '5h 60 %');

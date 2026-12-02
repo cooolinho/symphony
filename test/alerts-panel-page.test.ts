@@ -33,37 +33,36 @@ async function open(state: Record<string, unknown>, budget: unknown) {
   await settle();
   return page;
 }
-const items = (page: Awaited<ReturnType<typeof open>>) => page.$('alerts-list').children;
+const items = (page: Awaited<ReturnType<typeof open>>) => page.$('am-list').children;
 
 describe('Hinweise panel on the overview', () => {
-  it('is the panel with counter in the head, aria-live on the counter, and replaces the old sections', () => {
-    assert.match(DASHBOARD_HTML, /<h2 class="lbl" id="alerts-title">Alerts<\/h2><span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>/);
+  it('has bell and modal instead of the card, and the old sections are gone', () => {
+    assert.doesNotMatch(DASHBOARD_HTML, /id="alerts"|id="alerts-count"|id="alerts-list"|class="alerts-badge"/);
     assert.doesNotMatch(DASHBOARD_HTML, /Hinweise/);
     assert.doesNotMatch(DASHBOARD_HTML, /id="problems"|id="model-holds"|id="problem-list"|id="model-hold-list"|Needs attention/);
     const page = renderPage(DASHBOARD_HTML, dashboardState());
-    assert.equal(page.$('alerts-count').getAttribute('aria-live'), 'polite');
-    assert.ok(page.$('alerts-count').classList.contains('alerts-badge'));
-    assert.match(page.$('alerts-title').textContent, /^Alerts$/);
-    assert.ok(page.$('alerts-title').classList.contains('lbl'));
+    assert.ok(page.$('shell-bell-n').hidden);
+    assert.equal(page.$('am-title').textContent, 'Alerts');
+    assert.ok(page.$('am-active-t').classList.contains('lbl'));
     assert.equal(page.query('#problems').length + page.query('#model-holds').length, 0);
   });
 
-  it('three sources: three entries, counter 3, newest first, with kind label, relative time, title, text and link', async () => {
+  it('two sources: two entries, counter 2, newest first, with kind label, relative time, title, text and link', async () => {
     const page = await open(
       { ...withHealth({ last_tracker_error: { at: T('11:00'), message: 'tracker down' } }), model_holds: [hold] },
       budgetReport(),
     );
     const rows = items(page);
-    assert.equal(page.$('alerts-count').textContent, '3');
-    assert.equal(rows.length, 3);
-    // budget 11:55 > hold 11:30 > tracker error 11:00
-    assert.match(rows[0]!.textContent, /Limit in Sicht/);
-    assert.match(rows[1]!.textContent, /opus/);
-    assert.match(rows[2]!.textContent, /Tracker/);
-    assert.match(rows[2]!.textContent, /tracker down/);
-    assert.deepEqual(rows.map((r) => r.querySelector('a')!.href), ['/stats', '/issue?id=acme%2Fapp%233', '/stats']);
-    assert.deepEqual(rows.map((r) => /vor \d+ (min|h)|gerade eben/.exec(r.textContent)?.[0]), ['vor 5 min', 'vor 30 min', 'vor 1 h']);
-    assert.deepEqual(rows.map((r) => r.querySelector('.alert-kind')!.textContent), ['Limit-Prognose', 'Model-Hold', 'Fehler']);
+    assert.equal(page.$('shell-bell-n').textContent, '2');
+    assert.equal(rows.length, 2);
+    assert.equal(page.$('am-active-t').textContent, 'Aktiv · 2');
+    // hold 11:30 > tracker error 11:00; the limit forecast is no alert
+    assert.match(rows[0]!.textContent, /opus/);
+    assert.match(rows[1]!.textContent, /Tracker/);
+    assert.match(rows[1]!.textContent, /tracker down/);
+    assert.deepEqual(rows.map((r) => r.querySelector('a')!.href), ['/issue?id=acme%2Fapp%233', '/stats']);
+    assert.deepEqual(rows.map((r) => /vor \d+ (min|h)|gerade eben/.exec(r.textContent)?.[0]), ['vor 30 min', 'vor 1 h']);
+    assert.deepEqual(rows.map((r) => r.querySelector('.alert-kind')!.textContent), ['Model-Hold', 'Fehler']);
   });
 
   it('needs-human issues link to the issue page, also from the parked list, once per issue', async () => {
@@ -71,19 +70,34 @@ describe('Hinweise panel on the overview', () => {
     const page = await open({ blocked: [row], issues: [row] }, budgetReport({ five_hour: null }));
     const rows = items(page);
     assert.equal(rows.length, 1);
-    assert.equal(page.$('alerts-count').textContent, '1');
+    assert.equal(page.$('shell-bell-n').textContent, '1');
     assert.equal(rows[0]!.querySelector('a')!.href, '/issue?id=acme%2Fapp%2312');
     assert.match(rows[0]!.textContent, /Frage an den Operator/);
     assert.match(rows[0]!.textContent, /vor 10 min/);
   });
 
-  it('shows the German empty state with a green dot and counter 0', async () => {
+  it('shows the empty state of the modal and no badge at 0', async () => {
     const calm = await open({}, budgetReport({ five_hour: null }));
-    assert.equal(calm.$('alerts-count').textContent, '0');
-    assert.equal(items(calm).length, 1);
-    assert.match(items(calm)[0]!.textContent, /Alles ruhig/);
-    assert.ok(calm.$('alerts-list').querySelector('.dot.tone-green'));
-    assert.equal(calm.query('#alerts-list a').length, 0);
+    assert.equal(calm.$('shell-bell-n').textContent, '0');
+    assert.ok(calm.$('shell-bell-n').hidden);
+    assert.equal(calm.$('shell-bell').getAttribute('aria-label'), 'Alerts: keine aktiven');
+    assert.equal(items(calm).length, 0);
+    assert.ok(!calm.$('am-empty').hidden);
+    assert.match(calm.$('am-empty').textContent, /Alles ruhig\. Kein aktiver Alert\./);
+    assert.ok(calm.$('am-empty').querySelector('.dot.tone-green'));
+    assert.ok(calm.$('am-active').hidden);
+    assert.equal(calm.query('#am-list a').length, 0);
+  });
+
+  it('badge: red with a red alert, amber without, aria-label names count and errors; the modal never opens by itself', async () => {
+    const amber = await open({ model_holds: [hold] }, null);
+    assert.equal(amber.$('shell-bell-n').className, 'n amber');
+    assert.equal(amber.$('shell-bell').getAttribute('aria-label'), 'Alerts: 1 aktiv');
+    const red = await open({ ...withHealth({ last_tracker_error: { at: T('11:00'), message: 'tracker down' } }), model_holds: [hold] }, null);
+    assert.equal(red.$('shell-bell-n').textContent, '2');
+    assert.equal(red.$('shell-bell-n').className, 'n red');
+    assert.equal(red.$('shell-bell').getAttribute('aria-label'), 'Alerts: 2 aktiv, davon 1 Fehler');
+    assert.equal(red.$('alerts-modal').open, false, 'a new red alert does not open the modal');
   });
 
   it('rerendering replaces the entries instead of appending', async () => {
@@ -91,10 +105,10 @@ describe('Hinweise panel on the overview', () => {
     assert.equal(items(page).length, 1);
     page.render(dashboardState({ model_holds: [hold, { ...hold, model: 'sonnet', since: T('11:40') }] }));
     assert.equal(items(page).length, 2);
-    assert.equal(page.$('alerts-count').textContent, '2');
+    assert.equal(page.$('shell-bell-n').textContent, '2');
     page.render(dashboardState({ model_holds: [] }));
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
   });
 
   it('operator pause of a model is a hint linking to /stats without an issue', async () => {
@@ -117,10 +131,10 @@ describe('Hinweise panel on the overview', () => {
       },
       null,
     );
-    const text = page.$('alerts-list').textContent;
+    const text = page.$('am-list').textContent;
     for (const t of ['wf broken', 'no token', 'tracker down', 'pricing broken', 'reserve broken', 'slot broken']) assert.ok(text.includes(t), t);
     assert.equal((text.match(/wf broken/g) ?? []).length, 1, 'workflow error is not repeated by the dispatch error');
-    assert.equal(page.$('alerts-count').textContent, '6');
+    assert.equal(page.$('shell-bell-n').textContent, '6');
     for (const r of items(page)) assert.equal(r.querySelector('a')!.href, '/stats');
   });
 
@@ -141,35 +155,27 @@ describe('Hinweise panel on the overview', () => {
 });
 
 describe('Hinweise panel: budget source', () => {
-  it('loads /api/v1/budget and shows a hint only for windows with an alert', async () => {
+  it('limit forecasts are no alerts: no entry, no badge, even with an alert window', async () => {
     const page = renderPage(DASHBOARD_HTML, undefined, { fetch: (url) => (url.startsWith('/api/v1/budget') ? budgetReport({ seven_day: { alert: true, resets_at: T('23:00'), forecast: { eta: T('20:00'), limit_tokens: 5 } } }) : dashboardState()) });
     assert.ok(page.fetches.some((f) => f.url.startsWith('/api/v1/budget')), 'budget is fetched');
     await settle();
     page.render(dashboardState());
     await settle();
-    const rows = items(page);
-    assert.equal(rows.length, 2);
-    assert.ok(rows.every((r) => r.querySelector('a')!.href === '/stats'));
-    assert.match(page.$('alerts-list').textContent, /5-h|5 h|5-Stunden/i);
-    assert.match(page.$('alerts-list').textContent, /7/);
+    assert.equal(items(page).length, 0);
+    assert.ok(page.$('shell-bell-n').hidden);
   });
 
-  it('shows no budget hint without an alert', async () => {
-    const page = await open({}, budgetReport({ five_hour: { alert: false, resets_at: null, forecast: null } }));
-    assert.equal(page.$('alerts-count').textContent, '0');
-  });
-
-  it('a failing budget fetch only drops the budget hints; the rest of the panel keeps working', async () => {
+  it('a failing budget fetch does not touch the panel', async () => {
     const page = await open({ model_holds: [hold] }, new Error('budget down'));
     assert.equal(items(page).length, 1);
     assert.match(items(page)[0]!.textContent, /opus/);
-    assert.equal(page.$('alerts-count').textContent, '1');
+    assert.equal(page.$('shell-bell-n').textContent, '1');
   });
 
   it('a budget report without windows does not break the panel', async () => {
     const page = await open({}, {});
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
   });
 });
 
@@ -182,25 +188,25 @@ describe('Hinweise panel: state fetch fails', () => {
       },
     });
     await settle();
-    assert.match(page.$('alerts-list').textContent, /connection refused/);
-    assert.ok(Number(page.$('alerts-count').textContent) >= 1);
+    assert.match(page.$('am-list').textContent, /connection refused/);
+    assert.ok(Number(page.$('shell-bell-n').textContent) >= 1);
     assert.match(page.$('ov-subtitle').textContent, /Orchestrator nicht erreichbar/);
   });
 });
 
 describe('Hinweise panel: stable refresh (focus and aria-live survive the 2-s poll)', () => {
   it('an unchanged list keeps the very same entry nodes and does not rewrite the counter', async () => {
-    const page = await open({ model_holds: [hold] }, budgetReport());
+    const page = await open({ ...withHealth({ last_tracker_error: { at: T('11:00'), message: 'tracker down' } }), model_holds: [hold] }, null);
     const before = [...items(page)];
     assert.equal(before.length, 2);
-    const counter = page.$('alerts-count');
+    const counter = page.$('shell-bell-n');
     let writes = 0;
     const text = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(counter), 'textContent');
     assert.ok(text?.set, 'textContent setter is observable in the fake DOM');
     {
       Object.defineProperty(counter, 'textContent', { get: () => text.get!.call(counter), set: (v) => { writes++; text.set!.call(counter, v); }, configurable: true });
     }
-    page.render(dashboardState({ model_holds: [hold] }));
+    page.render(dashboardState({ ...withHealth({ last_tracker_error: { at: T('11:00'), message: 'tracker down' } }), model_holds: [hold] }));
     const after = [...items(page)];
     assert.equal(after.length, 2);
     assert.ok(after.every((node, i) => node === before[i]), 'entry nodes are reused, a focused link keeps focus');
@@ -209,35 +215,27 @@ describe('Hinweise panel: stable refresh (focus and aria-live survive the 2-s po
   });
 
   it('a changed list updates counter and entries', async () => {
-    const page = await open({ model_holds: [hold] }, budgetReport());
+    const page = await open({ ...withHealth({ last_tracker_error: { at: T('11:00'), message: 'tracker down' } }), model_holds: [hold] }, null);
     page.render(dashboardState({ model_holds: [] }));
-    assert.equal(page.$('alerts-count').textContent, '1');
-    assert.equal(items(page).length, 1);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.equal(items(page).length, 0);
     page.render(dashboardState({ model_holds: [hold, { ...hold, model: 'sonnet', since: T('11:40') }] }));
-    assert.equal(page.$('alerts-count').textContent, '3');
-    assert.equal(items(page).length, 3);
+    assert.equal(page.$('shell-bell-n').textContent, '2');
+    assert.equal(items(page).length, 2);
   });
 
   it('switching to the empty state and back leaves no stale entries', async () => {
     const page = await open({}, null);
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.ok(!page.$('am-empty').hidden);
     page.render(dashboardState({ model_holds: [hold] }));
     assert.equal(items(page).length, 1);
-    assert.doesNotMatch(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.ok(page.$('am-empty').hidden);
     page.render(dashboardState());
-    assert.equal(items(page).length, 1);
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
-    assert.equal(page.$('alerts-count').textContent, '0');
+    assert.equal(items(page).length, 0);
+    assert.ok(!page.$('am-empty').hidden);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
   });
 
-  it('budget hint mentions the reset only when the window has resets_at', async () => {
-    const withReset = await open({}, budgetReport());
-    assert.match(withReset.$('alerts-list').textContent, /Reset/);
-    const without = await open({}, budgetReport({ five_hour: { alert: true, resets_at: null, forecast: { eta: T('12:30'), limit_tokens: 100 } } }));
-    assert.equal(items(without).length, 1);
-    assert.doesNotMatch(without.$('alerts-list').textContent, /Reset/);
-    assert.doesNotMatch(without.$('alerts-list').textContent, /undefined|null|NaN|Invalid/);
-  });
 });
 
 describe('Hinweise panel: brain source', () => {
@@ -263,28 +261,28 @@ describe('Hinweise panel: brain source', () => {
     const page = await openBrain({ clashes: [clash] }, { candidates: 25 });
     assert.ok(page.fetches.some((f) => f.url === '/api/v1/brain/clashes?status=open'));
     assert.equal(items(page).length, 2);
-    assert.equal(page.$('alerts-count').textContent, '2');
+    assert.equal(page.$('shell-bell-n').textContent, '2');
     assert.deepEqual(items(page).map((r) => r.querySelector('a')!.href).sort(), ['/brain#candidates', '/brain#clashes']);
-    assert.match(page.$('alerts-list').textContent, /Wiki\/a\.md/);
-    assert.match(page.$('alerts-list').textContent, /25 Kandidaten warten auf Review/);
-    assert.doesNotMatch(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.match(page.$('am-list').textContent, /Wiki\/a\.md/);
+    assert.match(page.$('am-list').textContent, /25 Kandidaten warten auf Review/);
+    assert.ok(page.$('am-empty').hidden);
   });
 
   it('24 candidates and no clash: no brain entry', async () => {
     const page = await openBrain({ clashes: [] }, { candidates: 24 });
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
   });
 
   it('404 brain_disabled: no brain entries and no error', async () => {
     const page = await openBrain({ __status: 404, error: { code: 'brain_disabled' } }, { __status: 404, error: { code: 'brain_disabled' } });
-    assert.equal(page.$('alerts-count').textContent, '0');
-    assert.match(page.$('alerts-list').textContent, /Alles ruhig/);
-    assert.doesNotMatch(page.$('alerts-list').textContent, /nicht erreichbar|brain/i);
+    assert.equal(page.$('shell-bell-n').textContent, '0');
+    assert.ok(!page.$('am-empty').hidden);
+    assert.doesNotMatch(page.$('am-list').textContent, /nicht erreichbar|brain/i);
   });
 
   it('a failing brain fetch is skipped silently', async () => {
     const page = await openBrain(new Error('down'), { candidates: 30 });
-    assert.equal(page.$('alerts-count').textContent, '0');
+    assert.equal(page.$('shell-bell-n').textContent, '0');
   });
 });

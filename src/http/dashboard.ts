@@ -1,19 +1,13 @@
-import { ALERTS_CSS, ALERTS_JS } from './alerts.ts';
 import { MASONRY_CSS, MASONRY_JS } from './ui/masonry.ts';
 import { BUDGET_CHART_CSS, BUDGET_CHART_JS } from './budget-chart.ts';
-import { PIPELINE_CSS, PIPELINE_JS } from './pipeline.ts';
 import { ACTIVITY_CSS, ACTIVITY_JS } from './overview-activity.ts';
 import { BRAIN_CSS, BRAIN_JS, BRAIN_PANELS_HTML } from './overview-brain.ts';
 import { HEAD_CSS, HEAD_JS } from './overview-head.ts';
 import { TEAMS_CSS, TEAMS_JS } from './overview-teams.ts';
 import { AURORA, page } from './ui/layout.ts';
-import { SYSTEM_COLORS } from './ui/palette.ts';
+import { SCALES, SYSTEM_COLORS, rgba } from './ui/palette.ts';
 
 const DASHBOARD_CSS = `
-  /* Dispatch gate: new dispatches wait for an account-wide session limit (a notice, not an error). */
-  .dispatch-gate { border-color: var(--amber-line); background: linear-gradient(180deg, var(--amber-dim), rgba(11, 17, 21, .8));
-    display: flex; align-items: center; gap: 10px; padding: 12px 16px; color: var(--amber); font: 12.5px/1.6 var(--mono); overflow-wrap: anywhere; }
-  .card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   /* Matrix rain: a few faint glyph columns behind everything, disabled for small screens and reduced motion. */
   .rain { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
     mask-image: linear-gradient(to bottom, transparent, #000 15%, #000 55%, transparent 90%); }
@@ -23,116 +17,52 @@ const DASHBOARD_CSS = `
   @keyframes fall { to { transform: translateY(110vh); } }
   @media (max-width: 640px), (prefers-reduced-motion: reduce) { .rain { display: none; } }
 
-
   /* System cards: host metrics, agent slots and the tracker API budget, coloured by utilisation (traffic light). */
-  .syscards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .syscards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .sys-host { margin-left: auto; font-size: 12.5px; color: var(--fg-3); }
-  .syscard { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 10px; }
+  .syscard { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; }
   .syscard:hover { border-color: var(--line-2); }
   .syscard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .syscard-label { font-size: 13px; color: var(--fg-2); }
+  .syscard-label { font-size: 12px; color: var(--fg-2); }
   .syscard-dot { background: var(--faint); }
-  .syscard-value { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-  .syscard-value .mono { font: 500 26px var(--mono); color: var(--fg-strong); }
-  .syscard-unit { font: 13px var(--mono); color: var(--fg-3); white-space: nowrap; }
-  .syscard .ui-spark { width: 100%; }
-  .syscard-sub { font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+  .syscard-value { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+  .syscard-value .mono { font: 500 19px var(--mono); color: var(--fg-strong); }
+  .syscard-unit { font: 12px var(--mono); color: var(--fg-3); white-space: nowrap; }
+  /* KPI card: 4 x 2 tiles (2 x 4 on a phone); scoped by id because .stats is shared with other pages. */
+  #stats-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  #stats-tiles .stat { padding: 8px 10px 8px 12px; }
+  #stats-tiles .stat .label { font-size: 10px; letter-spacing: .05em; gap: 5px; }
+  #stats-tiles .stat .label > span:not(.dot) { min-width: 0; white-space: nowrap; }
+  #stats-tiles .stat .sub { margin-top: 1px; font-size: 10px; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
+  #stats-tiles .stat .value { font-size: 18px; margin-top: 4px; white-space: nowrap; }
+  #stats-tiles .stat .value .of { font-size: 12px; }
+  #stats-tiles .stat.tone-violet { --tone: var(--violet); }
 
   /* Running agents */
   .agents-section { border-color: var(--line-2); }
-  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 14px; }
-  .agent { position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 16px 16px 14px;
-    border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden;
-    background: linear-gradient(160deg, var(--tone-dim) 0%, rgba(11, 17, 21, .96) 38%), var(--panel);
-    box-shadow: var(--shadow); transition: border-color .25s var(--ease), transform .25s var(--ease), box-shadow .25s var(--ease); }
-  .agent::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
-    background: linear-gradient(90deg, var(--tone), transparent 75%); opacity: .85; transition: background .4s var(--ease); }
-  .agent:hover { border-color: var(--tone-line); transform: translateY(-2px);
-    box-shadow: var(--shadow), 0 0 0 1px var(--tone-dim), 0 18px 40px -24px var(--tone); }
-  .agent.enter { animation: card-in .45s var(--ease) both; }
-  .agent.leave { animation: card-out .3s var(--ease) both; pointer-events: none; }
-  .agent.changed { animation: card-flash 1.1s var(--ease); }
-  @keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
-  @keyframes card-out { to { opacity: 0; transform: scale(.97); } }
-  @keyframes card-flash { 0% { box-shadow: 0 0 0 1px var(--tone), 0 0 28px -6px var(--tone); } 100% { box-shadow: var(--shadow); } }
-  .agent-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .agent-head .tags { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
-  /* Integration chips (e.g. Laravel Boost) sit above the card link so their tooltip shows. */
-  .int-chips { display: contents; }
-  .repos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 14px; }
-  .repos-label { font: 500 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-  .repo-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .repo-chip { color: var(--text); text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  a.repo-chip:hover { border-color: var(--cyan-line); color: var(--cyan); }
-  .repo-chip.all { color: var(--muted); }
-  .chip.flag-human { color: var(--red); border-color: var(--red-line); background: var(--red-dim); font-weight: 600; }
-  .chip.flag-budget.near { color: var(--amber); border-color: var(--amber-line); }
-  .chip.flag-budget.over { color: var(--red); border-color: var(--red-line); }
-  .int-chip { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 3px; cursor: help; }
-  .int-chip.used { border-color: rgba(178, 159, 244, .55); color: #d9cffb; background: rgba(178, 159, 244, .12); }
-  .int-chip.off { color: var(--muted); }
-  .agent-id { position: relative; z-index: 2; font: 600 15px var(--mono); color: var(--text); letter-spacing: .02em; white-space: nowrap; }
-  /* The title link covers the whole card (opens the agent detail view); the issue link stays on top of it. */
-  .agent-link { color: inherit; }
-  .agent-link:hover { color: inherit; text-decoration: none; }
-  .agent-link::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
-  .agent-link:focus-visible { outline: none; }
-  .agent:has(.agent-link:focus-visible) { outline: 2px solid var(--cyan); outline-offset: 2px; }
-  .agent-open { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); transition: color .2s var(--ease); }
-  .agent:hover .agent-open { color: var(--cyan); }
-  .agent-id:hover { color: var(--cyan); }
-  .agent-title { font: 600 16.5px/1.35 var(--sans); color: #f0f6f3; letter-spacing: -.005em; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .agent-repo { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; font: 12px var(--mono); color: var(--muted); min-width: 0; }
-  .agent-repo span { overflow-wrap: anywhere; }
-  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 0; }
-  .fields dt, .k { font: 600 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-  .fields dd { margin: 3px 0 0; font: 500 13px var(--mono); color: var(--text); overflow-wrap: anywhere; }
-  .fields dd.info { color: var(--cyan); }
-  .activity-box { padding: 10px 12px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, .28); border: 1px solid var(--line); min-width: 0; }
-  .activity-line { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 0 8px; font: 12.5px var(--mono); }
-  .activity-line .ev { color: var(--text); overflow-wrap: anywhere; }
-  .activity-line .age { color: var(--muted); }
-  .activity-line .age.stale { color: var(--amber); }
-  .activity-msg { margin-top: 4px; color: var(--text-2); font-size: 12.5px; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .activity-msg:empty { display: none; }
-  .agent-foot { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding-top: 12px; border-top: 1px dashed var(--line-2); margin-top: auto; }
-  .agent-foot div { min-width: 0; }
-  .agent-foot .v { display: block; margin-top: 2px; font: 600 13.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .agents-empty { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; font-size: 13px; color: var(--fg-2); }
-  .agents-empty[hidden] { display: none; }
 
   /* Lower area: activity stream */
-  .feed { list-style: none; margin: 0; padding: 10px 0; max-height: 360px; overflow-y: auto; border-radius: var(--radius-sm);
+  .feed { list-style: none; margin: 0; padding: 10px 0; height: 216px; box-sizing: border-box; overflow-y: auto; border-radius: var(--radius-sm);
     background: rgba(0, 0, 0, .35); border: 1px solid var(--line); font: 12.5px/1.65 var(--mono); }
-  .feed li { display: grid; grid-template-columns: 72px minmax(0, 9.5em) minmax(0, 1fr); gap: 12px; padding: 1px 14px; color: var(--muted);
+  .feed li { display: grid; grid-template-columns: 72px minmax(0, 9.5em) minmax(0, 1fr); gap: 12px; padding: 1px 14px; color: var(--muted); white-space: nowrap;
     border-left: 2px solid transparent; }
   .feed li:nth-child(n+6) { opacity: .75; }
   .feed li:nth-child(n+16) { opacity: .55; }
   .feed li.latest { background: linear-gradient(90deg, rgba(61, 220, 132, .07), transparent 70%); border-left-color: var(--green); }
   .feed li.fresh { animation: feed-in .6s var(--ease); }
   @keyframes feed-in { from { background: rgba(61, 220, 132, .14); } }
-  .feed .t { color: var(--faint); }
+  .feed .t { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feed li.latest .t { color: var(--text-2); }
   .feed .who { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .feed .what { color: var(--text-2); overflow-wrap: anywhere; }
+  .feed .what { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feed .what.tone-green { color: var(--green); } .feed .what.tone-cyan { color: var(--cyan); }
   .feed .what.tone-amber { color: var(--amber); } .feed .what.tone-red { color: var(--red); }
   .feed li.latest .what:not([class*="tone-"]) { color: var(--text); }
-  .feed .prompt { color: var(--green); padding: 2px 14px; display: block; }
+  .feed .prompt { color: var(--green); padding: 2px 14px; display: block; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 640px) {
-    .feed li { grid-template-columns: 64px minmax(0, 1fr); gap: 2px 10px; }
-    .feed .what { grid-column: 1 / -1; padding-left: 74px; }
+    .feed li { grid-template-columns: 56px minmax(0, 6em) minmax(0, 1fr); gap: 8px; }
   }
-
-  /* Issue cards: the pipeline strip */
-  .agent .pipe { margin: -2px 0; }
-  .agent [hidden] { display: none; }
-
-  .section-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
-  .tasks-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
-  .qrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+  @media (prefers-reduced-motion: reduce) { .feed li.fresh { animation: none; } }
 
   /* Logs drawer */
   .scrim { position: fixed; inset: 0; z-index: 40; background: rgba(2, 4, 5, .5);
@@ -166,11 +96,11 @@ const DASHBOARD_CSS = `
   @media (max-width: 640px) {
     .logs li { grid-template-columns: auto 1fr; }
     .logs .body { grid-column: 1 / -1; }
-    .agent-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
     .syscards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #stats-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 
-  /* Context budget panel: two window bars, tokens per role, hot-context cards */
+  /* Context budget panel: two window bars, 5 h chart in a details, hot-context cards */
   .budget { min-width: 0; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
   .budget-head h2 { margin: 0; }
   .budget-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -180,11 +110,14 @@ const DASHBOARD_CSS = `
   .budget-win-name { font-weight: 500; }
   .budget-win-pct { font: 500 22px var(--mono); }
   .budget-win-text { margin: 0; font-size: 12.5px; color: var(--fg-3); }
-  .budget-roles { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
-  .budget-role-grid { display: grid; grid-template-columns: 84px minmax(0, 1fr) 44px 52px; gap: 8px; align-items: center; font-size: 12.5px; }
-  .budget-role-name { display: flex; align-items: center; gap: 6px; color: var(--fg-chip); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .budget-role-pct { color: var(--fg-2); text-align: right; }
-  .budget-role-tok { color: var(--fg-3); font-size: 12.5px; text-align: right; }
+  .fc { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 6px 10px; border-radius: 8px; font-size: 12.5px; color: ${SCALES.amber[300]};
+    background: ${rgba(SCALES.amber[400], 0.08)}; border: 1px solid ${rgba(SCALES.amber[400], 0.3)}; }
+  .fc.red { color: ${SCALES.red[300]}; background: ${rgba(SCALES.red[400], 0.08)}; border-color: ${rgba(SCALES.red[400], 0.35)}; }
+  .fc b { font-weight: 500; }
+  .fc .fc-k { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+  .budget-graph { min-width: 0; }
+  .budget-graph > summary { cursor: pointer; min-height: 44px; display: list-item; padding: 10px 0; }
+  .budget-graph[open] > summary { margin-bottom: 6px; }
   .budget-hot { padding: 10px 12px; border-color: rgba(251, 191, 36, .35); display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 `;
 
@@ -199,7 +132,8 @@ export const DASHBOARD_HTML = page({
   nav: 'overview',
   aurora: AURORA.overview,
   pollNow: true,
-  styles: PIPELINE_CSS + TEAMS_CSS + ALERTS_CSS + HEAD_CSS + ACTIVITY_CSS + BRAIN_CSS + BUDGET_CHART_CSS + DASHBOARD_CSS + MASONRY_CSS,
+  alertsSource: 'page',
+  styles: TEAMS_CSS + HEAD_CSS + ACTIVITY_CSS + BRAIN_CSS + BUDGET_CHART_CSS + DASHBOARD_CSS + MASONRY_CSS,
   body: `
   <div class="page-title ov-head">
     <div class="ov-title">
@@ -212,10 +146,6 @@ export const DASHBOARD_HTML = page({
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>Logs</a>
     </div>
   </div>
-  <section id="repositories" class="repos" aria-label="Repositories" hidden><span class="repos-label">Repositories</span><div class="repo-list" id="repo-list"></div></section>
-  <section id="dispatch-gate" class="dispatch-gate" role="status" hidden>
-    <span class="dot tone-amber"></span><span id="dispatch-gate-text"></span>
-  </section>
 
   <div class="masonry" id="ov-masonry">
   <section class="agents-section teams-section wide" id="teams-section" aria-labelledby="teams-title">
@@ -223,23 +153,9 @@ export const DASHBOARD_HTML = page({
     <div class="team-list" id="teams"></div>
   </section>
 
-  <section class="agents-section" id="running-section" aria-labelledby="running-title">
-    <div class="section-head">
-      <h2 id="running-title">Running <span class="count" id="running-count"></span></h2>
-    </div>
-    <p class="tasks-line" id="tasks-line"><span id="tasks-line-text"></span> · <a class="section-link" href="/tasks">Alle Tasks</a></p>
-    <div class="agents" id="running"></div>
-    <p class="agents-empty" id="issues-empty" hidden><span class="dot tone-gray"></span><span>No agents running</span><span aria-hidden="true">·</span><span class="muted" id="issues-empty-sub">Waiting for issues in an active column.</span></p>
-  </section>
-
   <section class="g budget" id="budget" aria-labelledby="budget-title">
     <div class="budget-head"><h2 class="lbl" id="budget-title">Context-Budget · heute</h2><a class="budget-more" href="/stats">Verlauf →</a></div>
     <div class="budget-body" id="budget-body"></div>
-  </section>
-
-  <section id="alerts" class="panel alerts" aria-labelledby="alerts-title">
-    <div class="section-head"><h2 class="lbl" id="alerts-title">Alerts</h2><span class="alerts-badge" id="alerts-count" aria-live="polite" hidden>0</span></div>
-    <ul class="alerts-list" id="alerts-list"></ul>
   </section>
 
   <section class="panel" id="system-panel" aria-labelledby="system-title">
@@ -265,7 +181,7 @@ ${BRAIN_PANELS_HTML}
   <section id="activity-section" aria-labelledby="activity-title">
     <div class="section-head">
       <h2 id="activity-title">Agent activity</h2>
-      <span class="meta">live stream · newest first</span>
+      <span class="meta">live · neueste zuerst</span>
     </div>
     <ol class="feed" id="feed" aria-live="off"></ol>
   </section>
@@ -301,8 +217,8 @@ ${BRAIN_PANELS_HTML}
 </aside>`,
   scripts: `
 (() => {
-${PIPELINE_JS}${TEAMS_JS}
-${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
+${TEAMS_JS}
+${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
 
   const $ = (id) => document.getElementById(id);
   let ovMasonry = null;
@@ -331,16 +247,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     retrying: ['Retrying', 'amber', true], continuation: ['Continuation', 'cyan', true], session_limit: ['Session limit', 'amber', true],
     paused: ['Paused', 'gray', false], queued: ['New', 'cyan', false],
   };
-  const agentStatus = (r) => (r.stopping ? 'stopping' : PHASE_STATUS[r.phase] || 'running');
   const phaseTone = (phase) => STATUS[PHASE_STATUS[phase] || 'running'][1];
-  // Visual status of an issue card: running cards derive it from the agent phase, retries from the retry kind.
-  function issueStatus(row) {
-    if (row.status === 'running' && row.running) return agentStatus(row.running);
-    if (row.status === 'retrying' && row.retry) {
-      return row.retry.kind === 'continuation' ? 'continuation' : row.retry.kind === 'session_limit' && row.retry.limit ? 'session_limit' : 'retrying';
-    }
-    return row.status;
-  }
 
   // ------------------------------------------------------------------ background
 
@@ -358,306 +265,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       host.append(s);
     }
   })();
-
-  // ------------------------------------------------------------------ header
-
-  function renderRepositories(h) {
-    const list = h.repositories;
-    $('repositories').hidden = false;
-    let nodes;
-    if (Array.isArray(list) && list.length) {
-      nodes = list.map((name) => {
-        const a = el('a', name, 'chip repo-chip');
-        a.href = 'https://github.com/' + name;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        return a;
-      });
-    } else {
-      nodes = [el('span', 'all repositories on the board', 'chip repo-chip all')];
-    }
-    patchChildren($('repo-list'), nodes);
-  }
-
-  // ------------------------------------------------------------------ agent cards
-
-  const cards = new Map();
-
-  function field(dl, label, className) {
-    const wrap = el('div');
-    const dd = el('dd', null, className);
-    wrap.append(el('dt', label), dd);
-    dl.append(wrap);
-    return dd;
-  }
-  function metric(foot, label) {
-    const wrap = el('div');
-    const v = el('span', null, 'v');
-    wrap.append(el('span', label, 'k'), v);
-    foot.append(wrap);
-    return v;
-  }
-
-  function createCard() {
-    const card = el('article', null, 'agent enter');
-    card.addEventListener('animationend', (e) => { if (e.target === card) card.classList.remove('enter', 'changed'); });
-    const head = el('div', null, 'agent-head');
-    const tags = el('div', null, 'tags');
-    const position = el('span', null, 'chip pos');
-    const statusSlot = el('span');
-    const attempt = el('span', null, 'chip');
-    const integrations = el('span', null, 'int-chips');
-    const flags = el('span', null, 'int-chips');
-    tags.append(position, statusSlot, attempt, flags, integrations);
-    const id = el('a', null, 'agent-id');
-    head.append(tags, id);
-
-    const titleWrap = el('div');
-    const title = el('a', null, 'agent-link');
-    const heading = el('h3', null, 'agent-title');
-    heading.append(title);
-    const repoLine = el('div', null, 'agent-repo');
-    const repo = el('span');
-    const branch = el('span');
-    repoLine.append(repo, branch);
-    titleWrap.append(heading, repoLine);
-
-    const pipe = el('div');
-
-    const dl = el('dl', null, 'fields');
-    const refs = {
-      card, position, statusSlot, attempt, flags, integrations, id, title, repo, branch, pipe, fields: dl,
-      model: field(dl, 'Model', 'info'), phase: field(dl, 'Phase', 'info'),
-    };
-
-    const act = el('div', null, 'activity-box');
-    refs.act = act;
-    const line = el('div', null, 'activity-line');
-    refs.event = el('span', null, 'ev');
-    refs.age = el('span', null, 'age');
-    line.append(refs.event, refs.age);
-    refs.message = el('div', null, 'activity-msg');
-    const actHead = el('div', null, 'qrow');
-    actHead.append(el('span', 'Last activity', 'k'), el('span', 'Trace →', 'agent-open'));
-    act.append(actHead, line, refs.message);
-
-    const foot = el('div', null, 'agent-foot');
-    refs.foot = foot;
-    refs.turn = metric(foot, 'Turn');
-    refs.runtime = metric(foot, 'Runtime');
-    refs.tokens = metric(foot, 'Tokens');
-    refs.cost = metric(foot, 'Est. cost');
-
-    // Pause of a running issue (running cards only).
-    refs.controls = el('div', null, 'card-actions');
-
-    card.append(head, titleWrap, pipe, dl, act, refs.controls, foot);
-    return refs;
-  }
-
-  function updateCard(refs, row, maxTurns) {
-    const status = issueStatus(row);
-    const [label, tone, pulse] = STATUS[status] || STATUS.queued;
-    const className = 'agent tone-' + tone + ' is-' + status;
-    const keep = [...refs.card.classList].filter((c) => c === 'enter' || c === 'changed').join(' ');
-    if (refs.status !== undefined && refs.status !== status) {
-      refs.card.classList.remove('changed');
-      void refs.card.offsetWidth; // restart the flash animation
-      refs.card.className = className + ' changed';
-    } else {
-      refs.card.className = className + (keep ? ' ' + keep : '');
-    }
-    if (refs.status !== status) refs.statusSlot.replaceChildren(badge(label, tone, pulse));
-    refs.status = status;
-
-    const r = row.running;
-    const { repo, num } = splitId(row.issue_identifier);
-    refs.card.setAttribute('aria-label', 'Issue ' + row.issue_identifier + ', ' + label);
-    setText(refs.id, num);
-    refs.id.title = row.issue_identifier;
-    if (typeof row.issue_url === 'string' && /^https?:/.test(row.issue_url)) {
-      if (refs.id.getAttribute('href') !== row.issue_url) { refs.id.href = row.issue_url; refs.id.target = '_blank'; refs.id.rel = 'noopener noreferrer'; }
-    } else refs.id.removeAttribute('href');
-    refs.position.hidden = row.position == null;
-    setText(refs.position, row.position == null ? '' : '#' + row.position);
-    const attempt = r ? r.attempt : row.retry ? row.retry.attempt : null;
-    refs.attempt.hidden = !attempt;
-    setText(refs.attempt, 'attempt ' + (attempt ?? ''));
-    patchChildren(refs.flags, flagChips(row));
-    patchChildren(refs.integrations, (r ? r.integrations || [] : []).map(integrationChip));
-    setText(refs.title, row.title || row.issue_identifier);
-    // Only tracked issues have a trace; a queued issue without one links nowhere yet.
-    if (row.tracked) {
-      const trace = '/issue?id=' + encodeURIComponent(row.issue_identifier);
-      if (refs.title.getAttribute('href') !== trace) refs.title.href = trace;
-    } else refs.title.removeAttribute('href');
-    setText(refs.repo, row.repo && row.repo !== 'unknown' ? row.repo : repo);
-    refs.branch.hidden = !(r && r.branch);
-    setText(refs.branch, r && r.branch ? '⎇ ' + r.branch : '');
-
-    renderPipeline(refs.pipe, row.stages, { compact: true, liveStatus: row.status });
-
-    refs.fields.hidden = !r;
-    refs.act.hidden = !r;
-    refs.controls.hidden = !r || !!r.stopping;
-    if (r && !r.stopping) patchChildren(refs.controls, [retryAllowed ? restartButton(row.issue_identifier, 'Pause') : el('div', RESTART_DISABLED, 'msg muted restart-off')]);
-    refs.foot.hidden = !r;
-    if (r) {
-      setText(refs.model, r.model || '—');
-      setText(refs.phase, r.phase);
-      setText(refs.event, r.last_event || 'waiting for first event');
-      setText(refs.age, r.last_event_at ? '· ' + ago(r.last_event_at) : '');
-      refs.age.classList.toggle('stale', !!r.last_event_at && Date.now() - Date.parse(r.last_event_at) > 120000);
-      setText(refs.message, r.stopping ? 'Stopping: ' + r.stopping : r.last_message);
-      setText(refs.turn, pad2(r.turn_count) + (maxTurns ? ' / ' + pad2(maxTurns) : ''));
-      setText(refs.runtime, fmtDuration(r.seconds_running));
-      setText(refs.tokens, fmtCompact(r.tokens.total_tokens));
-      setText(refs.cost, fmtUsd(r.cost_usd));
-    }
-  }
-
-  /** Chips of a card for the board: the needs-human label and the share of the cost budget (agent.max_issue_cost_usd) spent. */
-  function flagChips(row) {
-    const chips = [];
-    if ((row.labels || []).some((l) => String(l).trim().toLowerCase() === 'needs-human')) {
-      const chip = el('span', 'needs human', 'chip flag-human');
-      chip.title = 'A human must review or decide before the issue can progress (label needs-human)';
-      chips.push(chip);
-    }
-    const b = row.budget;
-    if (b && b.max_issue_cost_usd > 0) {
-      const share = b.cost_usd / b.max_issue_cost_usd;
-      const chip = el('span', '$' + b.cost_usd.toFixed(2) + ' / $' + b.max_issue_cost_usd.toFixed(2), 'chip flag-budget' + (share >= 1 ? ' over' : share >= 0.8 ? ' near' : ''));
-      chip.title = 'Cost budget: ' + Math.round(share * 100) + '% of agent.max_issue_cost_usd used';
-      chips.push(chip);
-    }
-    return chips;
-  }
-
-  /** Chip for an integration of the run (e.g. Laravel Boost): icon, use count, and the details as tooltip. */
-  function integrationChip(x) {
-    const ready = x.status === 'ready';
-    const calls = x.usage ? x.usage.calls : 0;
-    const chip = el('span', null, 'chip int-chip' + (ready ? (calls ? ' used' : '') : ' off'));
-    const name = x.id === 'laravel-boost' ? 'Boost' : x.label;
-    chip.append(integrationIcon(x.id, 14, !ready), el('span', ready ? name + (calls ? ' ×' + calls : '') : name + ' ✕'));
-    const status = INTEGRATION_STATUS[x.status] ? INTEGRATION_STATUS[x.status][0] : x.status;
-    const lines = [x.label + ': ' + status];
-    for (const p of x.parts || []) {
-      if (p.reason) lines.push(p.name + ': ' + p.reason);
-      for (const w of p.warnings || []) lines.push('⚠ ' + p.name + ': ' + w);
-    }
-    if (ready) {
-      const tools = countsText(x.usage.tool_calls), skills = countsText(x.usage.skill_calls);
-      lines.push(calls ? 'Used ' + calls + '×' : 'Not used yet');
-      if (tools) lines.push('Tools: ' + tools);
-      if (skills) lines.push('Skills: ' + skills);
-    }
-    chip.title = lines.join('\\n');
-    chip.setAttribute('aria-label', lines.join('. '));
-    return chip;
-  }
-
-  function renderIssues(state) {
-    const h = state.health;
-    const rows = state.issues || [];
-    const live = new Set();
-    const running = [];
-    // Only running issues get a card here; the dispatch plan (next, waiting, paused, blocked) lives on /tasks.
-    for (const row of rows) {
-      if (row.section !== 'running') continue;
-      live.add(row.issue_id);
-      let refs = cards.get(row.issue_id);
-      if (!refs) { refs = createCard(); cards.set(row.issue_id, refs); }
-      updateCard(refs, row, h.max_turns);
-      running.push(refs.card);
-    }
-    for (const [id, refs] of cards) {
-      if (live.has(id)) continue;
-      cards.delete(id);
-      refs.card.classList.remove('enter', 'changed');
-      refs.card.classList.add('leave');
-      setTimeout(() => refs.card.remove(), 320);
-    }
-    const host = $('running');
-    running.forEach((card, i) => {
-      const active = [...host.children].filter((c) => !c.classList.contains('leave'));
-      if (active[i] !== card) host.insertBefore(card, active[i] || null);
-    });
-    setText($('running-count'), pad2(running.length));
-    const queued = state.counts.queued ?? 0;
-    setText($('tasks-line-text'), state.counts.running + (state.counts.running === 1 ? ' Slot belegt' : ' Slots belegt') + ' · ' + queued + ' in der Queue');
-    $('issues-empty').hidden = running.length > 0;
-    setText($('issues-empty-sub'), rows.length
-      ? 'Nothing running right now · ' + queued + ' in the queue'
-      : 'Waiting for issues in ' + (h.active_states && h.active_states.length ? h.active_states.join(', ') : 'an active column') +
-        ' · next poll within ' + Math.round(h.poll_interval_ms / 1000) + 's');
-  }
-
-  // Per-identifier outcome of a control click (Retry, Pause, Resume); a poll rebuilds the rows, so the button state
-  // is drawn from here.
-  const restartStates = new Map();
-  const RESTART_LABELS = { Retry: 'Retry now', Resume: 'Resume now', Pause: 'Pause' };
-  // Route, busy label and success label of each control button.
-  const CONTROL = {
-    Retry: ['retry', 'Restarting…', 'Queued'],
-    Resume: ['resume', 'Resuming…', 'Queued'],
-    Pause: ['pause', 'Pausing…', 'Paused'],
-  };
-  const RESTART_DISABLED = 'Controls disabled: set SYMPHONY_ALLOW_REMOTE_CONTROL=true behind an authenticating proxy';
-  // From /api/v1/state; false on a non-loopback bind without server.allow_remote_control.
-  let retryAllowed = true;
-  function restartButton(identifier, verb) {
-    if (!retryAllowed) return el('div', RESTART_DISABLED, 'msg muted restart-off');
-    const st = restartStates.get(identifier + ' ' + verb);
-    const b = el('button', st ? st.label : RESTART_LABELS[verb], 'btn restart' + (st && st.cls ? ' ' + st.cls : ''));
-    b.type = 'button';
-    b.dataset.identifier = identifier;
-    b.dataset.verb = verb;
-    b.setAttribute('aria-label', RESTART_LABELS[verb] + ' ' + identifier);
-    if (st && st.cls === 'is-busy') b.setAttribute('aria-busy', 'true');
-    return b;
-  }
-
-  function paintRestart(identifier, verb) {
-    const st = restartStates.get(identifier + ' ' + verb);
-    for (const b of document.querySelectorAll('button.restart')) {
-      if (b.dataset.identifier !== identifier || b.dataset.verb !== verb) continue;
-      b.classList.remove('is-busy', 'is-done', 'is-failed');
-      if (st && st.cls) b.classList.add(st.cls);
-      if (st && st.cls === 'is-busy') b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
-      b.textContent = st ? st.label : RESTART_LABELS[b.dataset.verb];
-    }
-  }
-
-  async function restart(identifier, verb) {
-    const key = identifier + ' ' + verb;
-    const [action, busy, done] = CONTROL[verb] || CONTROL.Retry;
-    const current = restartStates.get(key);
-    if (current && current.cls === 'is-busy') return;
-    restartStates.set(key, { cls: 'is-busy', label: busy });
-    paintRestart(identifier, verb);
-    let ok = false;
-    let label = RESTART_LABELS[verb] + ' failed';
-    try {
-      const res = await fetch('/api/v1/' + encodeURIComponent(identifier) + '/' + action, { method: 'POST' });
-      let body = null;
-      try { body = await res.json(); } catch {}
-      ok = res.ok;
-      label = ok ? done : (body && body.error && body.error.message) || RESTART_LABELS[verb] + ' failed (' + res.status + ')';
-    } catch {}
-    restartStates.set(key, { cls: ok ? 'is-done' : 'is-failed', label });
-    paintRestart(identifier, verb);
-    $('announce').textContent = identifier + ': ' + label;
-    setTimeout(load, 500);
-    setTimeout(() => { restartStates.delete(key); paintRestart(identifier, verb); }, ok ? 1800 : 5000);
-  }
-
-  document.addEventListener('click', (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const b = target ? target.closest('button.restart') : null;
-    if (b) restart(b.dataset.identifier, b.dataset.verb);
-  });
 
   // ------------------------------------------------------------------ activity stream
 
@@ -774,7 +381,9 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       const li = el('li', null, (i === 0 ? 'latest' : '') + (a.rendered ? '' : ' fresh'));
       a.rendered = true;
       const who = el('span', shortId(a.issue), 'who'); who.title = a.issue;
-      li.append(el('span', fmtClock(a.at), 't'), who, el('span', a.text, 'what' + (a.tone ? ' tone-' + a.tone : '')));
+      const when = el('span', fmtClock(a.at), 't'); when.title = a.at;
+      const what = el('span', a.text, 'what' + (a.tone ? ' tone-' + a.tone : '')); what.title = a.text;
+      li.append(when, who, what);
       return li;
     }));
   }
@@ -900,18 +509,11 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
 
   // ------------------------------------------------------------------ system cards
   // Host metrics from /api/v1/system (own 10 s interval, independent of the 2 s state polling) plus agent slots and the
-  // tracker API budget from the last state. Slots and GitHub API have no server-side history: their sparklines come
-  // from a client-side ring buffer filled every 10 s, so they grow from the moment the page was opened.
+  // tracker API budget from the last state. Six compact tiles, no sparklines (the history lives on the statistics page);
+  // the former sub lines are the tile tooltips.
 
   let systemData = null;
   let lastState = null;
-  const TREND_MAX = 360;
-  const trend = { slots: [], github: [] };
-
-  function pushTrend(key, value) {
-    trend[key].push(typeof value === 'number' && Number.isFinite(value) ? value : null);
-    while (trend[key].length > TREND_MAX) trend[key].shift();
-  }
 
   function fmtGb(bytes) {
     return (bytes / 1073741824).toFixed(1);
@@ -942,15 +544,16 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   /**
-   * One card: label with traffic-light dot, value + unit, 5 px bar in the card colour (amber from 80 %, red from 95 %),
-   * sparkline and a line of text. A null value shows "—" and nothing else.
+   * One tile: label with traffic-light dot, value + unit and a 5 px bar in the card colour (amber from 80 %, red from
+   * 95 %). A null value shows "—" and nothing else. Details go to the tooltip.
    */
   function systemCard(o) {
-    const { label, value, unit, pct: p, color, history, sub, title } = o;
+    const { label, value, unit, pct: p, color, title } = o;
     const empty = value === null || value === undefined;
     const tone = empty ? null : trafficTone(p);
     const box = el('article', null, 'syscard gi');
-    if (title) box.setAttribute('title', title);
+    // Tooltip only for a filled tile (an empty one shows "—" without a tooltip).
+    if (title && !empty) box.setAttribute('title', title);
     const head = el('div', null, 'syscard-head');
     const dot = el('span', null, 'ui-dot syscard-dot');
     dot.setAttribute('aria-hidden', 'true');
@@ -962,107 +565,104 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     box.append(head, val);
     if (empty) return box;
     if (tone) box.append(bar(p, { height: 5, color: tone === 'green' ? color : UI_TRAFFIC[tone] }));
-    const spark = sparkline(history, color);
-    if (spark) box.append(spark);
-    if (sub) box.append(el('div', sub, 'syscard-sub'));
     return box;
   }
 
-  function diskHistory(hist, name) {
-    return hist.map((s) => {
-      const d = (Array.isArray(s.disks) ? s.disks : []).find((v) => v.name === name);
-      return d ? pct(d.used_bytes, d.total_bytes) : null;
-    });
-  }
-
-  function diskCard(label, d, hist, sub) {
+  function diskInfo(d) {
     const p = d ? pct(d.used_bytes, d.total_bytes) : null;
-    return systemCard({
-      label, value: p === null ? null : String(Math.round(d.used_bytes / GB)), unit: p === null ? null : '/ ' + Math.round(d.total_bytes / GB) + ' GB',
-      pct: p, color: SYS_COLORS.disk, history: d ? diskHistory(hist, d.name) : [], sub: sub || (p === null ? null : Math.round(p) + ' % belegt'),
-    });
+    return p === null ? null : { d, p };
   }
 
-  /** Cards in fixed order: CPU, RAM, Disk · State, [Disk · Workspaces], Load, Agent-Slots, GitHub API, [GPU]. */
-  function systemCards(system, state, trend) {
+  function diskLine(name, d, p) {
+    return name + ' ' + Math.round(d.used_bytes / GB) + ' / ' + Math.round(d.total_bytes / GB) + ' GB (' + Math.round(p) + ' %)';
+  }
+
+  /** Tiles in fixed order: CPU, RAM, Disk, Load, Slots, GitHub API. */
+  function systemCards(system, state) {
     const cur = system && system.current ? system.current : null;
-    const hist = system && Array.isArray(system.history) ? system.history : [];
     const cards = [];
     const h = state && state.health ? state.health : null;
     const counts = state && state.counts ? state.counts : null;
     const cores = system && typeof system.cpu_count === 'number' && system.cpu_count > 0 ? system.cpu_count : null;
 
     const cpu = cur && typeof cur.cpu_percent === 'number' ? cur.cpu_percent : null;
+    const cpuTip = [];
+    if (cores) cpuTip.push(cores + ' Kerne');
+    if (counts) cpuTip.push(counts.running + ' Agents aktiv');
+    if (system && system.gpu) {
+      const g = system.gpu;
+      if (typeof g.utilization_percent === 'number') cpuTip.push('GPU ' + Math.round(g.utilization_percent) + ' %');
+      if (typeof g.memory_used_mib === 'number' && typeof g.memory_total_mib === 'number') cpuTip.push(g.memory_used_mib + ' / ' + g.memory_total_mib + ' MiB');
+      if (typeof g.temperature_c === 'number') cpuTip.push(g.temperature_c + ' °C');
+    }
     cards.push(systemCard({
-      label: 'CPU', value: cpu === null ? null : String(Math.round(cpu)), unit: '%', pct: cpu, color: SYS_COLORS.cpu, history: hist.map((s) => s.cpu_percent),
-      sub: (cores ? cores + ' Kerne' : '') + (cores && counts ? ' · ' : '') + (counts ? counts.running + ' Agents aktiv' : ''),
+      label: 'CPU', value: cpu === null ? null : String(Math.round(cpu)), unit: '%', pct: cpu, color: SYS_COLORS.cpu, title: cpuTip.join(' · ') || null,
     }));
 
     const mem = cur && cur.memory ? cur.memory : null;
     const memPct = mem ? pct(mem.used_bytes, mem.total_bytes) : null;
     cards.push(systemCard({
       label: 'RAM', value: memPct === null ? null : fmtGb(mem.used_bytes), unit: memPct === null ? null : '/ ' + fmtGb(mem.total_bytes) + ' GB', pct: memPct,
-      color: SYS_COLORS.ram, history: hist.map((s) => (s.memory ? pct(s.memory.used_bytes, s.memory.total_bytes) : null)),
-      sub: memPct === null ? null : Math.round(memPct) + ' % belegt',
+      color: SYS_COLORS.ram, title: memPct === null ? null : Math.round(memPct) + ' % belegt',
     }));
 
     const disks = cur && Array.isArray(cur.disks) ? cur.disks : [];
     const stateDisk = disks.find((d) => d.name === 'state') || disks[0] || null;
-    const usage = system && system.usage ? system.usage : null;
-    const usageParts = [];
-    if (usage && typeof usage.workspaces_bytes === 'number') usageParts.push('Workspaces ' + Math.round(usage.workspaces_bytes / GB) + ' GB');
-    if (usage && typeof usage.transcripts_bytes === 'number') usageParts.push('Transkripte ' + Math.round(usage.transcripts_bytes / GB) + ' GB');
-    cards.push(diskCard('Disk · State', stateDisk, hist, usageParts.join(' · ')));
     const other = disks.find((d) => d !== stateDisk && stateDisk && (d.device !== null && d.device !== undefined && stateDisk.device !== null && stateDisk.device !== undefined
       ? d.device !== stateDisk.device : d.total_bytes !== stateDisk.total_bytes));
-    if (other) cards.push(diskCard('Disk · Workspaces', other, hist));
+    const sInfo = diskInfo(stateDisk);
+    const oInfo = diskInfo(other);
+    const shown = oInfo && (!sInfo || oInfo.p > sInfo.p) ? oInfo : sInfo;
+    const diskTip = [];
+    if (sInfo) diskTip.push(diskLine('State', stateDisk, sInfo.p));
+    if (oInfo) diskTip.push(diskLine('Workspaces', other, oInfo.p));
+    const usage = system && system.usage ? system.usage : null;
+    if (usage && typeof usage.workspaces_bytes === 'number') diskTip.push('Workspaces ' + Math.round(usage.workspaces_bytes / GB) + ' GB');
+    if (usage && typeof usage.transcripts_bytes === 'number') diskTip.push('Transkripte ' + Math.round(usage.transcripts_bytes / GB) + ' GB');
+    cards.push(systemCard({
+      label: 'Disk', value: shown ? String(Math.round(shown.d.used_bytes / GB)) : null, unit: shown ? '/ ' + Math.round(shown.d.total_bytes / GB) + ' GB' : null,
+      pct: shown ? shown.p : null, color: SYS_COLORS.disk, title: diskTip.join(' · ') || null,
+    }));
 
     const load = cur && cur.load ? cur.load : null;
     const loadPct = load && cores ? (load.one / cores) * 100 : null;
     cards.push(systemCard({
-      label: 'Load', value: load ? load.one.toFixed(2) : null, unit: '1 min', pct: loadPct, color: SYS_COLORS.load, history: hist.map((s) => (s.load ? s.load.one : null)),
-      sub: load ? '5 min ' + load.five.toFixed(2) + ' · 15 min ' + load.fifteen.toFixed(2) : null,
+      label: 'Load', value: load ? load.one.toFixed(2) : null, unit: '1 min', pct: loadPct, color: SYS_COLORS.load,
+      title: load ? '5 min ' + load.five.toFixed(2) + ' · 15 min ' + load.fifteen.toFixed(2) : null,
     }));
 
     const max = h && typeof h.max_concurrent_agents === 'number' ? h.max_concurrent_agents : null;
     const slotsOk = counts && max !== null;
     cards.push(systemCard({
-      label: 'Agent-Slots', value: slotsOk ? String(counts.running) : null, unit: '/ ' + max, pct: slotsOk && max > 0 ? (counts.running / max) * 100 : null,
-      color: SYS_COLORS.slots, history: trend.slots,
-      sub: slotsOk ? Math.max(0, max - counts.running) + ' frei · ' + (counts.queued ?? 0) + ' in der Queue' : null,
+      label: 'Slots', value: slotsOk ? String(counts.running) : null, unit: '/ ' + max, pct: slotsOk && max > 0 ? (counts.running / max) * 100 : null,
+      color: SYS_COLORS.slots,
+      title: slotsOk ? Math.max(0, max - counts.running) + ' frei · ' + (counts.queued ?? 0) + ' in der Queue' : null,
     }));
 
     const api = h && h.tracker_api ? h.tracker_api : null;
+    const poll = h ? (h.last_tick_at ? 'Poll vor ' + fmtDuration((Date.now() - Date.parse(h.last_tick_at)) / 1000) + ' · ' + (h.last_tracker_error ? 'Fehler' : 'ok') : 'noch kein Poll') : null;
+    const apiTip = [];
+    if (poll) apiTip.push(poll);
+    if (api && api.reset_at) apiTip.push('Restbudget, zurückgesetzt um ' + fmtTime(api.reset_at));
     cards.push(systemCard({
       label: 'GitHub API', value: api ? fmtDe(api.remaining) : null, unit: api ? '/ ' + fmtDe(api.limit) : null, pct: api && api.limit > 0 ? (1 - api.remaining / api.limit) * 100 : null,
-      color: SYS_COLORS.github, history: trend.github,
-      sub: h ? (h.last_tick_at ? 'Poll vor ' + fmtDuration((Date.now() - Date.parse(h.last_tick_at)) / 1000) + ' · ' + (h.last_tracker_error ? 'Fehler' : 'ok') : 'noch kein Poll') : null,
-      title: api && api.reset_at ? 'Restbudget, zurückgesetzt um ' + fmtTime(api.reset_at) : null,
+      color: SYS_COLORS.github, title: apiTip.join(' · ') || null,
     }));
-
-    if (system && system.gpu) {
-      const g = system.gpu;
-      const util = typeof g.utilization_percent === 'number' ? g.utilization_percent : null;
-      const parts = [];
-      if (typeof g.memory_used_mib === 'number' && typeof g.memory_total_mib === 'number') parts.push(g.memory_used_mib + ' / ' + g.memory_total_mib + ' MiB');
-      if (typeof g.temperature_c === 'number') parts.push(g.temperature_c + ' °C');
-      cards.push(systemCard({
-        label: 'GPU', value: util === null ? null : String(Math.round(util)), unit: '%', pct: util, color: SYS_COLORS.cpu,
-        history: hist.map((s) => (s.gpu ? s.gpu.utilization_percent : null)), sub: parts.join(' · ') || null,
-      }));
-    }
     return cards;
   }
 
   function renderSystemHost() {
     const host = systemData && systemData.host ? systemData.host : null;
     const node = $('system-host');
-    if (node) node.textContent = host ? 'Host ' + host.hostname + ' · Container ' + (host.container || '—') + ' · seit ' + sysUptime(host.uptime_seconds) : '';
+    if (!node) return;
+    node.textContent = host ? host.hostname + ' · seit ' + sysUptime(host.uptime_seconds) : '';
+    if (host && host.container) node.setAttribute('title', 'Container ' + host.container);
+    else node.removeAttribute('title');
   }
 
   function renderSystemCards() {
     renderSystemHost();
-    patchChildren($('system-cards'), systemCards(systemData, lastState, trend));
+    patchChildren($('system-cards'), systemCards(systemData, lastState));
   }
 
   async function loadSystem() {
@@ -1072,10 +672,6 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     } catch {
       systemData = null;
     }
-    const h = lastState && lastState.health;
-    const api = h && h.tracker_api;
-    pushTrend('slots', lastState && h && h.max_concurrent_agents > 0 ? (lastState.counts.running / h.max_concurrent_agents) * 100 : null);
-    pushTrend('github', api && api.limit > 0 ? (1 - api.remaining / api.limit) * 100 : null);
     renderSystemCards();
   }
 
@@ -1109,6 +705,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
   // Open brain clashes and the candidate count for the alerts; null without a brain (404 brain_disabled) or on any error.
   let brainAnswer = null;
+  let alertsTracking = false; // true after the first brain answer: before that the list is incomplete, no history step
   async function loadBrainAlerts() {
     try {
       const [clashes, vitals] = await Promise.all([
@@ -1116,13 +713,12 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
         fetch('/api/v1/brain/vitals', { cache: 'no-store' }),
       ]);
       if (!clashes.ok || !vitals.ok) throw new Error('no brain');
-      const c = await clashes.json();
-      const v = await vitals.json();
-      brainAnswer = { clashes: Array.isArray(c.clashes) ? c.clashes : [], candidates: Number(v.candidates) };
+      brainAnswer = alertsBrainAnswer(await clashes.json(), await vitals.json());
     } catch {
       brainAnswer = null;
     }
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), $('alerts-list'), $('alerts-count'));
+    alertsTracking = true;
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi(), { track: alertsTracking });
   }
 
   /** Active dispatch pause (until, ISO) of a window from the last state, else null. */
@@ -1131,20 +727,28 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   function budgetWindowText(w, key, empty) {
-    const paused = windowPause(key);
-    if (paused) return 'Limit erreicht · pausiert bis ' + budgetHm(paused);
     if (empty) return BUDGET_NO_DATA;
     const reset = budgetResetHm(w, key);
     const burn = w.burn_rate_per_min > 0 ? 'Burn ' + budgetTokens(w.burn_rate_per_min * 60) + ' Tokens/h' : null;
     let base = 'Reset ' + reset;
-    if (w.forecast && w.forecast.eta) base = (burn ? burn + ' · ' : '') + 'Limit ca. ' + budgetHm(w.forecast.eta) + ' · Reset ' + reset;
+    if (w.forecast && w.forecast.eta) base = burn ? burn + ' · Reset ' + reset : 'Reset ' + reset;
     else if (burn && w.forecast && w.resets_at) base = 'Reset ' + reset + ' · reicht bei aktuellem Tempo';
     else if (burn) base = burn + ' · Reset ' + reset;
     const src = budgetSourceText(w, key);
     return src ? src + ' · ' + base : base;
   }
 
-  function budgetWindow(w, key, name, empty) {
+  /** Hint node under a bar: div.fc[role=status] with kind, bold title and text; built without innerHTML. */
+  function budgetForecastNode(f) {
+    const node = el('div', null, 'fc' + (f.level === 'red' ? ' red' : ''));
+    node.setAttribute('role', 'status');
+    const body = el('span');
+    body.append(el('b', f.title), el('span', ' · ' + f.text));
+    node.append(el('span', f.level === 'red' ? 'Limit' : 'Prognose', 'fc-k'), body);
+    return node;
+  }
+
+  function budgetWindow(w, key, name, empty, forecast) {
     const box = el('div', null, 'budget-win');
     box.setAttribute('data-window', key);
     const paused = windowPause(key);
@@ -1165,26 +769,8 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       barNode.setAttribute('aria-valuetext', fmtCompact(w.used_tokens) + ' Tokens, Grenze unbekannt');
     }
     box.append(head, barNode, el('p', budgetWindowText(w, key, empty), 'budget-win-text'));
+    if (forecast) box.append(budgetForecastNode(forecast));
     return box;
-  }
-
-  /** Tokens per role of the 5 h window as a four-column grid; null without consumption. */
-  function budgetRoles(byRole) {
-    const entries = Object.entries(byRole || {}).filter(([, n]) => typeof n === 'number' && n > 0).sort((a, b) => b[1] - a[1]);
-    if (!entries.length) return null;
-    const total = entries.reduce((sum, [, n]) => sum + n, 0);
-    const wrap = el('div', null, 'budget-roles');
-    wrap.append(el('span', 'Tokens je Rolle', 'lbl'));
-    const grid = el('div', null, 'budget-role-grid');
-    for (const [role, tokens] of entries) {
-      const name = uiOwn(UI_ROLE_NAMES, role) || role.charAt(0).toUpperCase() + role.slice(1);
-      const color = uiOwn(UI_ROLE_COLORS, role) || UI_ROLE_COLORS.symphony;
-      const label = el('span', null, 'budget-role-name');
-      label.append(uiDot(color), el('span', name));
-      grid.append(label, bar((tokens / total) * 100, { height: 6, color }), el('span', Math.round((tokens / total) * 100) + ' %', 'budget-role-pct mono'), el('span', budgetTokens(tokens), 'budget-role-tok mono'));
-    }
-    wrap.append(grid);
-    return wrap;
   }
 
   /** One amber card per running session from 70 % context, fullest first. */
@@ -1203,16 +789,49 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     });
   }
 
+  const BUDGET_GRAPH_KEY = 'budget.graph.open';
+  /** Stored choice first ('1'/'0'), else closed on narrow screens (<= 640 px), open otherwise. */
+  function budgetGraphInitial() {
+    try {
+      const v = localStorage.getItem(BUDGET_GRAPH_KEY);
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch {}
+    try {
+      return !(typeof matchMedia === 'function' && matchMedia('(max-width: 640px)').matches);
+    } catch { return true; }
+  }
+  let budgetGraphEl = null;
+  /** The 5 h chart in a lasting details: created once so polls keep its state. */
+  function budgetGraph() {
+    if (budgetGraphEl) return budgetGraphEl;
+    const details = document.createElement('details');
+    details.className = 'budget-graph';
+    details.id = 'budget-graph';
+    const summary = document.createElement('summary');
+    summary.append(el('span', 'Verlauf', 'lbl'));
+    details.append(summary, fiveHour().host);
+    details.open = budgetGraphInitial();
+    let shown = details.open;
+    details.addEventListener('toggle', () => {
+      if (details.open === shown) return;
+      shown = details.open;
+      try { localStorage.setItem(BUDGET_GRAPH_KEY, shown ? '1' : '0'); } catch {}
+      if (shown) fiveHour().measure();
+    });
+    budgetGraphEl = details;
+    return details;
+  }
+
   function budgetSection(report, state) {
     const idle = (w) => w.used_tokens === 0 && !(typeof w.percent === 'number' && Number.isFinite(w.percent));
     const empty = !report || (idle(report.five_hour) && idle(report.seven_day));
+    const fc = budgetForecast(report, state && state.health && state.health.dispatch_gate);
     const nodes = [
-      budgetWindow(report && report.five_hour, 'five_hour', '5-h-Fenster', empty),
-      fiveHour().host,
-      budgetWindow(report && report.seven_day, 'seven_day', 'Woche', empty),
+      budgetWindow(report && report.five_hour, 'five_hour', '5-h-Fenster', empty, fc.five_hour),
+      budgetGraph(),
+      budgetWindow(report && report.seven_day, 'seven_day', 'Woche', empty, fc.seven_day),
     ];
-    const roles = empty ? null : budgetRoles(report.five_hour.by_role);
-    if (roles) nodes.push(roles);
     nodes.push(...budgetHot(state));
     return nodes;
   }
@@ -1236,6 +855,18 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     historyTimer = setTimeout(loadHistory, delay);
   }
 
+  /** Sum of review_rounds over the rows of the state (issues and blocked), deduplicated by issue_id. */
+  function reviewRounds(state) {
+    const seen = new Map();
+    for (const r of [...(state.issues || []), ...(state.blocked || [])]) {
+      if (!r || seen.has(r.issue_id)) continue;
+      seen.set(r.issue_id, typeof r.review_rounds === 'number' && Number.isFinite(r.review_rounds) ? r.review_rounds : 0);
+    }
+    let sum = 0;
+    for (const v of seen.values()) sum += v;
+    return sum;
+  }
+
   function render(state) {
     lastState = state;
     setBudgetGate(state.health ? state.health.dispatch_gate : null);
@@ -1243,17 +874,10 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     renderBudget();
     const h = state.health;
     const list = alerts(state, budgetAnswer, brainAnswer);
-    renderAlerts(list, $('alerts-list'), $('alerts-count'));
+    renderAlerts(list, alertsUi(), { track: alertsTracking });
     setLive(true);
     renderHead(state, Date.now(), true);
     renderActivityLegend($('tool-activity-legend'), actRoles(state, activityData ? activityData.events : []));
-    brainSetProfile(state);
-    renderRepositories(h);
-    const gate = h.dispatch_gate;
-    $('dispatch-gate').hidden = !gate;
-    setText($('dispatch-gate-text'), gate
-      ? 'Dispatch paused until ' + fmtStamp(gate.until) + ' · session limit (' + gate.window + ') · started by ' + gate.issue_identifier
-      : '');
 
     const t = state.agent_totals;
     const running = state.counts.running;
@@ -1262,6 +886,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     const waiting = queue.filter((item) => item.status === 'waiting').length;
     const paused = queue.filter((item) => item.status === 'paused').length;
     const blocked = state.counts.blocked ?? 0;
+    const rounds = reviewRounds(state);
     tiles('stats-tiles', [
       ['Running', pad2(running), 'active agents', { tone: running ? 'green' : 'gray', hero: true, pulse: running > 0, of: pad2(h.max_concurrent_agents) }],
       ['Up next', pad2(next), 'in start order', { tone: next ? 'cyan' : 'gray' }],
@@ -1269,12 +894,16 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       ['Blocked', pad2(blocked), 'need a human or a blocker', { tone: blocked ? 'red' : 'gray' }],
       ['Tokens', fmtCompact(t.total_tokens), 'since start', { tone: 'cyan' }],
       ['Est. cost', fmtUsd(t.cost_usd), 'since start', { tone: 'cyan' }],
-      ['Agent time', fmtDuration(t.seconds_running), 'since start', { tone: 'cyan' }],
+      ['Agent-Zeit', fmtDuration(t.seconds_running), 'since start', { tone: 'cyan' }],
+      ['Runden', pad2(rounds), 'Review-Runden', { tone: rounds ? 'violet' : 'gray' }],
     ]);
+    // Full label and subtitle as tooltip: the narrow tiles may wrap or shorten them.
+    $('stats-tiles').querySelectorAll('.stat').forEach((tile) => {
+      const lab = tile.querySelector('.label'), sub = tile.querySelector('.sub');
+      tile.setAttribute('title', [lab && lab.textContent.trim(), sub && sub.textContent.trim()].filter(Boolean).join(' · '));
+    });
 
-    retryAllowed = !state.controls || state.controls.retry !== false;
     setText($('teams-count'), pad2(renderTeams($('teams'), state, Date.now())));
-    renderIssues(state);
     diffSnapshots(state);
     fetchDetails(state);
     renderActivity();
@@ -1299,7 +928,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
       renderBudget();
       setLive(false);
       renderHead(null, Date.now(), false);
-      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], $('alerts-list'), $('alerts-count'));
+      renderAlerts([{ kind: 'attention', at: new Date().toISOString(), title: 'Orchestrator nicht erreichbar', text: error.message, href: '/stats' }], alertsUi(), { track: false });
       ovMasonrySync();
     }
     loading = false;
@@ -1307,6 +936,7 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
   }
 
   shellHooks.afterPoll = load;
+  shellHooks.alertsOpened = () => alertsMarkSeen(alertsUi());
 
   renderActivity();
   onBudget((report, raw) => {
@@ -1314,12 +944,11 @@ ${ALERTS_JS}${HEAD_JS}${ACTIVITY_JS}${BRAIN_JS}${BUDGET_CHART_JS}${MASONRY_JS}
     budgetAnswer = raw;
     renderBudget();
     loadFiveHour();
-    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), $('alerts-list'), $('alerts-count'));
+    if (lastState) renderAlerts(alerts(lastState, budgetAnswer, brainAnswer), alertsUi(), { track: alertsTracking });
   });
   load();
   loadHistory();
   loadToolActivity();
-  brainBind($('brain-q'));
   loadBrain();
   loadSystem();
   loadBrainAlerts();
