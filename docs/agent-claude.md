@@ -458,7 +458,7 @@ message), every Skill tool call per skill, the tool calls made inside subagents 
 of Boost's skills were really available. All of this is in `GET /api/v1/state` (`running[].integrations`,
 `tool_calls`, `subagent_tool_calls`, `skill_calls`, `agent_calls`), in `run_trace` of `GET /api/v1/<identifier>` and in the `run_finished`
 line of the repository log (`integrations`, `integration_tools`, `integration_skills`, `tool_calls`, `subagent_tool_calls`, `skill_calls`,
-`agent_calls`). The dashboard shows it as the Boost chip on the agent card, the *Laravel Boost* section of the agent
+`agent_calls`). The dashboard shows it in the *Laravel Boost* section of the issue (agent)
 page and the *Tools* (with *Skills loaded* and *Subagents used*) and *Laravel Boost & integrations* sections of the
 statistics page.
 
