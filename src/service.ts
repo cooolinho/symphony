@@ -16,6 +16,7 @@ import { waitingForSubIssues } from './orchestrator/eligibility.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
 import { RuntimeStateStore, runtimeStateFile } from './orchestrator/runtime-state.ts';
 import { hasLimitOverride, withAgentLimits } from './orchestrator/limits.ts';
+import { configuredRepositoryOrder, effectiveRepositoryOrder } from './orchestrator/repository-order.ts';
 import { configuredRepositories } from './tracker/github-project/settings.ts';
 import { getTrackerFactory } from './tracker/registry.ts';
 import type { Issue, TrackerAdapter } from './tracker/types.ts';
@@ -189,6 +190,8 @@ export function dryRunPlan(
   now: Date,
   /** Issues the operator paused (runtime state file): listed as paused, never started. */
   pausedIds: ReadonlySet<string> = new Set(),
+  /** Effective repository order (`effectiveRepositoryOrder`), best first; `[]` = no rank. */
+  repositoryOrder: readonly string[] = [],
 ): PlanItem[] {
   return planDispatch({
     config,
@@ -200,6 +203,7 @@ export function dryRunPlan(
     holds,
     gate: null,
     waitingForSubIssues: (issue) => waitingForSubIssues(issue, roleFor(issue, config.roles), adapter),
+    repositoryOrder,
   });
 }
 
@@ -293,16 +297,23 @@ export async function dryRun(options: Pick<ServiceOptions, 'workflowPath' | 'env
     const skills = commandSkills(config.claude.plugins);
     const issues = await adapter.fetchIssuesByStates(config.tracker.activeStates);
     const now = new Date();
-    const runtime = new RuntimeStateStore(runtimeStateFile(options.logDir, config.tracker, options.env), logger).load(now);
+    const runtimeStore = new RuntimeStateStore(runtimeStateFile(options.logDir, config.tracker, options.env), logger);
+    const runtime = runtimeStore.load(now);
+    // The same order the orchestrator uses: the dashboard override of the state file (or, on the first start after a
+    // change of GITHUB_REPOSITORY, the one it would take over), else GITHUB_REPOSITORY.
+    const configuredOrder = configuredRepositoryOrder(config.tracker, options.env);
+    const orderOverride = runtime.repositoryOrder ?? (configuredOrder.length >= 2 ? runtimeStore.previousRepositoryOrder(configuredOrder) : null);
+    const repositoryOrder = effectiveRepositoryOrder(configuredOrder, orderOverride);
     const holds = runtime.modelHolds;
     const planHolds = new Map<string, { until: Date | null }>(holds.map((hold) => [hold.model, hold]));
     for (const hold of runtime.operatorHolds) planHolds.set(hold.model, { until: null });
     const planConfig = withAgentLimits(config, runtime.settings);
-    const plan = dryRunPlan(issues, planConfig, adapter, planHolds, now, new Set(runtime.pausedIssues.map((pause) => pause.issueId)));
+    const plan = dryRunPlan(issues, planConfig, adapter, planHolds, now, new Set(runtime.pausedIssues.map((pause) => pause.issueId)), repositoryOrder);
     const byId = new Map(issues.map((issue) => [issue.id, issue]));
     out(`Candidates in active states: ${issues.length}`);
     const slots = planConfig.agent.maxConcurrentAgents;
     const overridden = hasLimitOverride(runtime.settings) ? ', set on the dashboard' : '';
+    if (repositoryOrder.length >= 2) out(`Repository order: ${repositoryOrder.join(', ')}${orderOverride === null ? '' : ' (set on the dashboard)'}`);
     out(`Dispatch plan (up next in start order, ${slots} free slot${slots === 1 ? '' : 's'}${overridden}):`);
     for (const hold of holds) out(`  model ${hold.model} on hold until ${hold.until.toISOString()}`);
     for (const hold of runtime.operatorHolds) out(`  model ${hold.model} paused by the operator`);

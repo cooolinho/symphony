@@ -27,7 +27,7 @@ How the values get in:
 | Variable | Default | Meaning |
 |---|---|---|
 | `GITHUB_PROJECT_NUMBER` | – | The board: its number (`10` from `https://github.com/users/<owner>/projects/10`) or the full URL `https://github.com/users/<owner>/projects/<n>` / `https://github.com/orgs/<org>/projects/<n>`. |
-| `GITHUB_REPOSITORY` | – | Repository whose issues Symphony works on: `owner/name`. Comma-separate several repositories that share the board; issues from other repositories on the board are ignored. |
+| `GITHUB_REPOSITORY` | – | Repository whose issues Symphony works on: `owner/name`. Comma-separate several repositories that share the board; issues from other repositories on the board are ignored. The order is the repository rank in the [dispatch order](usage.md#dispatch-order) (first = best), changeable on the Tasks page. |
 | `GITHUB_TOKEN` | – | Classic token with the scopes `repo` and `project`, or the gh login: `gh auth refresh -s project && gh auth token`. Symphony keeps it to itself: it is removed from the environment of agents and hooks. `GH_TOKEN` works as a fallback. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | – | Docker: from `claude setup-token` (on a machine with a browser). Natively optional: Claude Code otherwise uses its existing login. The entrypoint requires it or `ANTHROPIC_API_KEY`. |
 | `GIT_USER_NAME`, `GIT_USER_EMAIL` | – | Docker: git identity for the agents' commits (without it every commit fails). Natively Symphony uses your global git identity. |

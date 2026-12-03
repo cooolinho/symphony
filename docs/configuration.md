@@ -327,7 +327,7 @@ write a `transition_denied` line.
 | `model_hold_ms` | `3600000` | How long a model stays on hold after a model limit (e.g. `You've reached your Fable limit`) whose message names no reset. With a reset the hold lasts until the reset + 60 s. While a model is on hold, no issue that would run on it starts; its issues wait in the retry queue, the other models keep running, and no issue moves to another model. Holds are stored under `<logDir>/state/` and survive a restart. `GET /api/v1/state` reports them as `model_holds[]`. See [Model limits](usage.md#model-limits). |
 | `max_retry_backoff_ms` | `300000` | Cap for failure retries (10 s, 20 s, 40 s, …). |
 | `max_concurrent_agents_by_state` | `{}` | Per-status limits, e.g. `{ "In Progress": 1 }`. Invalid entries are ignored with a warning. |
-| `dispatch_order` | `priority` | Which issues get free slots first, inside each group of the [dispatch order](usage.md#dispatch-order) (continuations, due retries, new candidates). `priority`: priority (1–4, others last), then the oldest issue, then the identifier. `column_first`: the board column first, the rightmost column of `tracker.active_states` before the ones left of it (e.g. `Security review` and `Agent review` before `In progress` and `Ready`), then priority, age and identifier inside a column; states not in `active_states` come last. It is a sort order only: column limits and `reserved_slots_by_role` apply as before. Other values are a config error. |
+| `dispatch_order` | `priority` | Which issues get free slots first, inside each group of the [dispatch order](usage.md#dispatch-order) (continuations, due retries, new candidates). `priority`: priority (1–4, others last), then the oldest issue, then the identifier. `column_first`: the board column first, the rightmost column of `tracker.active_states` before the ones left of it (e.g. `Security review` and `Agent review` before `In progress` and `Ready`), then priority, age and identifier inside a column; states not in `active_states` come last. With several configured repositories both orders sort by the [repository rank](#repository-order-set-on-the-dashboard) before priority (after the column with `column_first`). It is a sort order only: column limits and `reserved_slots_by_role` apply as before. Other values are a config error. |
 | `reserved_slots_by_role` | `{}` | Slots kept free for a [role](#roles), e.g. `{ developer: 1, reviewer: 1 }`, so a developer and a reviewer can always run side by side. An issue of role R starts only while the free slots exceed the unused reservations of the other roles (Σ max(0, reserved − running)); a reserved slot stays empty while its role has nothing to do. Command roles (`planner`, `auditor`, …) count as their own roles and never use the developer's reservation. Column limits still apply. Names that are not roles, and values that are not integers of `0` or more, are ignored with a warning. If the reservations add up to more than `max_concurrent_agents`, they are ignored and the dashboard shows a problem. See [Reserved slots](#reserved-slots). |
 | `continuation_prompt` | built-in | Liquid template sent on turn 2+ of a session (variables: `issue`, `attempt`, `role`, `agents`, `brain`, `brain_index`, `results`, `round`, `result_required`, `test_paths`, `project_types`, `attachments`, `human_feedback`, `turn_number`, `max_turns`). |
 
@@ -368,6 +368,27 @@ refuses (`400`) a total or a reservation that would leave fewer slots than reser
 below the number of running agents stops none of them, nothing new starts until the count is below the limit. Each
 change writes a `settings_changed` line to the [repository log](#repository-logs) (`source`, old and new values) and an
 info log line. Each Symphony instance has its own override; there is no shared budget across instances.
+
+#### Repository order set on the dashboard
+
+With several repositories in `tracker.repositories` (`GITHUB_REPOSITORY=owner/a,owner/b`) their order is a rank in
+the [dispatch order](usage.md#dispatch-order): after the column (`dispatch_order: column_first` only), before
+priority, age and identifier, inside each group (continuations, due retries, new candidates). Issues of a repository
+that is not in the list come last. The order in force comes from the first of:
+
+1. the order set in the block *Repositories* on the Tasks page (↑, ↓, *Nach oben*) or with
+   `PUT /api/v1/settings/repositories` (stored as `repository_order` in the runtime state file under
+   `<logDir>/state/`, so it survives a restart),
+2. the order of `GITHUB_REPOSITORY`.
+
+**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the override. A `PUT` must list every
+configured repository exactly once (case ignored); an unknown, a duplicate or a missing one is refused with `400`. A
+change applies from the next tick (requested at once) and stops no running agent. Each change writes a
+`repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
+`dashboard` or `reset`, `old` and `new` order) and an info log line. When `GITHUB_REPOSITORY` changes, the state file
+gets a new name; on the first start the order is taken over from the previous file (the one that names the most of
+the configured repositories): a new repository comes last, a removed one drops out. With one repository there is no
+rank and the block is hidden.
 
 ### `claude`
 
@@ -1303,7 +1324,7 @@ one poll at a time. For example, with an analyst in `Ready` and `pipeline.analys
 |---|---|---|
 | `port` | none | Starts the dashboard and JSON API. `0` picks a free port. `--port` overrides it. Restart to change it. |
 | `host` | `127.0.0.1` | Bind address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_HOST`. On a loopback address (`127.0.0.1`, `::1`, `localhost`), requests with another `Host` header are rejected. Any other address (e.g. `0.0.0.0` in a container) logs a warning at startup: Symphony has no login of its own, so put a reverse proxy with authentication (BasicAuth, forward auth) in front. Restart to change it. |
-| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
+| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`; the repository order with `PUT` / `DELETE /api/v1/settings/repositories`) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
 | `public_url` | none | The dashboard's address as people reach it (`https://symphony.example.com`); the shipped `WORKFLOW.md` reads it from `SYMPHONY_PUBLIC_URL`. Links in [commit statuses](#named-checks) point to its agent page. |
 
 ### `system`
@@ -1599,6 +1620,7 @@ workflow directory, else `$XDG_STATE_HOME/symphony` or `~/.local/state/symphony`
 | `model_hold`, `model_hold_ended` | `model`, `since`, `until`; a limit hold also `issue`, `title`, `extended`, `text`; an operator hold (dashboard **Pause** on a model) `source=operator` with `stopped` or `requeued`, written to every repository with a claimed issue |
 | `worker_restarted` | `repo`, `issue`, `title`, `previous` (`retrying` or `paused`); written when an operator restarts a waiting or paused worker through the dashboard or `POST /api/v1/<identifier>/retry` |
 | `workspace_removed` | `repo`, `issue`, `state` |
+| `repository_order_changed` | `repo`, `source` (`dashboard` or `reset`), `old` and `new` (the order as `owner/a, owner/b`); written to every configured repository when the [repository order](#repository-order-set-on-the-dashboard) changes |
 | `checks_finished` | `repo`, `issue`, `run`, `role`, `target`, `sha` (workspace commit; omitted outside git), `ok`, `result` (`passed`, `skipped`, `check_failed`, `check_timeout`, `check_error`), `exit_code` (`null` when the script did not exit normally), `timed_out` (only when `true`), `duration_ms`, `steps` (JSON list of `{name, duration_s, result}` from the `steps:` block of `checks/laravel.sh`; omitted without one), `load` (JSON object `{1m, 5m, 15m, cpus}` (each a number or `null` when unknown) from the `host load at end` line; omitted without one) |
 | `transition_denied` | `repo`, `issue`, `run`, `role`, `target`, `reason` (the message the agent received) |
 
