@@ -11,7 +11,7 @@ Every key accepts a whole-value `$NAME` reference; an unset or empty variable co
 |---|---|---|
 | `project_number` | (required) | The board number from `https://github.com/users/<owner>/projects/<number>`, or that full URL (`/orgs/<org>/…` works too). A URL also sets `owner`. |
 | `owner` | owner from the URL, else the owner of the first entry in `repositories` | User or organization that owns the board. |
-| `repositories` | all repositories on the board | `owner/name` entries, as a list or a comma/space separated string. Issues from other repositories are invisible to Symphony. |
+| `repositories` | all repositories on the board | `owner/name` entries, as a list or a comma/space separated string. Issues from other repositories are invisible to Symphony. The order of the entries is the repository rank of the [dispatch order](../usage.md#dispatch-order) (first = best); it can be changed on the Tasks page. |
 | `token` | `$GITHUB_TOKEN`, then `$GH_TOKEN` | **Secret.** Classic token with the `repo` and `project` scopes (`read:project` is enough for read-only use, but the agent tools need `project`). A literal value works but is discouraged. |
 | `status_field` | `Status` | Name of the single-select field used as state. |
 | `priority_field` | none | Single-select field (first option = priority 1) or number field used for dispatch order. |

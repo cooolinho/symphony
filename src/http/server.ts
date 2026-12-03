@@ -161,7 +161,9 @@ const REDIRECTS: ReadonlyMap<string, string> = new Map([
  * `/pause` and `/resume` (operator pause of an issue), `POST /api/v1/models/<model>/hold` and `/release` (operator pause of a model family),
  * `POST /api/v1/brain/clashes/<id>/resolve`, `POST /api/v1/brain/candidates/<path>/approve`, `/reject` and `/revert` (the path URL-encoded; revert takes back an approve or a reject), and
  * `PUT` / `DELETE /api/v1/settings/agents` (agent slots set on the dashboard; JSON body, `Content-Type:
- * application/json` required).
+ * application/json` required), and `PUT` / `DELETE /api/v1/settings/repositories` (repository order set on the
+ * dashboard: `{ "order": ["owner/a", ...] }`, a permutation of the configured repositories; DELETE returns to the order of
+ * `GITHUB_REPOSITORY`; same body rules).
  * `/logs` and `/agent` redirect with 301 to `/stats` and `/issue` (query kept).
  * `/api/v1/events` is a Server-Sent Events stream (`event: change` with `{ at }`, at most every 500 ms, `: ping` every 25 s);
  * the pages reload on it and keep polling as the fallback. Read-only except refresh and these control routes. On a loopback bind, requests whose Host is not a loopback name are
@@ -193,7 +195,7 @@ export function startHttpServer(options: {
   const events = new ChangeEvents(orchestrator);
 
   /**
-   * The guard of every control route (retry, force, pause, resume, model hold and release, agent settings, brain clash resolve and candidate approve, reject, revert): loopback bind, or
+   * The guard of every control route (retry, force, pause, resume, model hold and release, agent settings, repository order, brain clash resolve and candidate approve, reject, revert): loopback bind, or
    * `allowRemoteControl` plus an Origin header naming this host. Sends the 403 and returns false when refused.
    */
   const controlAllowed = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
@@ -571,6 +573,24 @@ export function startHttpServer(options: {
           const result = method === 'PUT' ? await orchestrator.updateAgentSettings(body) : await orchestrator.resetAgentSettings();
           if (result.ok) sendJson(res, 200, { changed: result.changed, limits: result.limits, requested_at: new Date().toISOString() });
           else if (result.reason === 'invalid') sendError(res, 400, 'invalid_settings', result.message);
+          else sendError(res, 409, 'stopping', 'the orchestrator is shutting down');
+        }));
+      });
+      return;
+    }
+    // Repository order set on the dashboard: PUT changes it, DELETE returns to the order of GITHUB_REPOSITORY.
+    if (pathname === '/api/v1/settings/repositories') {
+      allow(['PUT', 'DELETE'], () => {
+        if (!controlAllowed(req, res)) {
+          req.resume();
+          return;
+        }
+        respond(readJsonBody(req, res).then(async (body) => {
+          if (body === undefined) return;
+          const result = method === 'PUT' ? await orchestrator.updateRepositoryOrder(body) : await orchestrator.resetRepositoryOrder();
+          if (result.ok) {
+            sendJson(res, 200, { changed: result.changed, source: result.source, repositories: result.repositories, requested_at: new Date().toISOString() });
+          } else if (result.reason === 'invalid') sendError(res, 400, 'invalid_settings', result.message);
           else sendError(res, 409, 'stopping', 'the orchestrator is shutting down');
         }));
       });

@@ -29,7 +29,14 @@ import { readTranscript, type TranscriptChunk } from '../agent/transcript.ts';
 import { defaultIntegrations } from '../integrations/registry.ts';
 import type { WorkspaceIntegration } from '../integrations/types.ts';
 import type { Logger } from '../log.ts';
-import { configuredRepositories, isRepositoryName } from '../tracker/github-project/settings.ts';
+import {
+  applyRepositoryOrderUpdate,
+  configuredRepositoryOrder,
+  effectiveRepositoryOrder,
+  repositoryOrderJson,
+  sameRepositoryOrder,
+  type RepositoryOrderSource,
+} from './repository-order.ts';
 import { getTrackerFactory } from '../tracker/registry.ts';
 import type { AutoMergeResult, BoardLink, Issue, MergeWatch, TrackedResult, TrackerAdapter } from '../tracker/types.ts';
 import { SerialQueue, settledWithin } from '../util/async.ts';
@@ -145,6 +152,11 @@ export type ModelControlResult =
 
 export type AgentSettingsResult =
   | { ok: true; changed: boolean; limits: ReturnType<typeof limitsJson> }
+  | { ok: false; reason: 'invalid'; message: string }
+  | { ok: false; reason: 'stopping' };
+
+export type RepositoryOrderResult =
+  | { ok: true; changed: boolean; source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number }> }
   | { ok: false; reason: 'invalid'; message: string }
   | { ok: false; reason: 'stopping' };
 
@@ -729,6 +741,8 @@ export class Orchestrator {
   #operatorHolds = new Map<string, OperatorHold>();
   /** Agent slots set on the dashboard; they take precedence over `WORKFLOW.md`, persisted in the runtime state file. */
   #limitOverride: AgentLimitOverride = NO_LIMIT_OVERRIDE;
+  /** Repository order set on the dashboard (lowercased, best first); null = the order of `GITHUB_REPOSITORY`. */
+  #repositoryOrder: string[] | null = null;
   #runtimeState: RuntimeStateStore;
 
   #pollIntervalMs: number;
@@ -777,6 +791,21 @@ export class Orchestrator {
       this.#limitOverride = restored.settings;
       this.#logger.info('agent slots set on the dashboard (restored)', limitsSummary(deps.workflow.current.config, restored.settings));
     }
+    let adoptedOrder = false;
+    const configuredOrder = configuredRepositoryOrder(tracker, deps.env);
+    if (restored.repositoryOrder !== null) {
+      this.#repositoryOrder = restored.repositoryOrder;
+      this.#logger.info(`repository order set on the dashboard (restored): ${effectiveRepositoryOrder(configuredOrder, this.#repositoryOrder).join(', ')}`);
+    } else if (configuredOrder.length >= 2) {
+      // The state file is named after the repositories: after a change of GITHUB_REPOSITORY the order of the previous
+      // file moves over once (new repositories at the end, removed ones dropped).
+      const previous = this.#runtimeState.previousRepositoryOrder(configuredOrder);
+      if (previous !== null) {
+        this.#repositoryOrder = effectiveRepositoryOrder(configuredOrder, previous).map((name) => name.toLowerCase());
+        adoptedOrder = true;
+        this.#logger.info(`repository order taken over from the previous state file: ${this.#repositoryOrder.join(', ')}`);
+      }
+    }
     // Restored pauses keep their claim; the next reconcile fills in the board fields or releases them.
     for (const pause of restored.pausedIssues) {
       this.#paused.set(pause.issueId, {
@@ -794,6 +823,7 @@ export class Orchestrator {
       this.#claimed.add(pause.issueId);
       this.#logger.info('issue paused by the operator (restored)', { issue_id: pause.issueId, issue_identifier: pause.identifier });
     }
+    if (adoptedOrder) this.#saveRuntimeState();
   }
 
   /** Startup validation (fails startup), terminal workspace cleanup, then an immediate first tick. */
@@ -1180,6 +1210,52 @@ export class Orchestrator {
     this.requestRefresh();
     this.#notify();
     return { ok: true, changed: true, limits: limitsJson(config, override, this.#runningByRole()) };
+  }
+
+  /**
+   * Changes the repository order from the dashboard (`PUT /api/v1/settings/repositories`, see
+   * `applyRepositoryOrderUpdate`). The override applies from the next tick, which is requested at once; running agents
+   * keep running.
+   */
+  updateRepositoryOrder(body: unknown): Promise<RepositoryOrderResult> {
+    return this.#serial.run((): RepositoryOrderResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      const configured = configuredRepositoryOrder(this.#deps.workflow.current.config.tracker, this.#deps.env);
+      const result = applyRepositoryOrderUpdate(body, configured);
+      if (!result.ok) return { ok: false, reason: 'invalid', message: result.message };
+      if (sameRepositoryOrder(result.order, effectiveRepositoryOrder(configured, this.#repositoryOrder))) {
+        return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOrder) };
+      }
+      return this.#setRepositoryOrder(configured, result.order, 'dashboard');
+    });
+  }
+
+  /** Removes the dashboard order (`DELETE /api/v1/settings/repositories`): the order of `GITHUB_REPOSITORY` applies again. */
+  resetRepositoryOrder(): Promise<RepositoryOrderResult> {
+    return this.#serial.run((): RepositoryOrderResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      const configured = configuredRepositoryOrder(this.#deps.workflow.current.config.tracker, this.#deps.env);
+      if (this.#repositoryOrder === null) return { ok: true, changed: false, ...repositoryOrderJson(configured, null) };
+      return this.#setRepositoryOrder(configured, null, 'reset');
+    });
+  }
+
+  #setRepositoryOrder(configured: readonly string[], order: string[] | null, source: 'dashboard' | 'reset'): RepositoryOrderResult {
+    const previous = effectiveRepositoryOrder(configured, this.#repositoryOrder);
+    this.#repositoryOrder = order;
+    this.#saveRuntimeState();
+    const current = effectiveRepositoryOrder(configured, order);
+    const detail = { source, old: previous.join(', '), new: current.join(', '), running: this.#running.size };
+    const repos = configured.length > 0 ? configured : this.#knownRepos();
+    for (const repo of repos) this.#deps.history?.note(repo, 'repository_order_changed', { source, old: detail.old, new: detail.new });
+    this.#logger.info(
+      `repository order ${source === 'reset' ? 'reset to .env' : 'changed on the dashboard'}: ${detail.old} -> ${detail.new}`,
+      detail,
+    );
+    // The new rank applies to the next tick's dispatch.
+    this.requestRefresh();
+    this.#notify();
+    return { ok: true, changed: true, ...repositoryOrderJson(configured, order) };
   }
 
   /**
@@ -1637,6 +1713,7 @@ export class Orchestrator {
     const gate = this.#dispatchGate();
     return planDispatch({
       config: withAgentLimits(config, this.#limitOverride),
+      repositoryOrder: effectiveRepositoryOrder(configuredRepositoryOrder(config.tracker, this.#deps.env), this.#repositoryOrder),
       now,
       running: this.#slotted().map((entry) => ({ state: entry.issue.state, role: entry.role })),
       retries,
@@ -1803,6 +1880,7 @@ export class Orchestrator {
         .filter((paused) => paused.source === 'operator')
         .map((paused) => ({ issueId: paused.issueId, identifier: paused.identifier, url: paused.url, since: paused.pausedAt })),
       settings: this.#limitOverride,
+      repositoryOrder: this.#repositoryOrder,
     });
   }
 
@@ -4095,7 +4173,7 @@ export class Orchestrator {
     const now = this.#clock.monotonicMs();
     const workflow = this.#deps.workflow.current;
     const config = workflow.config;
-    const repositories = configuredRepositories(config.tracker.provider.repositories, this.#deps.env).filter(isRepositoryName);
+    const repositories = configuredRepositoryOrder(config.tracker, this.#deps.env);
     let activeSeconds = 0;
     for (const entry of this.#running.values()) activeSeconds += (now - entry.startedAtMs) / 1000;
     const gate = this.#dispatchGate();
@@ -4145,6 +4223,7 @@ export class Orchestrator {
       ],
       model_controls: this.#modelControls(plan),
       limits: limitsJson(config, this.#limitOverride, this.#runningByRole()),
+      repository_order: repositoryOrderJson(repositories, this.#repositoryOrder),
       agent_totals: {
         input_tokens: this.#totals.inputTokens,
         output_tokens: this.#totals.outputTokens,

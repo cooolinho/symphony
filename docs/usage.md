@@ -11,7 +11,7 @@ may move to `Agent review` or `In review`. In repositories without a Laravel app
 
 1. Symphony polls the board every 30 seconds (`polling.interval_ms`). Candidates are issues in `Ready`,
    `In progress` and `Agent review`. Work already in flight starts first, then new candidates by priority, then by
-   age (see [Dispatch order](#dispatch-order)).
+   age; with several repositories the repository order comes before priority (see [Dispatch order](#dispatch-order)).
 2. Symphony creates `~/symphony-workspaces/<owner>_<repo>_<nr>-<hash>` for the issue. The `after_create` hook clones
    the issue's repository there and uses `hooks/laravel-env.sh` to set up a separate `.env` with an SQLite database for
    each Laravel app. Before each run, `before_run` fetches the latest state (`git fetch`). If the clone contains a
@@ -324,6 +324,7 @@ To go back to the old behavior, remove `roles` and `checks`: then every issue ru
 | Cancel and clean up | Move the issue to `Done` |
 | Pause all new starts | Set `agent.max_concurrent_agents: 0` in the `WORKFLOW.md` (or `PUT /api/v1/settings/agents` with `0`); the slot controller on the Tasks page (`/tasks`) steps from 1 to 8. Running agents keep working. |
 | Change the number of agent slots | In the pill at the top right of the Tasks page (`/tasks`), use **−** / **+** for the total (1 to 8; a higher or lower value from the `WORKFLOW.md` or `curl` is shown as is). Column limits and the slots reserved per role are in the collapsible block *Spalten-Limits, Reservierungen und Modelle* below the head (**×** returns a column or a role to its `WORKFLOW.md` value, **Auf WORKFLOW.md zurücksetzen** removes every override). The change applies from the next tick without a restart and survives a restart; a reload of `WORKFLOW.md` does not overwrite it, and the dashboard shows the `WORKFLOW.md` value next to it. Lowering it below the running count stops no agent: nothing new starts until the count is below the limit ("3 running, limit 2: no new starts until 2 finish"). With `curl`: `PUT /api/v1/settings/agents` with `Content-Type: application/json`, see [Dashboard and API](#dashboard-and-api). The same rights as restart apply. See [Agent slots set on the dashboard](configuration.md#agent-slots-set-on-the-dashboard). |
+| Change the repository order | With several repositories, the block *Repositories* on the Tasks page (`/tasks`, shown from two repositories on) moves a repository with **↑**, **↓** or **Nach oben**; **Auf .env zurücksetzen** returns to the order of `GITHUB_REPOSITORY`. It applies from the next tick and stops no running agent. See [Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). |
 | Change the prompt or settings | Edit `WORKFLOW.md`. This applies right away to new sessions, without a restart. |
 | Restart a waiting or paused worker right away | On the issue card (or the agent page) click **Retry now** or **Resume now**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/retry` (the identifier URL-encoded, e.g. `owner%2Frepository%2312`). This is the way out of a session limit when you have topped up credits and do not want to wait for the reset. On a non-loopback address (`SYMPHONY_HOST`) it only works with `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; with `curl` through the proxy, pass `-H 'Origin: https://<domain>'`, see [Dashboard and API](#dashboard-and-api). |
 | Start an issue now, even when every slot is taken | On the first card (place 1) of the *Als Nächstes* column of the Tasks page (or on the agent page) click **Jetzt starten**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/force`. The issue starts at once in an extra slot, for one session; see [Retry now or Start now](#retry-now-or-start-now). The same rights as restart apply. |
@@ -1098,6 +1099,14 @@ Inside each group the order is priority (Priority field 1–4, others last), the
 With `agent.dispatch_order: column_first` the board column comes first: the rightmost column of
 `tracker.active_states` (e.g. `Security review`) before the ones left of it, then priority, age and identifier inside a
 column (see [`dispatch_order`](configuration.md#agent)).
+With several repositories (`GITHUB_REPOSITORY=owner/a,owner/b`) the **repository rank** comes next, before priority:
+issues of the first repository in `GITHUB_REPOSITORY` before those of the second, and so on; issues of an unknown
+repository come last. The full order inside a group is: column (only with `column_first`), repository rank, priority,
+age, identifier. The rank never moves an issue into another group: continuations and due retries still start before
+new candidates. The order can be changed on the Tasks page (block *Repositories*, ↑, ↓, *Nach oben*, *Auf .env
+zurücksetzen*) or with `PUT /api/v1/settings/repositories`; see
+[Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). With one repository
+nothing changes. `npm run dry-run` prints the repository order in use when there are several repositories.
 Free slots go down this list; an issue that waits for something else (a model hold, a column limit, open
 sub-issues, a slot reserved for another role) takes no slot, the next one gets it. A retry in its backoff holds no slot. This puts finishing work ahead
 of starting new work: while continuations run, new cards wait longer.
@@ -1287,6 +1296,8 @@ Where the data comes from and where the limits are:
 | `POST /api/v1/models/<model>/release` | resume a model family; its waiting issues retry at once as slots allow. Response `202` with `model`, `paused` and `requeued`. Errors: `400 unknown_model`, `409` (`not_paused`, `stopping`), `403` as for retry |
 | `PUT /api/v1/settings/agents` | change the agent slots (dashboard override). Requires `Content-Type: application/json` (else `415`), body at most 16 KiB (else `413`), e.g. `{ "max_concurrent_agents": 3, "max_concurrent_agents_by_state": { "Agent review": 1 }, "reserved_slots_by_role": { "reviewer": 1 } }`. Fields left out keep their value; `null` removes an override (the total, one column or one role). Total: integer `0`–`50`; per column: integer `1`–`50`, only active columns; per role: integer `0`–`50`, only configured roles. A total or reservation that leaves fewer slots than reserved is refused (a total of `0` is always allowed). Response `200` with `changed` and `limits`. Errors: `400 invalid_settings` with a message, `400 bad_request` (invalid JSON), `409 stopping`, `403` as for retry |
 | `DELETE /api/v1/settings/agents` | remove the override: `WORKFLOW.md` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` with `changed` and `limits`; `403` as for retry |
+| `PUT /api/v1/settings/repositories` | change the repository order (dashboard override), e.g. `{ "order": ["owner/b", "owner/a"] }`: every configured repository exactly once, best first (case ignored). Requires `Content-Type: application/json` (else `415`), body at most 16 KiB (else `413`). Response `200` with `changed` (`false` when the order is the one in force), `source`, `repositories` and `requested_at`. Errors: `400 invalid_settings` (unknown, duplicate or missing repository, another field, fewer than two configured repositories), `400 bad_request` (invalid JSON), `409 stopping`, `403` as for retry |
+| `DELETE /api/v1/settings/repositories` | remove the override: the order of `GITHUB_REPOSITORY` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` as for `PUT`; `403` as for retry |
 | `POST /api/v1/<identifier>/force` | start an issue in *Up next*, *Waiting* or *Paused* now, in an extra slot beyond the limits, for one session. Response `202` with `started`, `issue_identifier`, `previous` and `slots` (`running`, `forced`, `limit`). Errors: `404`, `409` (`running`, `blocked`, `not_eligible`, `model_held`, `invalid_workflow`, `stopping`), `502 tracker_error`, `403` as for retry; see [Retry now or Start now](#retry-now-or-start-now) |
 | `POST /api/v1/<identifier>/retry` | restart a waiting (retry queue, including session limit) or paused worker right away. Response `202` with `queued`, `issue_identifier` and `previous` (`retrying` or `paused`). Errors: `404` (issue unknown), `409` (`running`: currently running; `not_waiting`: not waiting for anything; `stopping`: Symphony is shutting down), `403` (`control_disabled` on a non-loopback address without `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; `forbidden_origin` for cross-origin requests and, on a non-loopback address, also without an `Origin` header) |
 
@@ -1314,6 +1325,11 @@ no limit of its own, only the total applies), per configured role `reserved_slot
 lead to but that never gets a slot under the reservations, e.g. the test engineer with 2 slots reserved for the developer
 and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
+`repository_order` is the repository rank of the [dispatch order](#dispatch-order):
+`{ source, repositories: [{ name, rank }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or `dashboard` (set on
+the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. Without configured repositories the list is
+empty; the Tasks page shows the block from two repositories on.
+
 ```bash
 curl -s http://127.0.0.1:4000/api/v1/state
 curl -s http://127.0.0.1:4000/api/v1/owner%2Frepository%2312   # / as %2F, # as %23
@@ -1324,6 +1340,8 @@ curl -s -X POST http://127.0.0.1:4000/api/v1/owner%2Frepository%2312/pause
 curl -s -X POST http://127.0.0.1:4000/api/v1/models/fable/hold
 curl -s -X PUT -H 'Content-Type: application/json' -d '{"max_concurrent_agents": 3}' http://127.0.0.1:4000/api/v1/settings/agents
 curl -s -X DELETE -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/agents
+curl -s -X PUT -H 'Content-Type: application/json' -d '{"order": ["owner/b", "owner/a"]}' http://127.0.0.1:4000/api/v1/settings/repositories
+curl -s -X DELETE -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/repositories
 ```
 
 The restart endpoint and the **Retry now** and **Resume now** buttons always work as long as the server listens on a
@@ -1406,6 +1424,7 @@ ts=2026-10-04T09:17:00.000Z event=model_usage repo=owner/repository issue=owner/
 | `stage_skipped` | A stage was passed without a session ([skipping stages](configuration.md#skipping-stages-without-a-session)): `issue`, `title`, `role`, `from` and `to` (the columns) and `reason`. The issue's timeline has the same event with the comment URL. |
 | `transition_recovered` | An [interrupted transition](results.md#interrupted-transitions) was completed without a session: `issue`, `title`, `role`, `from` and `to` (the columns) and `comment_url` (the result it completes). |
 | `workspace_removed` | The workspace of an issue in `Done` was deleted. |
+| `repository_order_changed` | The repository order of the [dispatch order](#dispatch-order) was changed on the Tasks page or reset to `.env` (`source` = `dashboard` or `reset`, `old`, `new`). |
 
 The **statistics page** (`/stats`, button *Logs* in the dashboard) evaluates these files. At the top is a global
 filter: **period** (today, yesterday, last 7/14/30/90 days, this/last month, all or a custom date range),
@@ -1485,7 +1504,10 @@ built-in default of $5 / $25 applies to all models. Claude Code's own estimate i
 
 - **One board for several repositories:** List them all in the `.env`, e.g.
   `GITHUB_REPOSITORY=owner/repository1,owner/repository2`. Each issue is worked on in a clone of its
-  own repository. The hook uses `$SYMPHONY_ISSUE_REPOSITORY` for this.
+  own repository. The hook uses `$SYMPHONY_ISSUE_REPOSITORY` for this. The order of the list is the repository rank:
+  issues of `repository1` get free slots before those of `repository2` (after the column with `column_first`, before
+  priority and age). Change it without a restart in the block *Repositories* on the Tasks page; see
+  [Dispatch order](#dispatch-order).
 - **One board per repository:** Create a separate env file per board and start one instance per board with its own
   port:
 

@@ -155,6 +155,7 @@ agent:
   # Which issues get free slots first. priority: priority, then the oldest issue. column_first: the rightmost
   # column of tracker.active_states first (Security review, Agent review, ... before Ready), then priority and age inside
   # a column, so issues close to done finish before new ones start. Column limits and reservations stay as they are.
+  # With several repositories in GITHUB_REPOSITORY their order ranks next (before priority); change it on /tasks.
   dispatch_order: ${SYMPHONY_DISPATCH_ORDER:-priority}
 
 claude:

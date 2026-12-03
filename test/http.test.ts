@@ -229,6 +229,7 @@ describe('http extension', () => {
       'model_holds',
       'model_controls',
       'limits',
+      'repository_order',
       'agent_totals',
       'rate_limits',
       'health',
@@ -1319,6 +1320,114 @@ describe('agent settings routes', () => {
       await Promise.all([local.close(), remote.close(), proxied.close()]);
     }
   });
+
+describe('repository order routes (#675)', () => {
+  const route = '/api/v1/settings/repositories';
+  const json = { 'content-type': 'application/json' };
+  const setup = () =>
+    new Orchestrator({
+      workflow: new StaticWorkflow(
+        makeWorkflow(baseFront(tempDir(), { tracker: { kind: 'github_project', provider: { owner: 'owner', project_number: 1, token: 't', repositories: '$GITHUB_REPOSITORY' } } })),
+      ),
+      runner: new FakeRunner(),
+      logger: Logger.silent(),
+      env: { GITHUB_REPOSITORY: 'owner/a,owner/b,owner/c' },
+      logDir: null,
+      timers: new ManualTimers(),
+      createAdapter: () => new FakeTracker(),
+    });
+
+  it('changes and resets the order and reports it in the state', async () => {
+    const orchestrator = setup();
+    const server = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator, logger: Logger.silent() });
+    try {
+      const before = JSON.parse((await request(server.port, 'GET', '/api/v1/state')).body).repository_order;
+      assert.deepEqual(before, { source: 'env', repositories: [{ name: 'owner/a', rank: 1 }, { name: 'owner/b', rank: 2 }, { name: 'owner/c', rank: 3 }] });
+
+      const put = await request(server.port, 'PUT', route, json, JSON.stringify({ order: ['owner/c', 'owner/a', 'owner/b'] }));
+      assert.equal(put.status, 200);
+      const body = JSON.parse(put.body);
+      assert.deepEqual(Object.keys(body), ['changed', 'source', 'repositories', 'requested_at']);
+      assert.equal(body.changed, true);
+      assert.equal(body.source, 'dashboard');
+      assert.deepEqual(body.repositories.map((entry: { name: string }) => entry.name), ['owner/c', 'owner/a', 'owner/b']);
+      const state = JSON.parse((await request(server.port, 'GET', '/api/v1/state')).body).repository_order;
+      assert.equal(state.source, 'dashboard');
+      assert.deepEqual(state.repositories[0], { name: 'owner/c', rank: 1 });
+
+      const same = await request(server.port, 'PUT', route, json, JSON.stringify({ order: ['owner/c', 'owner/a', 'owner/b'] }));
+      assert.equal(same.status, 200);
+      assert.equal(JSON.parse(same.body).changed, false);
+
+      const reset = await request(server.port, 'DELETE', route, json);
+      assert.equal(reset.status, 200);
+      assert.equal(JSON.parse(reset.body).source, 'env');
+      assert.equal(JSON.parse((await request(server.port, 'DELETE', route, json)).body).changed, false);
+      assert.equal((await request(server.port, 'POST', route, json, '{}')).status, 405);
+      assert.equal((await request(server.port, 'GET', route)).status, 405);
+    } finally {
+      await orchestrator.shutdown(1_000);
+      await server.close();
+    }
+  });
+
+  it('answers 400 invalid_settings for an unknown, a duplicate or a missing repository and 415 without JSON', async () => {
+    const orchestrator = setup();
+    const server = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator, logger: Logger.silent() });
+    const expect = async (body: unknown, pattern: RegExp) => {
+      const res = await request(server.port, 'PUT', route, json, JSON.stringify(body));
+      assert.equal(res.status, 400, JSON.stringify(body));
+      const error = JSON.parse(res.body).error;
+      assert.equal(error.code, 'invalid_settings');
+      assert.match(error.message, pattern);
+    };
+    try {
+      await expect({ order: ['owner/a', 'owner/b', 'owner/x'] }, /owner\/x is not a configured repository/);
+      await expect({ order: ['owner/a', 'owner/b', 'owner/b'] }, /owner\/b is listed twice/);
+      await expect({ order: ['owner/a', 'owner/b'] }, /order misses owner\/c/);
+      await expect({ sort: [] }, /unknown field sort/);
+      assert.equal((await request(server.port, 'PUT', route, { 'content-type': 'text/plain' }, '{"order":[]}')).status, 415);
+      assert.equal((await request(server.port, 'DELETE', route)).status, 415);
+      assert.equal(orchestrator.snapshot().repository_order.source, 'env', 'nothing changed');
+    } finally {
+      await orchestrator.shutdown(1_000);
+      await server.close();
+    }
+  });
+
+  it('uses the shared control guard and answers 409 while stopping', async () => {
+    const orchestrator = setup();
+    const local = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator, logger: Logger.silent() });
+    const remote = await startHttpServer({ host: '0.0.0.0', port: 0, orchestrator, logger: Logger.silent() });
+    const proxied = await startHttpServer({ host: '0.0.0.0', port: 0, orchestrator, logger: Logger.silent(), allowRemoteControl: true });
+    const put = JSON.stringify({ order: ['owner/b', 'owner/a', 'owner/c'] });
+    try {
+      for (const method of ['PUT', 'DELETE']) {
+        const body = method === 'PUT' ? put : undefined;
+        const foreign = await request(local.port, method, route, { ...json, origin: 'https://evil.example' }, body);
+        assert.equal(foreign.status, 403, method);
+        assert.equal(JSON.parse(foreign.body).error.code, 'forbidden_origin');
+        const disabled = await request(remote.port, method, route, { ...json, origin: `http://127.0.0.1:${remote.port}` }, body);
+        assert.equal(disabled.status, 403, method);
+        assert.equal(JSON.parse(disabled.body).error.code, 'control_disabled');
+        // Remote bind with control allowed: without a matching Origin the route answers 403 forbidden_origin.
+        const missing = await request(proxied.port, method, route, json, body);
+        assert.equal(missing.status, 403, method);
+        assert.equal(JSON.parse(missing.body).error.code, 'forbidden_origin');
+      }
+      assert.equal(orchestrator.snapshot().repository_order.source, 'env');
+      const allowed = await request(proxied.port, 'PUT', route, { ...json, host: 'symphony.example', origin: 'https://symphony.example' }, put);
+      assert.equal(allowed.status, 200);
+      assert.equal(orchestrator.snapshot().repository_order.source, 'dashboard');
+      await orchestrator.shutdown(1_000);
+      const stopping = await request(local.port, 'PUT', route, json, put);
+      assert.equal(stopping.status, 409);
+      assert.equal(JSON.parse(stopping.body).error.code, 'stopping');
+    } finally {
+      await Promise.all([local.close(), remote.close(), proxied.close()]);
+    }
+  });
+});
 });
 
 describe('system route', () => {

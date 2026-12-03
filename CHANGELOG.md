@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- Reihenfolge der Repositories festlegen: Auf `/tasks` zeigt der Block „Repositories“ (ab zwei Repositories) den Rang jedes Repositorys mit ↑, ↓, „Nach oben“ und „Auf .env zurücksetzen“; die API hat `PUT`/`DELETE /api/v1/settings/repositories`, `GET /api/v1/state` liefert `repository_order`. Die Reihenfolge übersteht einen Neustart (`repository_order` in der Runtime-State-Datei) und eine Änderung von `GITHUB_REPOSITORY`; jede Änderung schreibt `repository_order_changed` ins Repository-Log. Unter „Als Nächstes“ steht, wonach sortiert wird (#675)
+
+### Changed
+- Dispatch-Reihenfolge mit mehreren Repositories: Die Reihenfolge in `GITHUB_REPOSITORY` ist ein Rang nach der Spalte (nur `column_first`) und vor Priorität und Alter; Issues des ersten Repositorys bekommen freie Slots zuerst. Fortsetzungen und fällige Retries bleiben vor neuen Issues; mit einem Repository ändert sich nichts (#675)
+
 ## [1.10.1] - 2026-12-03
 
 ### Changed
