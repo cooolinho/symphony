@@ -209,6 +209,22 @@ describe('scripts/handover.sh', () => {
     assert.equal(fs.existsSync(f.worktree), false);
   });
 
+  it('pull applies .env.host over the .env of the server, values as written', () => {
+    const f = fixture();
+    // No newline after the last line; a name the script sets itself (COMPOSE_PROJECT_NAME) stays the script's.
+    write(path.join(f.repo, '.env.host'), "# this machine\n\nGITHUB_PROJECT_NUMBER=99\nCOMPOSE_PROJECT_NAME=other\nBRAIN_PORT=3100\nHASH='a$b'\nSYMPHONY_CPUS=6");
+    const result = run(f, ['pull', '--yes']);
+    assert.equal(result.status, 0, result.out);
+    const lines = fs.readFileSync(path.join(f.worktree, '.env'), 'utf8').split('\n');
+    const values = (key: string) => lines.filter((line) => line.startsWith(`${key}=`));
+    assert.deepEqual(values('GITHUB_PROJECT_NUMBER'), ['GITHUB_PROJECT_NUMBER=99']);
+    assert.deepEqual(values('SYMPHONY_CPUS'), ['SYMPHONY_CPUS=6']);
+    assert.deepEqual(values('HASH'), ["HASH='a$b'"]);
+    assert.deepEqual(values('COMPOSE_PROJECT_NAME'), ['COMPOSE_PROJECT_NAME=symphony']);
+    assert.deepEqual(values('SYMPHONY_BRAIN_OBSIDIAN_URL'), ['SYMPHONY_BRAIN_OBSIDIAN_URL=http://127.0.0.1:3100']);
+    assert.equal(fs.readFileSync(path.join(f.root, 'server-compose/.env'), 'utf8'), SERVER_ENV, "the server's .env is untouched");
+  });
+
   it('pull writes SYMPHONY_HANDOVER_CI_SUBNET into the local .env as SYMPHONY_CI_SUBNET', () => {
     const f = fixture();
     const result = run(f, ['pull', '--yes'], { SYMPHONY_HANDOVER_CI_SUBNET: '10.250.0.0/24' });

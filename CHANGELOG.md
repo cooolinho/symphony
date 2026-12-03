@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- `scripts/handover.sh`: Einstellungen dieser Maschine in `.env.host` überstehen jedes `pull` (Zeilen ersetzen die der Server-`.env`)
+
 ### Fixed
 - `scripts/handover.sh`: tar-Streams laufen mit `--log-driver none`, damit sie nicht zusätzlich im Container-Log landen und die Platte füllen
 

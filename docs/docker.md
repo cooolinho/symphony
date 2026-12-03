@@ -418,6 +418,22 @@ local values there:
 - `SYMPHONY_BRAIN_OBSIDIAN_URL=http://127.0.0.1:<BRAIN_PORT>`
 - `UID`/`GID`
 
+**Settings of this machine** belong in `.env.host` next to the repository's `.env` (ignored by git). Since every pull
+fetches the server's `.env` anew, edits in the worktree's `.env` are lost with the next one. Each `NAME=VALUE` line of
+`.env.host` replaces that name in the fetched `.env`, with the value as written; the names in the list above are still
+set by the script, which keeps `brain` in `COMPOSE_PROFILES` and takes `BRAIN_PORT` from `.env.host`. `push` copies no
+`.env`, so the server never sees these values. Typical use are the [resource limits](#resource-limits) of a stronger or
+weaker machine:
+
+```bash
+SYMPHONY_CPUS=6
+SYMPHONY_MEM_LIMIT=12g
+SYMPHONY_MAX_CONCURRENT_AGENTS=5
+```
+
+Agent slots set on the dashboard take precedence over `SYMPHONY_MAX_CONCURRENT_AGENTS`. They are part of the runtime
+state, which a handover takes to the other side.
+
 The previous `.env` is kept as `.env.bak`. It also fetches the server's `secrets/ssh_key` (and `.pub`), since only the
 key GitHub knows for the server's repositories can clone them; a different local key is kept as `ssh_key.bak`. Then it
 builds the image. Then it does the
