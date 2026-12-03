@@ -79,6 +79,13 @@ const SERVER_ENV = [
   '',
 ].join('\n');
 
+/** The json-file log driver would write a streamed tar into the container's log as well and can fill the disk. */
+function assertTarStreamsUnlogged(calls: string[]): void {
+  const streams = calls.filter((call) => /docker run .*--entrypoint tar .* czf - /.test(call));
+  assert.ok(streams.length > 0, 'no tar stream found');
+  for (const call of streams) assert.match(call, /--log-driver none/);
+}
+
 const HEAD_A = 'a'.repeat(40);
 const HEAD_B = 'b'.repeat(40);
 
@@ -202,6 +209,22 @@ describe('scripts/handover.sh', () => {
     assert.equal(fs.existsSync(f.worktree), false);
   });
 
+  it('pull applies .env.host over the .env of the server, values as written', () => {
+    const f = fixture();
+    // No newline after the last line; a name the script sets itself (COMPOSE_PROJECT_NAME) stays the script's.
+    write(path.join(f.repo, '.env.host'), "# this machine\n\nGITHUB_PROJECT_NUMBER=99\nCOMPOSE_PROJECT_NAME=other\nBRAIN_PORT=3100\nHASH='a$b'\nSYMPHONY_CPUS=6");
+    const result = run(f, ['pull', '--yes']);
+    assert.equal(result.status, 0, result.out);
+    const lines = fs.readFileSync(path.join(f.worktree, '.env'), 'utf8').split('\n');
+    const values = (key: string) => lines.filter((line) => line.startsWith(`${key}=`));
+    assert.deepEqual(values('GITHUB_PROJECT_NUMBER'), ['GITHUB_PROJECT_NUMBER=99']);
+    assert.deepEqual(values('SYMPHONY_CPUS'), ['SYMPHONY_CPUS=6']);
+    assert.deepEqual(values('HASH'), ["HASH='a$b'"]);
+    assert.deepEqual(values('COMPOSE_PROJECT_NAME'), ['COMPOSE_PROJECT_NAME=symphony']);
+    assert.deepEqual(values('SYMPHONY_BRAIN_OBSIDIAN_URL'), ['SYMPHONY_BRAIN_OBSIDIAN_URL=http://127.0.0.1:3100']);
+    assert.equal(fs.readFileSync(path.join(f.root, 'server-compose/.env'), 'utf8'), SERVER_ENV, "the server's .env is untouched");
+  });
+
   it('pull writes SYMPHONY_HANDOVER_CI_SUBNET into the local .env as SYMPHONY_CI_SUBNET', () => {
     const f = fixture();
     const result = run(f, ['pull', '--yes'], { SYMPHONY_HANDOVER_CI_SUBNET: '10.250.0.0/24' });
@@ -253,7 +276,7 @@ describe('scripts/handover.sh', () => {
       /^local docker compose -p symphony -f docker-compose\.local\.yml build/,
       REMOTE_STOP,
       /^local docker compose .* create --force-recreate --remove-orphans/,
-      /^local docker run --rm --user 0 -v symphony_brain:\/data:ro --entrypoint tar symphony:local czf/,
+      /^local docker run --rm --log-driver none --user 0 -v symphony_brain:\/data:ro --entrypoint tar symphony:local czf/,
       /^local docker run --rm -i --user 0 -v symphony_brain:\/data /,
       /^local docker run --rm -i --user 0 -v symphony_obsidian-config:\/data /,
       /^local docker run --rm -i --user 0 -v symphony_state:\/home\/symphony\/\.local\/state\/symphony -v .*merge-history\.ts:\/merge\/merge-history\.ts:ro/,
@@ -267,6 +290,7 @@ describe('scripts/handover.sh', () => {
       assert.equal(fs.readdirSync(f.backups).filter((name) => new RegExp(`^\\d{8}-\\d{6}-${kind}\\.tgz$`).test(name)).length, 1, kind);
     }
     assert.match(result.out, /Dashboard: http:\/\/127\.0\.0\.1:4000\//);
+    assertTarStreamsUnlogged(result.calls);
   });
 
   it('pull refuses to drop vault commits the server lacks, unless --force', () => {
@@ -311,7 +335,7 @@ describe('scripts/handover.sh', () => {
     inOrder(
       result.calls,
       /^local docker compose -p symphony -f docker-compose\.local\.yml stop/,
-      /^ssh docker run --rm --user 0 .*-v symphony_brain:\/backup\/brain:ro.* > ~\/symphony-handover-backup-/,
+      /^ssh docker run --rm --log-driver none --user 0 .*-v symphony_brain:\/backup\/brain:ro.* > ~\/symphony-handover-backup-/,
       /^ssh docker run --rm -i --user 0 -v symphony_brain:\/data /,
       /^ssh cat > ~\/\.symphony-handover-merge\.ts/,
       /^ssh docker run --rm -i --user 0 -v symphony_state:\/home\/symphony\/\.local\/state\/symphony -v \$HOME\/\.symphony-handover-merge\.ts/,
@@ -322,6 +346,7 @@ describe('scripts/handover.sh', () => {
     assert.equal(fs.existsSync(path.join(f.remoteHome, '.symphony-handover')), false);
     assert.equal(fs.existsSync(path.join(f.remoteHome, '.symphony-handover-merge.ts')), false);
     assert.equal(result.calls.some((call) => /compose .* up -d/.test(call)), false, 'the local stack stays stopped');
+    assertTarStreamsUnlogged(result.calls);
   });
 
   it('push refuses to drop vault commits made on the server after the pull', () => {

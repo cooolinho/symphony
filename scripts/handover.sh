@@ -13,6 +13,8 @@
 #   SYMPHONY_HANDOVER_BACKUPS local backup directory            (default ~/symphony-handover-backups)
 #   SYMPHONY_HANDOVER_CI_SUBNET subnet of the local "ci" network (default: the server's SYMPHONY_CI_SUBNET or
 #                             172.31.250.0/24, or the first free 10.250.N.0/24 when that overlaps a Docker network here)
+# A .env.host next to the repo root holds settings of this machine (e.g. resource limits): pull applies each NAME=VALUE
+# over the server's .env.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,6 +53,16 @@ env_set() {
   mv "$tmp" "$file"
 }
 
+# Sets every NAME of env file $1 in env file $2, each value as written (quotes kept, Compose reads the result).
+env_overlay() {
+  local source="$1" file="$2" line
+  [[ -f "$source" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]] || continue
+    env_set "$file" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+  done <"$source"
+}
+
 setting() {
   local value="${!1:-}"
   [[ -n "$value" ]] || value="$(env_value "$REPO_ROOT/.env" "$1")"
@@ -58,7 +70,7 @@ setting() {
 }
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 command=
@@ -102,6 +114,7 @@ STATE_PATH=/home/symphony/.local/state/symphony
 WATCHDOG_PATH=/home/symphony/.local/state/symphony-watchdog
 OBSIDIAN_PATH=/config
 LOCAL_IMAGE=symphony:local
+HOST_ENV="$REPO_ROOT/.env.host"
 MARKER='.symphony-handover'
 REMOTE_MERGE='.symphony-handover-merge.ts'
 
@@ -325,6 +338,9 @@ resolve_dir() {
   [[ "$DIR" = /* ]] || DIR="$REPO_ROOT/$DIR"
 }
 
+# A docker run that streams a tar to stdout needs --log-driver none: the default json-file driver also writes the whole
+# stream, escaped and so several times its size, into the container's log and can fill the disk.
+
 # --- commands -------------------------------------------------------------------------------------------------------
 
 cmd_status() {
@@ -393,6 +409,7 @@ cmd_pull() {
   printf 'Local:        %s at %s, Compose project %s\n' "$DIR" "$tag" "$PROJECT"
   printf 'Transfer:     brain vault (HEAD %s), Obsidian settings%s; logs merged (state, watchdog-state)\n' \
     "${remote_head:0:12}" "$([[ -n "${remote_volume[obsidian-config]:-}" ]] || printf ' (none on the server)')"
+  [[ ! -f "$HOST_ENV" ]] || printf 'Host env:     %s, applied over the server .env\n' "$HOST_ENV"
   if $backup; then printf 'Backup:       %s/%s-<volume>.tgz of the local volumes\n' "$BACKUPS" "$stamp"; else printf 'Backup:       none (--no-backup)\n'; fi
   note "Agents running on the server are stopped (docker stop waits up to 120 s); unpushed work stays in its workspaces volume."
 
@@ -442,6 +459,8 @@ cmd_pull() {
   ssh_remote "cat '$remote_workdir/.env'" >"$env_tmp" || { rm -f "$env_tmp"; die "cannot read $remote_workdir/.env on $REMOTE"; }
   [[ ! -f "$DIR/.env" ]] || cp -p "$DIR/.env" "$DIR/.env.bak"
   mv "$env_tmp" "$DIR/.env"
+  # Before the lines below, which read from the result and set what a handover needs.
+  env_overlay "$HOST_ENV" "$DIR/.env"
   local profiles brain_port
   profiles="$(env_value "$DIR/.env" COMPOSE_PROFILES)"
   [[ ",$profiles," == *,brain,* ]] || profiles="${profiles:+$profiles,}brain"
@@ -480,13 +499,13 @@ cmd_pull() {
     for kind in brain obsidian-config state watchdog-state; do
       local_volume_exists "$kind" || continue
       note "Backing up $(local_volume "$kind") to $BACKUPS/$stamp-$kind.tgz ..."
-      docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . >"$BACKUPS/$stamp-$kind.tgz"
+      docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . >"$BACKUPS/$stamp-$kind.tgz"
     done
   fi
   for kind in brain obsidian-config; do
     [[ -n "${remote_volume[$kind]:-}" ]] || continue
     note "Copying $kind ..."
-    ssh_remote "docker run --rm --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
+    ssh_remote "docker run --rm --log-driver none --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
       | docker run --rm -i --user 0 -v "$(local_volume "$kind"):/data" --entrypoint sh "$LOCAL_IMAGE" -c "$(replace_snippet "$owner")" \
       || die "copying $kind failed$hint"
   done
@@ -494,7 +513,7 @@ cmd_pull() {
   for kind in state watchdog-state; do
     [[ -n "${remote_volume[$kind]:-}" ]] || continue
     note "Merging the server's $kind into the local one ..."
-    ssh_remote "docker run --rm --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
+    ssh_remote "docker run --rm --log-driver none --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
       | docker run --rm -i --user 0 -v "$(local_volume "$kind"):${dest[$kind]}" -v "$REPO_ROOT/scripts/merge-history.ts:/merge/merge-history.ts:ro" \
         --entrypoint sh "$LOCAL_IMAGE" -c "$(merge_snippet "${dest[$kind]}" "$owner")" \
       || die "merging $kind failed$hint"
@@ -576,12 +595,12 @@ cmd_push() {
   if $backup; then
     for kind in "${!remote_volume[@]}"; do mounts+=("-v ${remote_volume[$kind]}:/backup/$kind:ro"); done
     note "Backing up the server volumes to ~/symphony-handover-backup-$stamp.tgz ..."
-    ssh_remote "docker run --rm --user 0 ${mounts[*]} --entrypoint tar $remote_image czf - -C /backup . > ~/symphony-handover-backup-$stamp.tgz"
+    ssh_remote "docker run --rm --log-driver none --user 0 ${mounts[*]} --entrypoint tar $remote_image czf - -C /backup . > ~/symphony-handover-backup-$stamp.tgz"
   fi
   for kind in brain obsidian-config; do
     if [[ -z "${remote_volume[$kind]:-}" ]] || ! local_volume_exists "$kind"; then continue; fi
     note "Copying $kind ..."
-    docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
+    docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
       | ssh_remote "docker run --rm -i --user 0 -v ${remote_volume[$kind]}:/data --entrypoint sh $remote_image -c '$(replace_snippet "$remote_owner")'" \
       || die "copying $kind failed$hint"
   done
@@ -591,7 +610,7 @@ cmd_push() {
   for kind in state watchdog-state; do
     if [[ -z "${remote_volume[$kind]:-}" ]] || ! local_volume_exists "$kind"; then continue; fi
     note "Merging the local $kind into the server's ..."
-    docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
+    docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
       | ssh_remote "docker run --rm -i --user 0 -v ${remote_volume[$kind]}:${dest[$kind]} -v \$HOME/$REMOTE_MERGE:/merge/merge-history.ts:ro --entrypoint sh $remote_image -c '$(merge_snippet "${dest[$kind]}" "$remote_owner")'" \
       || die "merging $kind failed$hint"
   done
