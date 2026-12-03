@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/handover.sh`: tar-Streams laufen mit `--log-driver none`, damit sie nicht zusätzlich im Container-Log landen und die Platte füllen
+
 ## [1.10.1] - 2026-12-03
 
 ### Changed

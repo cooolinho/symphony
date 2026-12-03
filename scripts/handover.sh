@@ -325,6 +325,9 @@ resolve_dir() {
   [[ "$DIR" = /* ]] || DIR="$REPO_ROOT/$DIR"
 }
 
+# A docker run that streams a tar to stdout needs --log-driver none: the default json-file driver also writes the whole
+# stream, escaped and so several times its size, into the container's log and can fill the disk.
+
 # --- commands -------------------------------------------------------------------------------------------------------
 
 cmd_status() {
@@ -480,13 +483,13 @@ cmd_pull() {
     for kind in brain obsidian-config state watchdog-state; do
       local_volume_exists "$kind" || continue
       note "Backing up $(local_volume "$kind") to $BACKUPS/$stamp-$kind.tgz ..."
-      docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . >"$BACKUPS/$stamp-$kind.tgz"
+      docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . >"$BACKUPS/$stamp-$kind.tgz"
     done
   fi
   for kind in brain obsidian-config; do
     [[ -n "${remote_volume[$kind]:-}" ]] || continue
     note "Copying $kind ..."
-    ssh_remote "docker run --rm --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
+    ssh_remote "docker run --rm --log-driver none --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
       | docker run --rm -i --user 0 -v "$(local_volume "$kind"):/data" --entrypoint sh "$LOCAL_IMAGE" -c "$(replace_snippet "$owner")" \
       || die "copying $kind failed$hint"
   done
@@ -494,7 +497,7 @@ cmd_pull() {
   for kind in state watchdog-state; do
     [[ -n "${remote_volume[$kind]:-}" ]] || continue
     note "Merging the server's $kind into the local one ..."
-    ssh_remote "docker run --rm --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
+    ssh_remote "docker run --rm --log-driver none --user 0 -v ${remote_volume[$kind]}:/data:ro --entrypoint tar $remote_image czf - -C /data ." \
       | docker run --rm -i --user 0 -v "$(local_volume "$kind"):${dest[$kind]}" -v "$REPO_ROOT/scripts/merge-history.ts:/merge/merge-history.ts:ro" \
         --entrypoint sh "$LOCAL_IMAGE" -c "$(merge_snippet "${dest[$kind]}" "$owner")" \
       || die "merging $kind failed$hint"
@@ -576,12 +579,12 @@ cmd_push() {
   if $backup; then
     for kind in "${!remote_volume[@]}"; do mounts+=("-v ${remote_volume[$kind]}:/backup/$kind:ro"); done
     note "Backing up the server volumes to ~/symphony-handover-backup-$stamp.tgz ..."
-    ssh_remote "docker run --rm --user 0 ${mounts[*]} --entrypoint tar $remote_image czf - -C /backup . > ~/symphony-handover-backup-$stamp.tgz"
+    ssh_remote "docker run --rm --log-driver none --user 0 ${mounts[*]} --entrypoint tar $remote_image czf - -C /backup . > ~/symphony-handover-backup-$stamp.tgz"
   fi
   for kind in brain obsidian-config; do
     if [[ -z "${remote_volume[$kind]:-}" ]] || ! local_volume_exists "$kind"; then continue; fi
     note "Copying $kind ..."
-    docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
+    docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
       | ssh_remote "docker run --rm -i --user 0 -v ${remote_volume[$kind]}:/data --entrypoint sh $remote_image -c '$(replace_snippet "$remote_owner")'" \
       || die "copying $kind failed$hint"
   done
@@ -591,7 +594,7 @@ cmd_push() {
   for kind in state watchdog-state; do
     if [[ -z "${remote_volume[$kind]:-}" ]] || ! local_volume_exists "$kind"; then continue; fi
     note "Merging the local $kind into the server's ..."
-    docker run --rm --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
+    docker run --rm --log-driver none --user 0 -v "$(local_volume "$kind"):/data:ro" --entrypoint tar "$LOCAL_IMAGE" czf - -C /data . \
       | ssh_remote "docker run --rm -i --user 0 -v ${remote_volume[$kind]}:${dest[$kind]} -v \$HOME/$REMOTE_MERGE:/merge/merge-history.ts:ro --entrypoint sh $remote_image -c '$(merge_snippet "${dest[$kind]}" "$remote_owner")'" \
       || die "merging $kind failed$hint"
   done
