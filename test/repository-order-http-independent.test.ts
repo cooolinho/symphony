@@ -158,7 +158,8 @@ describe('repository order routes (#675, independent)', () => {
       assert.equal(broken.status, 400);
       assert.equal(JSON.parse(broken.body).error.code, 'bad_request');
       const body = JSON.stringify({ order: ['owner/b', 'owner/a'] });
-      for (const headers of [{ 'content-type': 'text/plain' }, { 'content-type': 'application/x-www-form-urlencoded' }, {}]) {
+      const wrongTypes: Array<Record<string, string>> = [{ 'content-type': 'text/plain' }, { 'content-type': 'application/x-www-form-urlencoded' }, {}];
+      for (const headers of wrongTypes) {
         const res = await request(server.port, 'PUT', route, headers, body);
         assert.equal(res.status, 415, JSON.stringify(headers));
         assert.equal(JSON.parse(res.body).error.code, 'unsupported_media_type');
