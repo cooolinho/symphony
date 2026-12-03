@@ -319,13 +319,13 @@ multiply, and no planned pattern nests; the SDK docs advise limits over instruct
 value (e.g. `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"`). `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` keeps its default.
 
 **Forks are denied.** A fork subagent inherits the whole context and the role's tools, so it bypasses the
-`Agent(symphony:*)` denies. From SDK 0.3.302 forks are on by default, and Symphony pins 0.3.318 (Claude Code 2.1.318, E4-5), where they are on. Every
+`Agent(symphony:*)` denies. From SDK 0.3.302 forks are on by default, and Symphony pins 0.3.335 (Claude Code 2.1.335, #668), where they are on. Every
 session therefore carries the rule `Agent(fork)` in `disallowedTools` (read-only or not, with or without denied agents)
 and starts with `CLAUDE_CODE_FORK_SUBAGENT=0`. `claude.env` can override the variable; the deny rule stays.
 
-**Claude Code 2.1.318 (E4-5).** Symphony pins `@anthropic-ai/claude-agent-sdk` **0.3.318** exactly (no `^`), which bundles
-Claude Code 2.1.318; `session_configured.claude_code_version` reports it (verified: `system/init` of the bundled binary
-says `2.1.318`). `npm run check` typechecks and the tests pass unchanged (no new message shapes, no new fixtures).
+**Claude Code 2.1.335 (#668, before: 2.1.318, E4-5).** Symphony pins `@anthropic-ai/claude-agent-sdk` **0.3.335** exactly (no `^`), which bundles
+Claude Code 2.1.335; `session_configured.claude_code_version` reports it (verified: `claudeCodeVersion` in the package and `--version` of the bundled binary
+say `2.1.335`, checked by `test/sdk-pin.test.ts`). The `SDKMessage` union of `sdk.d.ts` is identical to 0.3.318; new are only the hook events `Interrupt` and `PreSkillShellCommand` (Symphony registers `SubagentStart` and `PreToolUse` only), `archiveSession`, `Options.mcpServersDelivery` and an optional `isSynthetic` on user messages. `keep_alive` messages (2.1.333) are filtered by the SDK itself. So there are no new message shapes and no new fixtures. `npm run check` typechecks and the existing tests pass unchanged.
 The live checks below were **not run** by the developer session: the workspace has no login (`Not logged in · Please run
 /login`, the token variables are stripped from the session environment). They are pending for the merging maintainer.
 Run each in a temp git repo with the flags and environment Symphony uses (`CLAUDE_CODE_FORK_SUBAGENT=0` plus
@@ -343,6 +343,30 @@ issue-command session, e.g. a skill). Record the session ids here.
   assistant messages carry the haiku model and no effort error. _pending_
 - 2.1.311, `SubagentStop` no longer fires twice a minute: `--settings` with a `SubagentStop` hook appending to a file; it
   must fire once per subagent, not every ~30 s. _pending_
+
+Claude Code changelog 2.1.319–2.1.335, read for what touches Symphony (anchors in the upstream
+[CHANGELOG.md](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md); the entries not listed here do not touch Symphony):
+
+- [2.1.321](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21321): `fable` resolves to Claude Fable 5.2 (`claude-fable-5-2`); only saved `/model` picks of interactive users move, explicit ids such as `claude-fable-5-1` stay.
+- [2.1.323](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21323): the Fable limit message in `-p`, SDK, IDE and cloud sessions says when the limit resets and how to continue. `rate-limit.ts` matches the family from the text; the exact wording is a pending check.
+- [2.1.326](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21326): a startup warning for `--disallowedTools` entries that do not look like a complete rule.
+- [2.1.327](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21327): `--disallowedTools` rules with parentheses in their content (`Agent(fork)`, `Agent(symphony:*)`) are fixed; `SubagentStop` hooks in background agents now report (Symphony registers no `SubagentStop` hook). Pending check: no startup warning for these two rules.
+- [2.1.328](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21328): with `CLAUDE_CODE_FORK_SUBAGENT=0`, subagents in `-p`, the Agent SDK and desktop wait for their own subagents by default (what Symphony wants).
+- [2.1.330](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21330): a subagent's model fallback carries over: agents with no model, and the forks they start, run on the fallback.
+- [2.1.332](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21332): a usage limit is no longer reported as reached to SDK clients after it has reset; replies that start with "You've used" or "You've hit your" are no longer shown as a usage-limit error. `rate-limit.ts` relies on that message shape (starts with the phrase, one short line), so the live check below covers it.
+- [2.1.333](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21333): SDK sessions end background commands, monitors and wakeups once the host is gone and no subagent runs (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` opts out); stream-json adds `keep_alive` lines, which the SDK filters itself.
+- [2.1.334](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21334): auto-compact's default on most current 1M models is near 400K, also in `-p` and SDK runs. The shipped `WORKFLOW.md` sets `auto_compact_window` explicitly, so nothing changes for Symphony.
+- [2.1.335](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21335): a new `Interrupt` hook event (Symphony registers only `SubagentStart` and `PreToolUse`); plugins fetched during a headless first start may load only on a later start.
+
+New live checks, **not run** (no login in agent sessions), _pending_ for the maintainer:
+
+- Fable 5.2: a session with `model: fable` reports `claude-fable-5-2` in `system/init`. _pending_
+- Fable 5.1: a session with `model: claude-fable-5-1` reports `claude-fable-5-1`. _pending_
+- Fable env: `ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-1` with `model: fable` reports `claude-fable-5-1`. _pending_
+- Fable deny rules: no startup warning about `--disallowedTools` (2.1.326) for `Agent(fork)` and `Agent(symphony:*)`. _pending_
+- Fable limit: record the exact text of the Fable limit message (2.1.323) for `rate-limit.ts`. _pending_
+
+**Fable 5.2 and the way back to 5.1.** From 0.3.335 the alias `fable` is `claude-fable-5-2` (USD 8 / 40 per million tokens, `model-costs.yml` has an own entry for 5.2, 5.1 and 5, each exact because `claude-fable-5` is contained in the others). To go back to 5.1: per issue with the label `Model: fable-5-1` (becomes `claude-fable-5-1`, see [Model per issue](configuration.md#model-per-issue)); per role with `claude: { model: fable-5-1 }`; globally with `ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-1`. The variable reaches the Agent session: `childEnvironment()` only removes tracker tokens and nesting markers, so a value in `.env` goes to every session and the watchdog, and `claude.env` in `WORKFLOW.md` to agent sessions only (it overrides `.env`). The bundled binary knows the variable (`ANTHROPIC_DEFAULT_FABLE_MODEL` is in it); that the alias then resolves to 5.1 is pending (check "Fable env").
 
 #### Mechanics (spike E0-2, Claude Code 2.1.288)
 
@@ -541,7 +565,7 @@ failure backoff. The orchestrator turns `session_limit` into the retry and wait 
 `agent.max_session_limit_retries` in [configuration.md](configuration.md#agent); the run is logged with the outcome
 `session_limit`.
 
-Token usage is counted per model, keyed by the model id Claude Code reports (`claude-opus-5-5`, `claude-fable-5-1`,
+Token usage is counted per model, keyed by the model id Claude Code reports (`claude-opus-5-5`, `claude-fable-5-2`,
 …), so a new model needs no change in Symphony. The runner adds the `usage` of every assistant message as it
 arrives (one response's blocks share a message id and are counted once) and reports the running totals as
 `model_call` events; the `modelUsage` totals of each turn result, which are cumulative for the session (main loop,

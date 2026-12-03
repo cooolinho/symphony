@@ -121,6 +121,27 @@ describe('dispatch plan', () => {
     assert.equal(plan[1]?.reason.text, 'Todo limit 1/1');
   });
 
+  it('holds versioned fable labels (fable-5-1, fable-5-2) with the fable family', () => {
+    const plan = planDispatch(
+      input(
+        {
+          candidates: [
+            makeIssue({ id: 'old', priority: 1, labels: ['model: fable-5-1'] }),
+            makeIssue({ id: 'new', priority: 2, labels: ['model: fable-5-2'] }),
+          ],
+          holds: new Map([['fable', { until: at(6 * 3600_000) }]]),
+        },
+        { agent: { max_concurrent_agents: 2 } },
+      ),
+    );
+    assert.deepEqual(rows(plan), [
+      [1, 'old', 'next', 'wait', 'model_hold'],
+      [2, 'new', 'next', 'wait', 'model_hold'],
+    ]);
+    assert.equal(plan[0]?.model, 'claude-fable-5-1');
+    assert.equal(plan[1]?.model, 'claude-fable-5-2');
+  });
+
   it('names model holds, sub-issues and the dispatch gate; such an issue takes no slot', () => {
     const plan = planDispatch(
       input(
