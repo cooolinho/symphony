@@ -107,6 +107,20 @@ describe('#668 documentation', () => {
     for (const v of ['2.1.321', '2.1.323', '2.1.328', '2.1.332', '2.1.333']) assert.ok(doc.includes(v), `${v} missing`);
   });
 
+  it('docs/agent-claude.md links each Claude Code changelog entry as a full URL with the heading anchor (21xxx, not 2121xxx)', () => {
+    const doc = text('docs/agent-claude.md');
+    const base = 'https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md';
+    const links = [...doc.matchAll(/\[(2\.1\.3\d\d)\]\((https:\/\/github\.com\/anthropics\/claude-code\/blob\/main\/CHANGELOG\.md)#(\d+)\)/g)];
+    assert.ok(links.length >= 10, `only ${links.length} changelog links`);
+    for (const [, version, url, anchor] of links) {
+      assert.equal(url, base);
+      assert.equal(anchor, version?.replaceAll('.', ''), `anchor of ${version}`);
+    }
+    for (const v of ['2.1.321', '2.1.323', '2.1.328', '2.1.330', '2.1.332', '2.1.333', '2.1.334', '2.1.335'])
+      assert.ok(links.some((l) => l[1] === v), `${v} not linked`);
+    assert.ok(!/CHANGELOG\.md#2121/.test(doc), 'doubled anchor prefix 2121');
+  });
+
   it('docs/gitflow.md lets /release issues run Symphony releases but keeps the deploy with the maintainer', () => {
     const doc = text('docs/gitflow.md');
     assert.ok(!doc.includes("Symphony's own releases stay manual"));
