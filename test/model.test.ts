@@ -27,6 +27,9 @@ describe('model labels', () => {
       fable: 'fable',
       'claude-fable': 'fable',
       'claude-fable-5-1': 'claude-fable-5-1',
+      'fable-5-1': 'claude-fable-5-1',
+      'fable-5-2': 'claude-fable-5-2',
+      'claude-fable-5-2': 'claude-fable-5-2',
       ' Claude-Opus-4-8 ': 'claude-opus-4-8',
     };
     for (const [value, model] of Object.entries(expected)) assert.equal(modelForLabelValue(value), model, value);

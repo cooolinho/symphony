@@ -8,11 +8,12 @@
 #   1. an exact id,             e.g. `claude-opus-4-8:`
 #   2. else the longest key contained in the id, e.g. `opus:` matches every Opus model
 #   3. else `default`
-# Add exact ids when you use older models with other prices.
+# Add exact ids when you use older models with other prices. Each fable version has its own exact key: step 2 would
+# find `claude-fable-5` inside `claude-fable-5-2` and `claude-fable-5-1` and price them wrongly.
 #
 # `context_window` (optional, tokens) is the model's context window, used for the context fill level.
 # It is resolved like the price. A window Claude Code reports in the result (`modelUsage[<model>].contextWindow`) overrides it
-# for the peak of a run. opus and sonnet are reported by Claude Code; fable is inferred (1M).
+# for the peak of a run. opus and sonnet are reported by Claude Code; every fable version is 1M.
 # A model name with the suffix `[1m]` always gets 1,000,000 tokens.
 
 default:
@@ -21,10 +22,28 @@ default:
   context_window: 200000
 
 fable:
+  input: 8.00
+  output: 40.00
+  context_window: 1000000
+  cache_read: 0.20
+
+claude-fable-5-2:
+  input: 8.00
+  output: 40.00
+  context_window: 1000000
+  cache_read: 0.20
+
+claude-fable-5-1:
   input: 10.00
   output: 50.00
   context_window: 1000000
   cache_read: 0.25
+
+claude-fable-5:
+  input: 10.00
+  output: 50.00
+  context_window: 1000000
+  cache_read: 1.00
 
 opus:
   input: 4.00
