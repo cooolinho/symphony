@@ -325,7 +325,7 @@ and starts with `CLAUDE_CODE_FORK_SUBAGENT=0`. `claude.env` can override the var
 
 **Claude Code 2.1.335 (#668, before: 2.1.318, E4-5).** Symphony pins `@anthropic-ai/claude-agent-sdk` **0.3.335** exactly (no `^`), which bundles
 Claude Code 2.1.335; `session_configured.claude_code_version` reports it (verified: `claudeCodeVersion` in the package and `--version` of the bundled binary
-say `2.1.335`, checked by `test/sdk-pin.test.ts`). The `SDKMessage` union of `sdk.d.ts` is identical to 0.3.318; new are only the hook events `Interrupt` and `PreSkillShellCommand` (Symphony registers `SubagentStart` and `PreToolUse` only), `archiveSession`, `Options.mcpServersDelivery` and an optional `isSynthetic` on user messages. `keep_alive` messages (2.1.333) are filtered by the SDK itself. So there are no new message shapes and no new fixtures. `npm run check` typechecks and the tests pass unchanged (no new message shapes, no new fixtures).
+say `2.1.335`, checked by `test/sdk-pin.test.ts`). The `SDKMessage` union of `sdk.d.ts` is identical to 0.3.318; new are only the hook events `Interrupt` and `PreSkillShellCommand` (Symphony registers `SubagentStart` and `PreToolUse` only), `archiveSession`, `Options.mcpServersDelivery` and an optional `isSynthetic` on user messages. `keep_alive` messages (2.1.333) are filtered by the SDK itself. So there are no new message shapes and no new fixtures. `npm run check` typechecks and the existing tests pass unchanged.
 The live checks below were **not run** by the developer session: the workspace has no login (`Not logged in · Please run
 /login`, the token variables are stripped from the session environment). They are pending for the merging maintainer.
 Run each in a temp git repo with the flags and environment Symphony uses (`CLAUDE_CODE_FORK_SUBAGENT=0` plus
@@ -344,18 +344,19 @@ issue-command session, e.g. a skill). Record the session ids here.
 - 2.1.311, `SubagentStop` no longer fires twice a minute: `--settings` with a `SubagentStop` hook appending to a file; it
   must fire once per subagent, not every ~30 s. _pending_
 
-Claude Code changelog 2.1.319–2.1.335, read for what touches Symphony (full text: <https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md>):
+Claude Code changelog 2.1.319–2.1.335, read for what touches Symphony (anchors in the upstream
+[CHANGELOG.md](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md); the entries not listed here do not touch Symphony):
 
-- 2.1.321: `fable` resolves to Claude Fable 5.2 (`claude-fable-5-2`); only saved `/model` picks of interactive users move, explicit ids stay.
-- 2.1.323: the limit message of Fable names the model; `rate-limit.ts` matches by family, the exact text is a pending check.
-- 2.1.326 / 2.1.327: `--disallowedTools` handling for Agent rules was changed; pending check that `Agent(fork)` and `Agent(symphony:*)` still start without a warning.
-- 2.1.327 / 2.1.329 / 2.1.331: `SubagentStop` fixes (Symphony registers no such hook).
-- 2.1.328: with `CLAUDE_CODE_FORK_SUBAGENT=0` subagents wait for their result (what Symphony wants).
-- 2.1.330: model fallback of subagents.
-- 2.1.332: usage-limit messages reworded; the parser of `rate-limit.ts` works on the SDK payload, see the pending check.
-- 2.1.333: `keep_alive` and background commands; the SDK drops `keep_alive`.
-- 2.1.334: the auto-compact default is about 400K on 1M models; the shipped `WORKFLOW.md` sets `auto_compact_window` explicitly, so nothing changes.
-- 2.1.335: plugins on a headless first start.
+- [2.1.321](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121321): `fable` resolves to Claude Fable 5.2 (`claude-fable-5-2`); only saved `/model` picks of interactive users move, explicit ids such as `claude-fable-5-1` stay.
+- [2.1.323](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121323): the Fable limit message in `-p`, SDK, IDE and cloud sessions says when the limit resets and how to continue. `rate-limit.ts` matches the family from the text; the exact wording is a pending check.
+- [2.1.326](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121326): a startup warning for `--disallowedTools` entries that do not look like a complete rule.
+- [2.1.327](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121327): `--disallowedTools` rules with parentheses in their content (`Agent(fork)`, `Agent(symphony:*)`) are fixed; `SubagentStop` hooks in background agents now report (Symphony registers no `SubagentStop` hook). Pending check: no startup warning for these two rules.
+- [2.1.328](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121328): with `CLAUDE_CODE_FORK_SUBAGENT=0`, subagents in `-p`, the Agent SDK and desktop wait for their own subagents by default (what Symphony wants).
+- [2.1.330](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121330): a subagent's model fallback carries over: agents with no model, and the forks they start, run on the fallback.
+- [2.1.332](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121332): a usage limit is no longer reported as reached to SDK clients after it has reset; replies that start with "You've used" or "You've hit your" are no longer shown as a usage-limit error. `rate-limit.ts` relies on that message shape (starts with the phrase, one short line), so the live check below covers it.
+- [2.1.333](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121333): SDK sessions end background commands, monitors and wakeups once the host is gone and no subagent runs (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` opts out); stream-json adds `keep_alive` lines, which the SDK filters itself.
+- [2.1.334](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121334): auto-compact's default on most current 1M models is near 400K, also in `-p` and SDK runs. The shipped `WORKFLOW.md` sets `auto_compact_window` explicitly, so nothing changes for Symphony.
+- [2.1.335](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#2121335): a new `Interrupt` hook event (Symphony registers only `SubagentStart` and `PreToolUse`); plugins fetched during a headless first start may load only on a later start.
 
 New live checks, **not run** (no login in agent sessions), _pending_ for the maintainer:
 

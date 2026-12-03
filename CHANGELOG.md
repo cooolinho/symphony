@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 ## [Unreleased]
 
 ### Changed
-- Agent SDK auf 0.3.335 (Claude Code 2.1.335) angehoben: der Alias `fable` läuft auf Claude Fable 5.2. `model-costs.yml` hat eigene Preise für Fable 5.2 (8/40), 5.1 (10/50) und 5 (10/50, Cache Read 1.00), alle mit 1M Context. Zurück auf 5.1 per Label `Model: fable-5-1`, Rolle `model: fable-5-1` oder `ANTHROPIC_DEFAULT_FABLE_MODEL`. gitflow: Symphonys Releases dürfen über `/release` laufen, der Deploy bleibt beim Maintainer (#668)
+- Agent SDK auf 0.3.335 (Claude Code 2.1.335) angehoben: der Alias `fable` läuft auf Claude Fable 5.2. `model-costs.yml` hat eigene Preise für Fable 5.2 (8/40), 5.1 (10/50) und 5 (10/50, Cache Read 1.00), alle mit 1M Context. Zurück auf 5.1 per Label `Model: fable-5-1`, Rolle `claude: { model: fable-5-1 }` oder `ANTHROPIC_DEFAULT_FABLE_MODEL=claude-fable-5-1`. gitflow: Symphonys Releases dürfen über `/release` laufen, der Deploy bleibt beim Maintainer (#668)
 
 ## [1.10.0] - 2026-12-02
 
