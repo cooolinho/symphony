@@ -67,7 +67,7 @@ In the repositories Symphony works on, these steps can run without a human: an i
 It needs `SYMPHONY_RELEASE_ENABLED=true`, since it is the one path that merges into `main` without a maintainer; the
 label `manual-merge` on the release issue stops it before `main`. See
 [usage.md](usage.md#release-per-issue-release) and [github-project.md](adapters/github-project.md#releases). Symphony's
-own releases stay manual (steps 1–5 above), because step 5 restarts the instance that would run the release.
+own releases may run through a `/release` issue as well (steps 1, 3 and 4); the deploy (step 5) stays with the maintainer, because it restarts the instance that runs the release.
 
 ## Hotfixes
 

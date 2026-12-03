@@ -119,6 +119,8 @@ describe('modelFamilyOf', () => {
   it('maps aliases and model ids to their family', () => {
     assert.equal(modelFamilyOf('fable'), 'fable');
     assert.equal(modelFamilyOf('claude-fable-5-1'), 'fable');
+    assert.equal(modelFamilyOf('claude-fable-5-2'), 'fable');
+    assert.equal(modelFamilyOf('claude-fable-5-2[1m]'), 'fable');
     assert.equal(modelFamilyOf('opus[1m]'), 'opus');
     assert.equal(modelFamilyOf('claude-haiku-4-5-20251001'), 'haiku');
     assert.equal(modelFamilyOf('Sonnet'), 'sonnet');
