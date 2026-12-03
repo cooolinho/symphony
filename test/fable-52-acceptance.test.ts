@@ -129,13 +129,11 @@ describe('#668 documentation', () => {
     assert.match(doc, /deploy \(step 5\) stays with the maintainer/);
   });
 
-  it('CHANGELOG.md has an entry for #668 under [Unreleased]', () => {
-    const log = text('CHANGELOG.md');
-    const start = log.indexOf('## [Unreleased]');
-    const end = log.indexOf('\n## [', start + 1);
-    const unreleased = log.slice(start, end);
-    assert.ok(start >= 0);
-    assert.match(unreleased, /0\.3\.335/);
-    assert.match(unreleased, /#668/);
+  // Searches the whole log, not only [Unreleased]: a release moves the entry into its version section, and a test bound
+  // to [Unreleased] fails every release bump (#669).
+  it('CHANGELOG.md has an entry for #668', () => {
+    const entry = text('CHANGELOG.md').split('\n').find((line) => line.includes('#668'));
+    assert.ok(entry, 'no CHANGELOG.md line mentions #668');
+    assert.match(entry, /0\.3\.335/);
   });
 });
