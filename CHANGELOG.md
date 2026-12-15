@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-15
+
 ### Added
 - Issue-Befehl `/staging` mit der Rolle `stager` (nur lesend): schreibt eine Übersicht über alles, was in `SYMPHONY_BASE_BRANCH` liegt und noch nicht auf Staging ist. Das neue Tool `publish_staging` öffnet einen Pull Request aus einem Schnappschuss (`symphony/staging-<Issue>`) in den Staging-Branch und merged ihn mit Merge-Commit, sobald alle Checks grün sind; ohne einen Check, der wirklich gelaufen ist (keine oder nur übersprungene), wird nicht gemergt. Einschalten mit `SYMPHONY_STAGING_ENABLED=true` (Branch: `SYMPHONY_STAGING_BRANCH`, Standard `staging`). Ein Repository macht mit, indem es den Branch hat
 - Reihenfolge der Repositories festlegen: Auf `/tasks` zeigt der Block „Repositories“ (ab zwei Repositories) den Rang jedes Repositorys mit ↑, ↓, „Nach oben“ und „Auf .env zurücksetzen“; die API hat `PUT`/`DELETE /api/v1/settings/repositories`, `GET /api/v1/state` liefert `repository_order`. Die Reihenfolge übersteht einen Neustart (`repository_order` in der Runtime-State-Datei) und eine Änderung von `GITHUB_REPOSITORY`; jede Änderung schreibt `repository_order_changed` ins Repository-Log. Unter „Als Nächstes“ steht, wonach sortiert wird (#675)
