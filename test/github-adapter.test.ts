@@ -385,7 +385,7 @@ describe('github_project adapter reads', () => {
     assert.equal(first.id, 'A');
     assert.equal(first.state, 'Todo');
     assert.equal(first.dispatchable, true);
-    assert.deepEqual(first.native_ref, { provider: 'github_project', project_id: 'PVT_1', item_id: 'A', issue_id: 'I_A', repository: 'acme/app', number: 1, issue_state: 'OPEN', status_option_id: 'o1', status_updated_at: '2026-09-02T08:30:04.000Z', parent: null, sub_issues: [], base_branch: null, dispatch_note: null, held_by_sub_issues: false });
+    assert.deepEqual(first.native_ref, { provider: 'github_project', project_id: 'PVT_1', item_id: 'A', issue_id: 'I_A', repository: 'acme/app', number: 1, issue_state: 'OPEN', status_option_id: 'o1', status_updated_at: '2026-09-02T08:30:04.000Z', parent: null, sub_issues: [], base_branch: null, staging_branch: null, dispatch_note: null, held_by_sub_issues: false });
     assert.equal(first.created_at?.toISOString(), '2026-09-01T10:00:00.000Z');
     assert.equal(github.requests.filter((r) => r.op === 'SymphonyProjectItems').length, 2);
   });

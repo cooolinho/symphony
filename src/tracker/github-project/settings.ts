@@ -108,11 +108,32 @@ export interface ReleaseSettings {
   optOutLabel: string;
   /** Column the release issue moves to once the release is published (Symphony closes it; agents never move there). */
   doneState: string;
+  /** Column for a release that is only prepared (repository with a staging branch) and waits for a human's merge and tag. */
+  reviewState: string;
 }
 
+/**
+ * `staging`: the opt-in for the `publish_staging` tool of a role with `publishes_staging`. It merges a snapshot of the
+ * base branch into the staging branch. A repository takes part by having that branch; there `publish_release` only
+ * prepares a release from it, and a human merges and tags.
+ */
+export interface StagingSettings {
+  branch: string;
+  /** As in `ReleaseSettings`, per `publish_staging` call. */
+  waitMs: number;
+  pollMs: number;
+  ignore: string[];
+  /** Label on the staging issue or its pull request that stops the package before the merge. */
+  optOutLabel: string;
+  /** Column the staging issue moves to once the package is merged. */
+  doneState: string;
+}
+
+export const DEFAULT_STAGING_BRANCH = 'staging';
 export const DEFAULT_RELEASE_WAIT_MS = 240_000;
 export const DEFAULT_RELEASE_POLL_MS = 20_000;
 export const DEFAULT_RELEASE_DONE_STATE = 'Done';
+export const DEFAULT_RELEASE_REVIEW_STATE = 'In review';
 
 export interface GithubProjectSettings {
   owner: string;
@@ -136,6 +157,8 @@ export interface GithubProjectSettings {
   autoMerge: AutoMergeSettings | null;
   /** null = no role may publish a release (`publish_release` refuses). */
   release: ReleaseSettings | null;
+  /** null = no staging branch: `publish_staging` refuses, and releases are published right away. */
+  staging: StagingSettings | null;
   requestTimeoutMs: number;
   requestRetries: number;
 }
@@ -271,6 +294,7 @@ export function parseSettings(provider: Record<string, unknown>, env: NodeJS.Pro
   const baseBranch = text(read(provider, 'base_branch', env).value);
   const autoMerge = parseAutoMerge(provider.auto_merge, env, baseBranch, errors);
   const release = parseRelease(provider.release, env, errors);
+  const staging = parseStaging(provider.staging, env, baseBranch, errors);
 
   let requestTimeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS;
   const timeout = text(read(provider, 'request_timeout_ms', env).value);
@@ -305,6 +329,7 @@ export function parseSettings(provider: Record<string, unknown>, env: NodeJS.Pro
       baseBranch,
       autoMerge,
       release,
+      staging,
       requestTimeoutMs,
       requestRetries,
     },
@@ -353,18 +378,16 @@ function parseAutoMerge(raw: unknown, env: NodeJS.ProcessEnv, baseBranch: string
   };
 }
 
-/** `release` (a map); null when it is omitted or not enabled. Problems go to `errors`. */
-function parseRelease(raw: unknown, env: NodeJS.ProcessEnv, errors: string[]): ReleaseSettings | null {
+/** The map of an opt-in section (`release`, `staging`) when it is enabled; null when it is omitted or off. */
+function enabledSection(raw: unknown, prefix: string, keys: string[], env: NodeJS.ProcessEnv, errors: string[]): Record<string, unknown> | null {
   if (raw === undefined || raw === null) return null;
-  const prefix = 'tracker.provider.release';
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     errors.push(`${prefix} must be a map`);
     return null;
   }
   const section = raw as Record<string, unknown>;
-  const known = new Set(['enabled', 'method', 'opt_out_label', 'done_state', 'checks']);
   for (const key of Object.keys(section)) {
-    if (!known.has(key)) errors.push(`${prefix}.${key} is not a known key (allowed: ${[...known].join(', ')})`);
+    if (!keys.includes(key)) errors.push(`${prefix}.${key} is not a known key (allowed: ${keys.join(', ')})`);
   }
   const enabled = read(section, 'enabled', env).value;
   if (enabled === undefined || enabled === null || enabled === false || enabled === 'false' || enabled === '') return null;
@@ -372,43 +395,72 @@ function parseRelease(raw: unknown, env: NodeJS.ProcessEnv, errors: string[]): R
     errors.push(`${prefix}.enabled must be true or false`);
     return null;
   }
+  return section;
+}
+
+/** `checks` of `release` and `staging`: how long one tool call waits for pending checks, and which it disregards. */
+function parseWaitChecks(checks: unknown, prefix: string, env: NodeJS.ProcessEnv, errors: string[]): Pick<ReleaseSettings, 'waitMs' | 'pollMs' | 'ignore'> {
+  const result = { waitMs: DEFAULT_RELEASE_WAIT_MS, pollMs: DEFAULT_RELEASE_POLL_MS, ignore: [] as string[] };
+  if (checks === undefined || checks === null) return result;
+  if (typeof checks !== 'object' || Array.isArray(checks)) {
+    errors.push(`${prefix}.checks must be a map`);
+    return result;
+  }
+  const section = checks as Record<string, unknown>;
+  const known = new Set(['wait_ms', 'poll_ms', 'ignore']);
+  for (const key of Object.keys(section)) {
+    if (!known.has(key)) errors.push(`${prefix}.checks.${key} is not a known key (allowed: ${[...known].join(', ')})`);
+  }
+  const integer = (key: string, min: number): number | null => {
+    const value = text(read(section, key, env).value);
+    if (value === null) return null;
+    const parsed = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < min) {
+      errors.push(`${prefix}.checks.${key} must be an integer >= ${min}`);
+      return null;
+    }
+    return parsed;
+  };
+  result.waitMs = integer('wait_ms', 0) ?? result.waitMs;
+  result.pollMs = integer('poll_ms', 1000) ?? result.pollMs;
+  result.ignore = parseGlobList(read(section, 'ignore', env).value, env, `${prefix}.checks.ignore`, errors);
+  return result;
+}
+
+/** `release` (a map); null when it is omitted or not enabled. Problems go to `errors`. */
+function parseRelease(raw: unknown, env: NodeJS.ProcessEnv, errors: string[]): ReleaseSettings | null {
+  const prefix = 'tracker.provider.release';
   const before = errors.length;
+  const section = enabledSection(raw, prefix, ['enabled', 'method', 'opt_out_label', 'done_state', 'review_state', 'checks'], env, errors);
+  if (section === null) return null;
   const methodName = (text(read(section, 'method', env).value) ?? 'merge').toLowerCase();
   const method = MERGE_METHODS[methodName as keyof typeof MERGE_METHODS];
   if (method === undefined) errors.push(`${prefix}.method must be squash, merge or rebase (got ${JSON.stringify(methodName)})`);
   const result: ReleaseSettings = {
     method: method ?? MERGE_METHODS.merge,
-    waitMs: DEFAULT_RELEASE_WAIT_MS,
-    pollMs: DEFAULT_RELEASE_POLL_MS,
-    ignore: [],
+    ...parseWaitChecks(section.checks, prefix, env, errors),
+    optOutLabel: text(read(section, 'opt_out_label', env).value) ?? DEFAULT_OPT_OUT_LABEL,
+    doneState: text(read(section, 'done_state', env).value) ?? DEFAULT_RELEASE_DONE_STATE,
+    reviewState: text(read(section, 'review_state', env).value) ?? DEFAULT_RELEASE_REVIEW_STATE,
+  };
+  return errors.length > before ? null : result;
+}
+
+/** `staging` (a map); null when it is omitted or not enabled. Problems go to `errors`. */
+function parseStaging(raw: unknown, env: NodeJS.ProcessEnv, baseBranch: string | null, errors: string[]): StagingSettings | null {
+  const prefix = 'tracker.provider.staging';
+  const before = errors.length;
+  const section = enabledSection(raw, prefix, ['enabled', 'branch', 'opt_out_label', 'done_state', 'checks'], env, errors);
+  if (section === null) return null;
+  const branch = text(read(section, 'branch', env).value) ?? DEFAULT_STAGING_BRANCH;
+  if (baseBranch === null) errors.push(`${prefix} needs tracker.provider.base_branch (the branch a package is taken from)`);
+  else if (baseBranch === branch) errors.push(`${prefix}.branch must differ from tracker.provider.base_branch (both are ${JSON.stringify(branch)})`);
+  const result: StagingSettings = {
+    branch,
+    ...parseWaitChecks(section.checks, prefix, env, errors),
     optOutLabel: text(read(section, 'opt_out_label', env).value) ?? DEFAULT_OPT_OUT_LABEL,
     doneState: text(read(section, 'done_state', env).value) ?? DEFAULT_RELEASE_DONE_STATE,
   };
-  const checks = section.checks;
-  if (checks !== undefined && checks !== null) {
-    if (typeof checks !== 'object' || Array.isArray(checks)) {
-      errors.push(`${prefix}.checks must be a map`);
-    } else {
-      const checkSection = checks as Record<string, unknown>;
-      const knownChecks = new Set(['wait_ms', 'poll_ms', 'ignore']);
-      for (const key of Object.keys(checkSection)) {
-        if (!knownChecks.has(key)) errors.push(`${prefix}.checks.${key} is not a known key (allowed: ${[...knownChecks].join(', ')})`);
-      }
-      const integer = (key: string, min: number): number | null => {
-        const value = text(read(checkSection, key, env).value);
-        if (value === null) return null;
-        const parsed = Number(value);
-        if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < min) {
-          errors.push(`${prefix}.checks.${key} must be an integer >= ${min}`);
-          return null;
-        }
-        return parsed;
-      };
-      result.waitMs = integer('wait_ms', 0) ?? result.waitMs;
-      result.pollMs = integer('poll_ms', 1000) ?? result.pollMs;
-      result.ignore = parseGlobList(read(checkSection, 'ignore', env).value, env, `${prefix}.checks.ignore`, errors);
-    }
-  }
   return errors.length > before ? null : result;
 }
 

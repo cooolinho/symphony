@@ -22,6 +22,7 @@ Every key accepts a whole-value `$NAME` reference; an unset or empty variable co
 | `base_branch` | none (the repository's default branch) | Branch agents branch from and open pull requests against, e.g. `develop`. Hooks get it as `SYMPHONY_BASE_BRANCH` (the shipped `after_create` clones it), the prompt as `issue.native_ref.base_branch`, and `open_pull_request` uses it when the agent names no `base`. |
 | `auto_merge` | off | Map; Symphony merges an issue's pull request when the issue enters a column. See [Auto-merge](#auto-merge). |
 | `release` | off | Map; lets a role with `publishes_releases` merge into the default branch and publish a release. See [Releases](#releases). |
+| `staging` | off | Map; lets a role with `publishes_staging` merge the base branch into the staging branch, and makes releases of repositories with that branch go through it. See [Staging](#staging). |
 | `endpoint` | `https://api.github.com/graphql` | GraphQL endpoint (GitHub Enterprise Server). |
 | `request_timeout_ms` | `30000` | Per-request timeout. |
 | `request_retries` | `2` | Extra attempts for read queries after network errors, timeouts and HTTP 502/503/504 (waiting 1 s, 2 s, …). Mutations (status, comments, pull requests) are never retried automatically, so nothing is created twice; the agent gets the error and can retry. |
@@ -124,7 +125,8 @@ they create are sub-issues of that issue (`create_sub_issue`).
 | `open_pull_request` | `head`, `title`, `body?`, `base?`, `draft?` | yes | Opens a PR from an already pushed branch (base defaults to `base_branch`, else the default branch). An open PR for the same branch is returned instead of a duplicate (`created: false`). |
 | `create_sub_issue` | `title`, `body?`, `labels?`, `parent?`, `blocked_by?`, `milestone?` | yes | Creates a sub-issue of the session's issue (or, with `parent`, of one of its open sub-issues) in the same repository, adds it to the board in the `sub_issue_status` column (the role's, else the provider's) and returns `{created, number, identifier, url, status, on_board, unknown_labels, remaining, warnings?}`; with `parent` it also returns `parent`, with `blocked_by` also `blocked_by` and `unknown_blockers`. Only offered to [roles](../configuration.md#roles) with `max_sub_issues`. Title and body with `<!-- symphony:` are rejected like in `add_comment`. See below. |
 | `list_milestones` | `state?` (`open` default, `closed`, `all`) | no | JSON `{milestones: [{title, number, state, url}]}`: milestones of the session's repository, newest first, at most 100. Offered to every role. |
-| `publish_release` | `version`, `pull_request`, `notes`, `files` | yes | Publishes a release from a version-bump pull request into the base branch and returns `{status: published\|pending\|failed, step, reason, tag, release_url, merged: {bump, release}, next, issue_status?, warnings?}`. Only offered to [roles](../configuration.md#roles) with `publishes_releases`, and refuses (`not_allowed`) without [`release.enabled`](#releases). See [Releases](#releases). |
+| `publish_release` | `version`, `pull_request`, `notes`, `files` | yes | Publishes a release from a version-bump pull request into the base branch and returns `{status: published\|prepared\|pending\|failed, step, reason, tag, release_url, merged: {bump, release}, next, issue_status?, warnings?}`. Only offered to [roles](../configuration.md#roles) with `publishes_releases`, and refuses (`not_allowed`) without [`release.enabled`](#releases). See [Releases](#releases). |
+| `publish_staging` | `title`, `notes` | yes | Merges a snapshot of the base branch into the staging branch through a pull request and returns `{status: published\|pending\|failed, reason, pull_request, pull_request_url, commit, next, issue_status?, warnings?}`. Only offered to [roles](../configuration.md#roles) with `publishes_staging`, and refuses (`not_allowed`) without [`staging.enabled`](#staging). |
 
 `set_status` declares its target column (`transitionTarget`), so Symphony's
 [transition guard](../configuration.md#transition-guard) checks every call before the mutation is sent: terminal
@@ -313,6 +315,7 @@ tracker:
       enabled: ${SYMPHONY_RELEASE_ENABLED:-false}
       method: merge          # squash, merge or rebase; gitflow keeps the history: merge
       done_state: Done       # column of the release issue once the release is published
+      review_state: In review  # column of a release that is only prepared, see Staging
       opt_out_label: manual-merge
       checks:
         wait_ms: 240000      # per publish_release call; while checks are pending the agent calls again
@@ -341,6 +344,61 @@ Pending checks are read again every `poll_ms` until `wait_ms` is used up for the
 Failing checks, a conflict, a refused merge or any precondition return `failed` with the `step` and the `reason`;
 nothing after that step happened. The token needs the `repo` scope (contents and pull requests: write). Branch
 protection of the default branch applies: a rule the token cannot satisfy makes the merge fail with GitHub's message.
+
+## Staging
+
+`staging` puts a staging branch between the base branch and the default branch, for repositories that deploy every push
+to that branch to a staging environment. The agents keep merging into the base branch without a deploy; a package goes to
+staging when someone asks for it with a [`/staging`](../usage.md#staging-per-issue-staging) issue.
+
+```yaml
+tracker:
+  provider:
+    base_branch: develop
+    staging:
+      enabled: ${SYMPHONY_STAGING_ENABLED:-false}
+      branch: staging
+      done_state: Done       # column of the staging issue once the package is merged
+      opt_out_label: manual-merge
+      checks:                # like release.checks, per publish_staging call
+        wait_ms: 240000
+        poll_ms: 20000
+        ignore: []
+```
+
+It needs `base_branch`. **A repository takes part by having the branch.** One board can mix both kinds: without the
+branch, `/staging` fails with a reason and `/release` works as described [above](#releases).
+
+`publish_staging` (`title`, `notes`) runs these steps; a second call continues where the first stopped:
+
+1. **Snapshot.** The branch `symphony/staging-<issue>` on the current head of `base_branch`. What the agents merge while
+   the checks run is left for the next package. GitHub's "Automatically delete head branches" deletes the snapshot, never
+   `base_branch`.
+2. **Pull request** from the snapshot into `branch`, with `notes` as body. A snapshot with commits that are not in
+   `base_branch` is refused.
+3. **Merge** once every check passed, always with a merge commit (after a squash the next package would conflict). At
+   least one check must really have run: without any, or with all of them skipped, the call fails two minutes after the
+   pull request was opened. A repository that leaves its tests to Symphony (`CI_RUNNER=symphony`) therefore needs a CI
+   that still runs for pull requests into `branch` and the default branch.
+4. Symphony posts the `## Staging Report`, closes the issue and moves it to `done_state`. It does not wait for the deploy.
+
+After failing checks or a conflict, moving the issue back to Ready renews the package as soon as `base_branch` has moved
+on, in the same pull request.
+
+### Releases from the staging branch
+
+In a repository with the branch, `publish_release` merges nothing and tags nothing. It prepares the release for a human:
+
+1. The pull request comes from `release/vX.Y.Z` and targets the default branch.
+2. `release/vX.Y.Z` is the staging branch plus the bump: compared with `branch`, only `files` and `CHANGELOG.md` may
+   differ. So a release carries nothing that was not on staging.
+3. Symphony sets the title `Release vX.Y.Z` and the notes with `Closes #<release issue>` as body, and waits for the
+   checks. Without a check that ran it fails, like a package.
+4. The call returns `prepared`. Symphony posts `## Release Prepared` with the steps for the human (merge commit, tag,
+   merge the default branch back into `base_branch`) and moves the open issue to `release.review_state`. The merge closes
+   it.
+
+`release.enabled` is needed here too. The token needs no right to create tags, so a tag ruleset can keep them to admins.
 
 ## Errors
 

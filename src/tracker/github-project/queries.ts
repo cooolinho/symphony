@@ -439,7 +439,7 @@ export const RELEASE_PULL_REQUEST_QUERY = /* GraphQL */ `
   query SymphonyReleasePullRequest($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {
-        id number url title state merged isDraft baseRefName headRefName headRefOid mergeable
+        id number url title state merged isDraft createdAt baseRefName headRefName headRefOid mergeable
         mergeCommit { oid }
         labels(first: 50) { nodes { name } }
         files(first: 100) { totalCount nodes { path } }
@@ -458,6 +458,51 @@ export const RELEASE_BRANCH_PULL_REQUESTS_QUERY = /* GraphQL */ `
         nodes { number title mergeCommit { oid } }
       }
     }
+  }
+`;
+
+/** Whether a branch exists: `publish_release` only prepares a release in a repository with the staging branch. */
+export const BRANCH_QUERY = /* GraphQL */ `
+  query SymphonyBranch($owner: String!, $name: String!, $qualifiedName: String!) {
+    repository(owner: $owner, name: $name) {
+      ref(qualifiedName: $qualifiedName) { name target { oid } }
+    }
+  }
+`;
+
+/**
+ * What `publish_staging` checks first: the branches (`compare` counts from the ref's point of view: `aheadBy` is what
+ * the base branch has on top of it), the issue's labels, and the issue's package pull requests.
+ */
+export const STAGING_REPOSITORY_QUERY = /* GraphQL */ `
+  query SymphonyStagingRepository(
+    $owner: String!, $name: String!, $issue: Int!, $base: String!, $staging: String!, $snapshot: String!,
+    $qualifiedBase: String!, $qualifiedStaging: String!, $qualifiedSnapshot: String!
+  ) {
+    repository(owner: $owner, name: $name) {
+      id
+      defaultBranchRef { name }
+      issue(number: $issue) { labels(first: 50) { nodes { name } } }
+      base: ref(qualifiedName: $qualifiedBase) { target { oid } }
+      staging: ref(qualifiedName: $qualifiedStaging) { target { oid } compare(headRef: $base) { aheadBy } }
+      snapshot: ref(qualifiedName: $qualifiedSnapshot) { id target { oid } compare(headRef: $base) { aheadBy behindBy } }
+      open: pullRequests(headRefName: $snapshot, baseRefName: $staging, states: [OPEN], first: 1) { nodes { id number url } }
+      merged: pullRequests(headRefName: $snapshot, baseRefName: $staging, states: [MERGED], first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes { number url headRefOid }
+      }
+    }
+  }
+`;
+
+export const CREATE_REF_MUTATION = /* GraphQL */ `
+  mutation SymphonyCreateRef($repositoryId: ID!, $name: String!, $oid: GitObjectID!) {
+    createRef(input: { repositoryId: $repositoryId, name: $name, oid: $oid }) { ref { name } }
+  }
+`;
+
+export const UPDATE_REF_MUTATION = /* GraphQL */ `
+  mutation SymphonyUpdateRef($refId: ID!, $oid: GitObjectID!, $force: Boolean!) {
+    updateRef(input: { refId: $refId, oid: $oid, force: $force }) { ref { name } }
   }
 `;
 

@@ -69,6 +69,12 @@ label `manual-merge` on the release issue stops it before `main`. See
 [usage.md](usage.md#release-per-issue-release) and [github-project.md](adapters/github-project.md#releases). Symphony's
 own releases may run through a `/release` issue as well (steps 1, 3 and 4); the deploy (step 5) stays with the maintainer, because it restarts the instance that runs the release.
 
+### Repositories with a staging branch
+
+A repository that deploys a `staging` branch gets one more stage: `develop` → `staging` (a [`/staging`](usage.md#staging-per-issue-staging)
+issue, merged by Symphony) → `release/vX.Y.Z` → `main` (prepared by `/release`, merged and tagged by a human). Symphony's
+own repository has no such branch.
+
 ## Hotfixes
 
 For an urgent fix to a released version, branch `hotfix/<topic>` from `main`, open the pull request against `main`,

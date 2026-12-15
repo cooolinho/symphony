@@ -645,10 +645,12 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
       'The bump may only change the files you list and CHANGELOG.md. Every step is skipped when it is already done, so ' +
       'calling it again with the same arguments continues where it stopped. Result status: published (Symphony posted ' +
       'the release report, closed the issue and moved it to the done column), pending (checks still running: call ' +
-      'again), failed (reason says why; nothing after the failed step happened).',
+      'again), failed (reason says why; nothing after the failed step happened). In a repository with the configured ' +
+      'staging branch it only prepares the release: pull_request then goes from release/vX.Y.Z (the staging branch plus the ' +
+      'bump) into the default branch, and the result is prepared: a human merges it and pushes the tag.',
     inputSchema: {
       version: z.string().min(1).describe('The new version, X.Y.Z or vX.Y.Z; must be higher than the last v* tag'),
-      pull_request: z.number().int().positive().describe('Number of the version-bump pull request into the base branch'),
+      pull_request: z.number().int().positive().describe('Number of the version-bump pull request into the base branch (with a staging branch: into the default branch)'),
       notes: z.string().min(1).describe('Release notes (Markdown): body of the release pull request and of the GitHub release'),
       files: z.array(z.string().min(1)).describe('The version files the bump changes besides CHANGELOG.md (e.g. package.json, package-lock.json)'),
     },
@@ -675,6 +677,41 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
       ),
   };
 
+  /** Merges a snapshot of the base branch into the staging branch (`staging.ts`). */
+  const publishStagingTool: AgentToolSpec = {
+    name: 'publish_staging',
+    description:
+      'Bring everything merged into the base branch to the staging branch as one package. Symphony takes a snapshot of ' +
+      'the base branch, opens a pull request into the staging branch with your notes, and merges it when its checks pass; ' +
+      'the repository then deploys staging itself. You push nothing. Calling it again with the same arguments continues ' +
+      'where it stopped. Result status: published (Symphony posted the report, closed the issue and moved it to the done ' +
+      'column), pending (checks still running: call again), failed (reason says why; nothing was merged).',
+    inputSchema: {
+      title: z.string().min(1).max(200).describe('Title of the pull request, one line, e.g. "Staging: 12 changes since v1.3.0"'),
+      notes: z.string().min(1).describe('Overview of the package (Markdown): body of the pull request and part of the report'),
+    },
+    mutates: true,
+    publishesStaging: true,
+    execute: (args, context) =>
+      guarded(context, (ref) =>
+        releaseQueue.run(async () => {
+          if (adapter.settings.staging === null) {
+            return fail('not_allowed', 'staging is off: set tracker.provider.staging.enabled (SYMPHONY_STAGING_ENABLED=true) to let a role merge into the staging branch');
+          }
+          const problem = markerProblem(String(args.notes ?? ''));
+          if (problem !== null) return problem;
+          return ok(
+            await adapter.publishStaging(context.issue, {
+              repository: ref.repository,
+              issueNumber: ref.number,
+              title: String(args.title),
+              notes: String(args.notes),
+            }),
+          );
+        }),
+      ),
+  };
+
   const listMilestones: AgentToolSpec = {
     name: 'list_milestones',
     description: "List the milestones of the issue's repository (newest first, at most 100): title, number, state OPEN or CLOSED, url. Read-only.",
@@ -688,5 +725,5 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
       }),
   };
 
-  return [getIssue, getIssueByNumber, listMilestones, setStatus, addComment, openPullRequest, createSubIssue, publishReleaseTool];
+  return [getIssue, getIssueByNumber, listMilestones, setStatus, addComment, openPullRequest, createSubIssue, publishReleaseTool, publishStagingTool];
 }

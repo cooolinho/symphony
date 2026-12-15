@@ -163,7 +163,7 @@ class FakeRepo {
   }
 }
 
-const SETTINGS: ReleaseSettings = { method: 'MERGE', waitMs: 60_000, pollMs: 20_000, ignore: [], optOutLabel: 'manual-merge', doneState: 'Done' };
+const SETTINGS: ReleaseSettings = { method: 'MERGE', waitMs: 60_000, pollMs: 20_000, ignore: [], optOutLabel: 'manual-merge', doneState: 'Done', reviewState: 'In review' };
 
 const REQUEST: ReleaseRequest = {
   repository: 'acme/app',
@@ -375,12 +375,12 @@ describe('tracker.provider.release', () => {
 
   it('reads the defaults and overrides, $VAR included', () => {
     const on = parseSettings({ ...base, release: { enabled: '$SYMPHONY_RELEASE_ENABLED' } }, { SYMPHONY_RELEASE_ENABLED: 'true' }).settings?.release;
-    assert.deepEqual(on, { method: 'MERGE', waitMs: 240_000, pollMs: 20_000, ignore: [], optOutLabel: 'manual-merge', doneState: 'Done' });
+    assert.deepEqual(on, { method: 'MERGE', waitMs: 240_000, pollMs: 20_000, ignore: [], optOutLabel: 'manual-merge', doneState: 'Done', reviewState: 'In review' });
     const custom = parseSettings(
       { ...base, release: { enabled: true, method: 'squash', done_state: 'Released', opt_out_label: 'hold', checks: { wait_ms: 0, poll_ms: 5000, ignore: 'deploy, acme/app:lint' } } },
       {},
     ).settings?.release;
-    assert.deepEqual(custom, { method: 'SQUASH', waitMs: 0, pollMs: 5000, ignore: ['deploy', 'acme/app:lint'], optOutLabel: 'hold', doneState: 'Released' });
+    assert.deepEqual(custom, { method: 'SQUASH', waitMs: 0, pollMs: 5000, ignore: ['deploy', 'acme/app:lint'], optOutLabel: 'hold', doneState: 'Released', reviewState: 'In review' });
   });
 
   it('rejects unknown keys and invalid values', () => {

@@ -53,6 +53,7 @@ async function render(
   baseBranch: string | null = null,
   agents: Array<{ name: string; description: string }> = [],
   history: Record<string, unknown> = {},
+  stagingBranch: string | null = null,
 ): Promise<string> {
   const { definition } = await loadWorkflowFile(shipped);
   const template = compilePrompt(definition.promptTemplate, definition.partials);
@@ -60,7 +61,7 @@ async function render(
   const subject = {
     ...issue,
     ...(description !== undefined ? { description } : {}),
-    native_ref: { ...issue.native_ref, base_branch: baseBranch },
+    native_ref: { ...issue.native_ref, base_branch: baseBranch, staging_branch: stagingBranch },
   };
   return renderPrompt(template, { issue: issueTemplateValue(subject, commandSkills([toolbox])), attempt, role, agents, ...history });
 }
@@ -129,6 +130,39 @@ describe('shipped WORKFLOW.md', () => {
     assert.match(prompt, /load the skill `symphony:release`/);
     assert.match(prompt, /The base branch is `develop`/);
     assert.match(prompt, /publish_release/);
+    assert.doesNotMatch(prompt, /only prepare the release/);
+    const staged = await render('releaser', null, '/release v2.3.0', 'develop', [], {}, 'staging');
+    assert.match(staged, /If the repository has the branch `staging`, you only prepare the release/);
+  });
+
+  it('serves /staging with the read-only stager, which may publish to staging but not release or move to Done', async () => {
+    const { definition } = await loadWorkflowFile(shipped);
+    const env = { GITHUB_PROJECT_NUMBER: '1', GITHUB_REPOSITORY: 'acme/app', GITHUB_TOKEN: 't' };
+    const config = resolveConfig(definition.config, { workflowPath: shipped, env, trackerDefaults });
+    for (const state of ['Ready', 'In progress']) {
+      assert.equal(roleFor({ state, description: '/staging\nBlocked by #181' }, config.roles ?? [])?.name, 'stager');
+    }
+    assert.equal(roleFor({ state: 'Ready', description: 'Staging is down' }, config.roles ?? [])?.name, 'issue-analyst');
+    const stager = (config.roles ?? []).find((role) => role.name === 'stager');
+    assert.deepEqual([stager?.publishesStaging, stager?.publishesReleases, stager?.readOnly, stager?.runChecks], [true, false, true, false]);
+    assert.deepEqual(stager?.mayMoveTo, ['In progress', 'Blocked']);
+    const prompt = await render('stager', null, '/staging', 'develop', [], {}, 'staging');
+    assert.match(prompt, /## Your role: stager/);
+    assert.match(prompt, /load the skill `symphony:staging`/);
+    assert.match(prompt, /The base branch is `develop`\. The staging branch is `staging`\./);
+  });
+
+  it('keeps staging off by default and reads its branch from the environment', async () => {
+    const { definition } = await loadWorkflowFile(shipped);
+    const staging = (env: Record<string, string>) => {
+      const all = { GITHUB_PROJECT_NUMBER: '1', GITHUB_REPOSITORY: 'acme/app', GITHUB_TOKEN: 't', SYMPHONY_BASE_BRANCH: 'develop', ...env };
+      const { settings, errors } = parseSettings(resolveConfig(definition.config, { workflowPath: shipped, env: all, trackerDefaults }).tracker.provider, all);
+      assert.deepEqual(errors, []);
+      return settings?.staging ?? null;
+    };
+    assert.equal(staging({}), null);
+    assert.equal(staging({ SYMPHONY_STAGING_ENABLED: 'true' })?.branch, 'staging');
+    assert.equal(staging({ SYMPHONY_STAGING_ENABLED: 'true', SYMPHONY_STAGING_BRANCH: 'test' })?.branch, 'test');
   });
 
   it('sets brain per role: write, read or off', async () => {
@@ -138,7 +172,7 @@ describe('shipped WORKFLOW.md', () => {
     assert.deepEqual(modes, {
       'issue-analyst': 'write', architect: 'write', reviewer: 'write',
       developer: 'read', 'test-engineer': 'read', 'security-auditor': 'read',
-      docs: 'off', auditor: 'off', autopilot: 'off', analyst: 'off', planner: 'off', 'brain-gardener': 'write', releaser: 'off',
+      docs: 'off', auditor: 'off', autopilot: 'off', analyst: 'off', planner: 'off', 'brain-gardener': 'write', releaser: 'off', stager: 'off',
     });
   });
 
@@ -1394,6 +1428,7 @@ describe('shipped WORKFLOW.md issue commands', () => {
       planner: ['explorer', 'laravel-architect'],
       'brain-gardener': [],
       releaser: [],
+      stager: [],
     });
     for (const role of config.roles ?? []) {
       assert.ok(Array.isArray(role.agents), `${role.name} has no explicit agents list`);
@@ -1601,6 +1636,7 @@ describe('Symphony toolbox skills', () => {
       ['refactor-safely', 'symphony:refactor-safely'],
       ['refactoring', 'symphony:refactoring'],
       ['release', 'symphony:release'],
+      ['staging', 'symphony:staging'],
     ]);
     const { definition } = await loadWorkflowFile(shipped);
     const roles = definition.config.roles as Record<string, { commands?: string[] }>;
