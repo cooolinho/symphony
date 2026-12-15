@@ -80,6 +80,14 @@ export const TASKS_CSS = `
   .task-slot-override { color: var(--amber); }
   .task-holds-title { margin: 0 0 6px; font: 600 13px var(--sans); }
   .task-hold-reason { color: var(--amber); }
+  .task-repo-source { margin-left: 6px; font-size: 12px; color: var(--fg-3, var(--muted)); }
+  .task-repo-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font: 12.5px var(--mono); }
+  .task-repo-list.is-busy { opacity: .6; pointer-events: none; }
+  .task-repo-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+  .task-repo-rank { min-width: 3ch; color: var(--fg-3, var(--muted)); font-variant-numeric: tabular-nums; }
+  .task-repo-name { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; color: var(--fg-strong, inherit); }
+  .task-repo-move:disabled { opacity: .4; cursor: default; }
+  .task-col-note { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--fg-3, var(--muted)); }
   .tasks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; align-items: start; }
   .task-col { min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
   .task-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -467,8 +475,119 @@ export const TASKS_JS = `
     patchChildren(taskById('task-hold-list'), nodes);
   }
 
+  // ---- Repository-Reihenfolge (PUT/DELETE /api/v1/settings/repositories); jede Aktion schickt die komplette Liste.
+  let taskRepoBusy = false;
+  let taskRepoError = '';
+  // The button to focus again once the list was redrawn after a move: { repo, move }.
+  let taskRepoFocus = null;
+
+  async function taskRepos(method, body) {
+    if (taskRepoBusy) return;
+    taskRepoBusy = true;
+    if (taskLast) renderTaskRepos(taskLast);
+    let label = 'fehlgeschlagen';
+    try {
+      const init = { method, headers: { 'content-type': 'application/json' } };
+      if (body !== null) init.body = JSON.stringify(body);
+      const res = await fetch('/api/v1/settings/repositories', init);
+      let data = null;
+      try { data = await res.json(); } catch {}
+      label = res.ok ? (method === 'DELETE' ? 'auf .env zurückgesetzt' : 'gespeichert') : (data && data.error && data.error.message) || 'fehlgeschlagen (' + res.status + ')';
+      taskRepoError = res.ok ? '' : label;
+      if (res.ok && data && Array.isArray(data.repositories) && taskLast) {
+        taskLast.repository_order = { source: data.source, repositories: data.repositories };
+      }
+    } catch {
+      taskRepoError = label;
+    }
+    taskRepoBusy = false;
+    if (taskLast) renderTaskRepos(taskLast);
+    if (taskRepoError) setTimeout(() => { taskRepoError = ''; taskLoad(); }, 8000);
+    taskById('announce').textContent = 'Repositories: ' + label;
+    setTimeout(taskLoad, 300);
+  }
+
+  function taskRepoButton(text, ariaLabel, repo, move, disabled) {
+    const b = button(text, { size: 36, ariaLabel });
+    b.classList.add('task-repo-move');
+    b.dataset.repo = repo;
+    b.dataset.move = move;
+    if (disabled) b.disabled = true;
+    return b;
+  }
+
+  /** The order with repo moved one up, one down or to the top; null when nothing changes. */
+  function taskRepoOrder(names, repo, move) {
+    const from = names.indexOf(repo);
+    if (from < 0) return null;
+    const to = move === 'up' ? from - 1 : move === 'down' ? from + 1 : 0;
+    if (to < 0 || to >= names.length || to === from) return null;
+    const next = names.slice();
+    next.splice(from, 1);
+    next.splice(to, 0, repo);
+    return next;
+  }
+
+  /** Rank 1..n with ↑, ↓ and "Nach oben" per repository; only with at least two repositories. */
+  function renderTaskRepos(state) {
+    const order = state.repository_order;
+    const repos = order && Array.isArray(order.repositories) ? order.repositories : [];
+    const box = taskById('task-repos');
+    box.hidden = repos.length < 2;
+    const source = repos.length < 2 ? '' : order.source === 'dashboard' ? '· im Dashboard festgelegt' : '· aus .env';
+    const sourceNode = taskById('task-repo-source');
+    if (sourceNode.textContent !== source) sourceNode.textContent = source;
+    const list = taskById('task-repo-list');
+    list.classList.toggle('is-busy', taskRepoBusy);
+    if (taskRepoBusy) list.setAttribute('aria-busy', 'true');
+    else list.removeAttribute('aria-busy');
+    const nodes = repos.length < 2 ? [] : repos.map((r, i) => {
+      const li = el('li', null, 'task-repo-item');
+      li.append(el('span', r.rank + '.', 'task-repo-rank'), el('span', r.name, 'task-repo-name'));
+      if (taskAllowed) {
+        li.append(taskRepoButton('↑', r.name + ' eine Position höher', r.name, 'up', i === 0));
+        li.append(taskRepoButton('↓', r.name + ' eine Position tiefer', r.name, 'down', i === repos.length - 1));
+        if (i > 0) li.append(taskRepoButton('Nach oben', r.name + ' an die erste Stelle', r.name, 'top', false));
+      }
+      return li;
+    });
+    patchChildren(list, nodes);
+    const resets = [];
+    if (taskAllowed && repos.length >= 2 && order.source === 'dashboard') {
+      const reset = button('Auf .env zurücksetzen', { size: 36 });
+      reset.classList.add('task-repo-reset');
+      resets.push(reset);
+    }
+    patchChildren(taskById('task-repo-reset'), resets);
+    const notes = taskById('task-repo-notes');
+    notes.hidden = !taskRepoError;
+    patchChildren(notes, taskRepoError ? [el('span', taskRepoError, 'task-slot-error')] : []);
+    // A move redraws the rows: give the focus back to the same button of the moved repository, once.
+    if (!taskRepoBusy && taskRepoFocus) {
+      const row = Array.from(list.children).find((li) => li.querySelector('.task-repo-name') && li.querySelector('.task-repo-name').textContent === taskRepoFocus.repo);
+      const buttons = row ? Array.from(row.querySelectorAll('button.task-repo-move')) : [];
+      const target = buttons.find((b) => b.dataset.move === taskRepoFocus.move && !b.disabled) || buttons.find((b) => !b.disabled);
+      if (target && typeof target.focus === 'function') target.focus();
+      taskRepoFocus = null;
+    }
+  }
+
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    const move = target ? target.closest('button.task-repo-move') : null;
+    if (move && !move.disabled && !taskRepoBusy && taskLast && taskLast.repository_order) {
+      const names = (taskLast.repository_order.repositories || []).map((r) => r.name);
+      const order = taskRepoOrder(names, move.dataset.repo, move.dataset.move);
+      if (order) {
+        taskRepoFocus = { repo: move.dataset.repo, move: move.dataset.move };
+        taskRepos('PUT', { order });
+      }
+    }
+    const repoReset = target ? target.closest('button.task-repo-reset') : null;
+    if (repoReset && !taskRepoBusy) {
+      taskRepoFocus = null;
+      taskRepos('DELETE', null);
+    }
     const step = target ? target.closest('button.task-slot-step') : null;
     if (step && !step.disabled) taskSlots('PUT', JSON.parse(step.dataset.body));
     const reset = target ? target.closest('button.task-slot-reset') : null;
@@ -485,6 +604,7 @@ export const TASKS_JS = `
     taskById('tasks-error').hidden = true;
     renderTaskSlots(state);
     renderTaskHolds(state);
+    renderTaskRepos(state);
     renderTaskPill(state);
     const issues = state.issues || [];
     const groups = taskGroups(state);
@@ -639,9 +759,24 @@ const PILL_HTML = `<div class="g task-pill" id="task-pill" role="group" aria-lab
       <span class="task-pill-chips" id="task-pill-chips"></span>
     </div>`;
 
+/** How "Als Nächstes" is ordered (#675), shown under the column title. */
+export const ORDER_NOTE =
+  'Reihenfolge: Spalte (nur column_first) → Repository-Rang → Priorität → ältestes Issue. Fortsetzungen und fällige Retries stehen vor neuen Issues.';
+
+const REPOS_HTML = `<details class="g task-more" id="task-repos" hidden>
+      <summary>Repositories <span class="task-repo-source" id="task-repo-source"></span></summary>
+      <div class="task-more-body">
+        <ol class="task-repo-list" id="task-repo-list" aria-label="Reihenfolge der Repositories"></ol>
+        <div id="task-repo-reset"></div>
+        <p class="task-slot-notes" id="task-repo-notes" role="status" hidden></p>
+      </div>
+    </details>`;
+
 const column = (c: TaskColumn): string => `
     <section class="g task-col" aria-label="${escapeHtml(c.title)}" style="--col: ${c.color}">
       <div class="task-col-head"><span class="task-col-name"><span class="task-col-dot" aria-hidden="true"></span><h2 id="col-${c.key}-title">${escapeHtml(c.title)}</h2></span><span class="task-count" id="col-${c.key}-count">00</span></div>
+${c.key === 'next' ? `
+      <p class="task-col-note" id="col-next-order">${escapeHtml(ORDER_NOTE)}</p>` : ''}
       <div class="task-list" id="col-${c.key}"><p class="task-empty">${escapeHtml(c.empty)}</p></div>
     </section>`;
 
@@ -656,6 +791,7 @@ export const TASKS_HTML = page({
     <p class="task-off" id="tasks-error" role="status" hidden></p>
     <p class="task-off" id="tasks-controls-off" hidden>${escapeHtml(CONTROLS_OFF)}</p>
     <p class="task-slot-notes" id="task-slot-notes" hidden></p>
+    ${REPOS_HTML}
     <details class="g task-more" id="task-more" hidden>
       <summary>Spalten-Limits, Reservierungen und Modelle</summary>
       <div class="task-more-body">

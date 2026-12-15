@@ -99,6 +99,22 @@ export interface DispatchOrderOptions {
   order?: DispatchOrder;
   /** `tracker.active_states` in board order; read by `column_first` only. */
   activeStates?: readonly string[];
+  /**
+   * Repository rank (`owner/name`, best first): the effective order from `GITHUB_REPOSITORY` or the dashboard. Compared
+   * after the column and before the priority; case is ignored. Fewer than two entries: no rank.
+   */
+  repositoryOrder?: readonly string[];
+}
+
+/**
+ * The repository of an issue, lowercased: `native_ref.repository` when it is a non-empty string, else the part of
+ * `identifier` before the last `#` (empty without `#`).
+ */
+export function issueRepositoryKey(issue: { identifier: string; native_ref?: Issue['native_ref'] }): string {
+  const native = issue.native_ref?.repository;
+  if (typeof native === 'string' && native.trim() !== '') return native.trim().toLowerCase();
+  const hash = issue.identifier.lastIndexOf('#');
+  return hash < 0 ? '' : issue.identifier.slice(0, hash).trim().toLowerCase();
 }
 
 /**
@@ -111,11 +127,14 @@ function columnRank(state: string, activeStates: readonly string[]): number {
 }
 
 /**
- * Priority 1..4 first (others and null after), then oldest created_at (null last), then identifier. With
- * `order: 'column_first'` the board column comes before all of that: the rightmost column of `activeStates` first, so
- * issues close to done get free slots before new ones.
+ * Repository rank first (`repositoryOrder`, a repository not listed after every listed one), then priority 1..4
+ * (others and null after), then oldest created_at (null last), then identifier. With `order: 'column_first'` the
+ * board column comes before all of that: the rightmost column of `activeStates` first, so issues close to done get
+ * free slots before new ones.
  */
-export function sortForDispatch<T extends Pick<Issue, 'priority' | 'created_at' | 'identifier' | 'state'>>(
+export function sortForDispatch<
+  T extends Pick<Issue, 'priority' | 'created_at' | 'identifier' | 'state'> & { native_ref?: Issue['native_ref'] },
+>(
   issues: readonly T[],
   options: DispatchOrderOptions = {},
 ): T[] {
@@ -126,10 +145,31 @@ export function sortForDispatch<T extends Pick<Issue, 'priority' | 'created_at' 
     if (value === undefined) rank.set(state, (value = columnRank(state, activeStates)));
     return value;
   };
+  const repositories = options.repositoryOrder ?? [];
+  const repositoryIndex = new Map<string, number>();
+  if (repositories.length >= 2) {
+    repositories.forEach((name, index) => {
+      const key = name.trim().toLowerCase();
+      if (!repositoryIndex.has(key)) repositoryIndex.set(key, index);
+    });
+  }
+  const repositoryRank = new Map<string, number>();
+  const repositoryRankOf = (issue: T): number => {
+    let value = repositoryRank.get(issue.identifier);
+    if (value === undefined) {
+      value = repositoryIndex.get(issueRepositoryKey(issue)) ?? repositories.length;
+      repositoryRank.set(issue.identifier, value);
+    }
+    return value;
+  };
   return [...issues].sort((a, b) => {
     if (activeStates.length > 0) {
       const byColumn = rankOf(b.state) - rankOf(a.state);
       if (byColumn !== 0) return byColumn;
+    }
+    if (repositoryIndex.size > 0) {
+      const byRepository = repositoryRankOf(a) - repositoryRankOf(b);
+      if (byRepository !== 0) return byRepository;
     }
     const byPriority = priorityRank(a.priority) - priorityRank(b.priority);
     if (byPriority !== 0 && !Number.isNaN(byPriority)) return byPriority;

@@ -18,6 +18,7 @@ function input(overrides: Partial<PlanInput> = {}, front: Record<string, unknown
     holds: new Map(),
     gate: null,
     waitingForSubIssues: () => [],
+    repositoryOrder: [],
     ...overrides,
   };
 }
@@ -352,7 +353,44 @@ describe('dispatch plan', () => {
     });
   });
 
+  describe('repository rank (#675)', () => {
+    const repoIssue = (repo: string, id: string, fields: Partial<Issue> = {}) => makeIssue({ id, identifier: `${repo}#${id}`, state: 'Todo', ...fields });
+
+    it('gives the only slot to the repository ranked first, even against an older p1 issue', () => {
+      const candidates = [
+        repoIssue('owner/a', 'a-old-p1', { priority: 1, created_at: new Date('2025-01-01') }),
+        repoIssue('owner/b', 'b-new-p4', { priority: 4, created_at: new Date('2026-09-01') }),
+      ];
+      const plan = planDispatch(input({ candidates, repositoryOrder: ['owner/b', 'owner/a'] }, { agent: { max_concurrent_agents: 1 } }));
+      assert.deepEqual(rows(plan), [
+        [1, 'b-new-p4', 'next', 'start', 'ready'],
+        [2, 'a-old-p1', 'next', 'wait', 'no_free_slot'],
+      ]);
+      const envOrder = planDispatch(input({ candidates, repositoryOrder: ['owner/a', 'owner/b'] }, { agent: { max_concurrent_agents: 1 } }));
+      assert.deepEqual(rows(envOrder).map((row) => row[1]), ['a-old-p1', 'b-new-p4']);
+    });
+
+    it('keeps continuations and due retries ahead of a new candidate with a better rank', () => {
+      const plan = planDispatch(
+        input(
+          {
+            retries: [retry(repoIssue('owner/a', 'a-retry'), 'failure'), retry(repoIssue('owner/a', 'a-cont'), 'continuation')],
+            candidates: [repoIssue('owner/b', 'b-new', { priority: 1 })],
+            repositoryOrder: ['owner/b', 'owner/a'],
+          },
+          { agent: { max_concurrent_agents: 2 } },
+        ),
+      );
+      assert.deepEqual(rows(plan), [
+        [1, 'a-cont', 'next', 'start', 'ready'],
+        [2, 'a-retry', 'next', 'start', 'ready'],
+        [3, 'b-new', 'next', 'wait', 'no_free_slot'],
+      ]);
+    });
+  });
+
   it('formats reason times in UTC', () => {
+
     assert.equal(planTime(new Date('2026-10-03T18:00:59Z')), '2026-10-03 18:00 UTC');
   });
 });

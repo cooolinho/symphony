@@ -75,6 +75,11 @@ export interface PlanInput {
   gate: { until: Date; window: string } | null;
   /** Open sub-issues a candidate waits for (roles with `wait_for_sub_issues`); empty when it waits for none. */
   waitingForSubIssues: (issue: Issue) => string[];
+  /**
+   * Effective repository rank (`effectiveRepositoryOrder`: `GITHUB_REPOSITORY` or the dashboard override), best first;
+   * `[]` = no rank. Required so every caller (tick, retry timers, --dry-run, dashboard) passes the same order.
+   */
+  repositoryOrder: readonly string[];
 }
 
 export interface PlanItem {
@@ -138,7 +143,9 @@ function waitingRetryReason(retry: PlanRetry): PlanReason {
  * The tick, the retry timers, --dry-run and the dashboard all read this one function.
  *
  * Order rule: work in flight first (continuations, then due retries), then new candidates; each group by
- * `sortForDispatch` (with `agent.dispatch_order: column_first` the rightmost board column first). A continuation keeps the slot its session left, so no new candidate takes it in the gap.
+ * `sortForDispatch` (with `agent.dispatch_order: column_first` the rightmost board column first, then the repository
+ * rank of `repositoryOrder`, then priority and age). The groups stay apart, so a better repository rank never moves a
+ * new candidate ahead of work in flight. A continuation keeps the slot its session left, so no new candidate takes it in the gap.
  * Slots are handed out walking that order; an issue that waits for a hold, a column limit or sub-issues takes none.
  * Reserved slots (`agent.reserved_slots_by_role`) stay free for their role: an issue of role R starts only while the
  * free slots exceed the unused reservations of the other roles.
@@ -155,7 +162,7 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     if (entry.role !== undefined) byRole.set(entry.role, (byRole.get(entry.role) ?? 0) + 1);
   }
   const reserved = activeReservations(config.agent);
-  const order = { order: config.agent.dispatchOrder, activeStates: config.tracker.activeStates };
+  const order = { order: config.agent.dispatchOrder, activeStates: config.tracker.activeStates, repositoryOrder: input.repositoryOrder };
   const holdOf = (issue: PlanIssue): { model: string; until: Date | null } | null => {
     const family = modelFamilyOf(plannedModel(issue, config));
     const hold = family === null ? undefined : input.holds.get(family);

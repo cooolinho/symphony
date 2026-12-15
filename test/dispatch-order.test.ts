@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { planDispatch, type PlanInput, type PlanRetry } from '../src/orchestrator/dispatch-plan.ts';
-import { sortForDispatch } from '../src/orchestrator/eligibility.ts';
+import { issueRepositoryKey, sortForDispatch } from '../src/orchestrator/eligibility.ts';
 import type { Issue } from '../src/tracker/types.ts';
 import { baseFront, makeIssue, makeWorkflow, tempDir } from './helpers.ts';
 
@@ -23,6 +23,7 @@ function input(overrides: Partial<PlanInput>, agent: Record<string, unknown>): P
     holds: new Map(),
     gate: null,
     waitingForSubIssues: () => [],
+    repositoryOrder: [],
     ...overrides,
   };
 }
@@ -140,5 +141,81 @@ describe('planDispatch with dispatch_order', () => {
         ['ready-p1', 'start', 'ready'],
       ],
     );
+  });
+});
+
+describe('repository rank (#675)', () => {
+  const ORDER = ['owner/a', 'owner/b'];
+  const repoIssue = (repo: string, id: string, fields: Partial<Issue> = {}) => makeIssue({ id, identifier: `${repo}#${id}`, ...fields });
+
+  it('ranks the repository before priority and age (priority mode)', () => {
+    const list = [
+      repoIssue('owner/b', '1', { state: 'Ready', priority: 1, created_at: new Date('2025-01-01') }),
+      repoIssue('owner/a', '2', { state: 'Ready', priority: 3, created_at: new Date('2026-06-01') }),
+    ];
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ORDER }).map((i) => i.identifier), ['owner/a#2', 'owner/b#1']);
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ['owner/b', 'owner/a'] }).map((i) => i.identifier), ['owner/b#1', 'owner/a#2']);
+  });
+
+  it('column_first: the column wins over the rank; inside a column the rank wins over priority and age', () => {
+    const list = [
+      repoIssue('owner/a', 'ready', { state: 'Ready', priority: 3, created_at: new Date('2026-06-01') }),
+      repoIssue('owner/b', 'review', { state: 'Agent review', priority: 4, created_at: new Date('2026-09-01') }),
+      repoIssue('owner/b', 'ready-old', { state: 'Ready', priority: 1, created_at: new Date('2025-01-01') }),
+    ];
+    const ids = sortForDispatch(list, { order: 'column_first', activeStates: BOARD, repositoryOrder: ORDER }).map((i) => i.id);
+    assert.deepEqual(ids, ['review', 'ready', 'ready-old']);
+  });
+
+  it('keeps priority, age and identifier inside one repository, with and without a rank', () => {
+    const list = [
+      repoIssue('owner/a', 'c', { priority: 2, created_at: new Date('2026-01-01') }),
+      repoIssue('owner/a', 'b', { priority: 2, created_at: new Date('2026-01-01') }),
+      repoIssue('owner/a', 'old', { priority: 2, created_at: new Date('2025-01-01') }),
+      repoIssue('owner/a', 'p1', { priority: 1, created_at: new Date('2026-09-01') }),
+    ];
+    const expected = ['p1', 'old', 'b', 'c'];
+    assert.deepEqual(sortForDispatch(list).map((i) => i.id), expected);
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ORDER }).map((i) => i.id), expected);
+  });
+
+  it('without a list, with an empty list or one repository the order is unchanged', () => {
+    const list = [
+      repoIssue('owner/b', 'old', { priority: 2, created_at: new Date('2025-01-01') }),
+      repoIssue('owner/a', 'new', { priority: 2, created_at: new Date('2026-01-01') }),
+    ];
+    const expected = ['old', 'new'];
+    assert.deepEqual(sortForDispatch(list).map((i) => i.id), expected);
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: [] }).map((i) => i.id), expected);
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ['owner/a'] }).map((i) => i.id), expected);
+  });
+
+  it('sorts a repository that is not listed after every listed one', () => {
+    const list = [
+      repoIssue('other/x', 'x', { priority: 1, created_at: new Date('2020-01-01') }),
+      repoIssue('owner/b', 'b', { priority: 4, created_at: new Date('2026-01-01') }),
+      repoIssue('owner/a', 'a', { priority: 4, created_at: new Date('2026-01-01') }),
+    ];
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ORDER }).map((i) => i.id), ['a', 'b', 'x']);
+  });
+
+  it('ignores case in the list and in the issue', () => {
+    const list = [
+      repoIssue('owner/b', 'b', { priority: 1, created_at: new Date('2025-01-01') }),
+      repoIssue('Owner/A', 'a', { priority: 4, created_at: new Date('2026-01-01') }),
+    ];
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ['OWNER/a', 'owner/B'] }).map((i) => i.id), ['a', 'b']);
+  });
+
+  it('issueRepositoryKey reads native_ref.repository, else the identifier before #, lowercased', () => {
+    assert.equal(issueRepositoryKey({ identifier: 'Owner/A#1' }), 'owner/a');
+    assert.equal(issueRepositoryKey({ identifier: 'x#1', native_ref: { repository: 'Owner/B' } }), 'owner/b');
+    assert.equal(issueRepositoryKey({ identifier: 'owner/c#1', native_ref: { repository: '' } }), 'owner/c');
+    assert.equal(issueRepositoryKey({ identifier: 'no-hash', native_ref: null }), '');
+    const list = [
+      makeIssue({ id: 'b', identifier: 'B-1', native_ref: { repository: 'owner/b' }, priority: 1 }),
+      makeIssue({ id: 'a', identifier: 'A-1', native_ref: { repository: 'Owner/A' }, priority: 4 }),
+    ];
+    assert.deepEqual(sortForDispatch(list, { repositoryOrder: ORDER }).map((i) => i.id), ['a', 'b']);
   });
 });

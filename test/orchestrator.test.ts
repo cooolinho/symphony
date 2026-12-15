@@ -3948,6 +3948,169 @@ describe('agent slots set on the dashboard', () => {
   });
 });
 
+describe('repository order set on the dashboard (#675)', () => {
+  const hanging = () =>
+    new FakeRunner((turn, params) => new Promise((resolve) => params.signal.addEventListener('abort', () => resolve({ ok: false, turnId: String(turn), code: 'turn_cancelled', message: 'cancelled' }))));
+  const front = (agent: Record<string, unknown> = {}) => ({
+    tracker: { kind: 'github_project', provider: { owner: 'owner', project_number: 1, token: 'test-token', repositories: '$GITHUB_REPOSITORY' } },
+    agent,
+  });
+  const env = (repos: string) => ({ GITHUB_REPOSITORY: repos });
+  const names = (s: Setup) => snapshot(s).repository_order.repositories.map((entry) => entry.name);
+  const repoIssue = (repo: string, n: number, priority: number | null = null) =>
+    makeIssue({ id: `${repo}-${n}`, identifier: `owner/${repo}#${n}`, priority, created_at: new Date(Date.UTC(2026, 0, n)) });
+  const stateFile = (logDir: string, repos: string) => path.join(logDir, 'state', `${repos}.json`);
+
+  it('reports the .env order, changes it, refuses bad bodies and resets it', async () => {
+    const s = setup({ front: front(), env: env('owner/a,owner/b,owner/c') });
+    assert.deepEqual(snapshot(s).repository_order, {
+      source: 'env',
+      repositories: [{ name: 'owner/a', rank: 1 }, { name: 'owner/b', rank: 2 }, { name: 'owner/c', rank: 3 }],
+    });
+    const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/c', 'OWNER/A', 'owner/b'] });
+    assert.deepEqual(result, {
+      ok: true,
+      changed: true,
+      source: 'dashboard',
+      repositories: [{ name: 'owner/c', rank: 1 }, { name: 'owner/a', rank: 2 }, { name: 'owner/b', rank: 3 }],
+    });
+    assert.equal(snapshot(s).repository_order.source, 'dashboard');
+
+    const invalid = async (body: unknown, pattern: RegExp) => {
+      const refused = await s.orchestrator.updateRepositoryOrder(body);
+      assert.equal(refused.ok, false, JSON.stringify(body));
+      assert.match(refused.ok === false && refused.reason === 'invalid' ? refused.message : '', pattern);
+    };
+    await invalid({ order: ['owner/a', 'owner/b', 'owner/x'] }, /owner\/x is not a configured repository; use owner\/a, owner\/b, owner\/c/);
+    await invalid({ order: ['owner/a', 'owner/a', 'owner/b'] }, /owner\/a is listed twice/);
+    await invalid({ order: ['owner/a', 'owner/b'] }, /order misses owner\/c/);
+    await invalid({ order: 'owner/a' }, /list of repository names/);
+    await invalid({ repositories: [] }, /unknown field repositories/);
+    await invalid({}, /set order/);
+    await invalid(null, /JSON object/);
+    assert.deepEqual(names(s), ['owner/c', 'owner/a', 'owner/b'], 'a refused update changes nothing');
+
+    const reset = await s.orchestrator.resetRepositoryOrder();
+    assert.equal(reset.ok && reset.changed, true);
+    assert.equal(reset.ok && reset.source, 'env');
+    assert.deepEqual(names(s), ['owner/a', 'owner/b', 'owner/c']);
+    const again = await s.orchestrator.resetRepositoryOrder();
+    assert.equal(again.ok && again.changed, false);
+    await s.orchestrator.shutdown(1_000);
+    assert.deepEqual(await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a', 'owner/c'] }), { ok: false, reason: 'stopping' });
+    assert.deepEqual(await s.orchestrator.resetRepositoryOrder(), { ok: false, reason: 'stopping' });
+  });
+
+  it('refuses an order with a single repository', async () => {
+    const s = setup({ front: front(), env: env('owner/a') });
+    assert.deepEqual(snapshot(s).repository_order, { source: 'env', repositories: [{ name: 'owner/a', rank: 1 }] });
+    const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/a'] });
+    assert.match(result.ok === false && result.reason === 'invalid' ? result.message : '', /at least two/);
+  });
+
+  it('the same order is no change: no state write, no history entry', async () => {
+    const logDir = tempDir();
+    const dir = tempDir();
+    const history = new HistoryLog(path.join(dir, 'repositories'), new PricingStore(path.join(dir, 'model-costs.yml'), Logger.silent()), Logger.silent());
+    const s = setup({ front: front(), env: env('owner/a,owner/b'), logDir, history });
+    const file = stateFile(logDir, 'owner_a+owner_b');
+    const same = await s.orchestrator.updateRepositoryOrder({ order: ['owner/a', 'owner/b'] });
+    assert.equal(same.ok && same.changed, false);
+    assert.equal(same.ok && same.source, 'env');
+    assert.equal(fs.existsSync(file), false, 'no state file written');
+    assert.equal(readHistory(history.dir, null).entries.filter((entry) => entry.event === 'repository_order_changed').length, 0);
+
+    await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    const before = fs.readFileSync(file, 'utf8');
+    const entries = readHistory(history.dir, null).entries.filter((entry) => entry.event === 'repository_order_changed').length;
+    const again = await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    assert.equal(again.ok && again.changed, false);
+    assert.equal(again.ok && again.source, 'dashboard');
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.equal(readHistory(history.dir, null).entries.filter((entry) => entry.event === 'repository_order_changed').length, entries);
+  });
+
+  it('writes repository_order_changed for every repository and logs the change', async () => {
+    const dir = tempDir();
+    const history = new HistoryLog(path.join(dir, 'repositories'), new PricingStore(path.join(dir, 'model-costs.yml'), Logger.silent()), Logger.silent());
+    const lines: string[] = [];
+    const logger = Logger.create({ sinks: [{ name: 'memory', write: (line) => lines.push(line) }], level: 'debug' });
+    const s = setup({ front: front(), env: env('owner/a,owner/b'), history, logger });
+    await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    for (const repo of ['owner/a', 'owner/b']) {
+      const entry = readHistory(history.dir, repo).entries.find((e) => e.event === 'repository_order_changed');
+      assert.deepEqual(entry?.fields, { repo, source: 'dashboard', old: 'owner/a, owner/b', new: 'owner/b, owner/a' }, repo);
+    }
+    assert.ok(lines.some((line) => line.includes('repository order changed on the dashboard: owner/a, owner/b -> owner/b, owner/a')));
+    await s.orchestrator.resetRepositoryOrder();
+    const reset = readHistory(history.dir, 'owner/a').entries.filter((e) => e.event === 'repository_order_changed').at(-1);
+    assert.deepEqual(reset?.fields, { repo: 'owner/a', source: 'reset', old: 'owner/b, owner/a', new: 'owner/a, owner/b' });
+    assert.ok(lines.some((line) => line.includes('repository order reset to .env: owner/b, owner/a -> owner/a, owner/b')));
+  });
+
+  it('reorders the queue with the next plan and keeps running agents', async () => {
+    const s = setup({
+      runner: hanging(),
+      front: front({ max_concurrent_agents: 1 }),
+      env: env('owner/a,owner/b'),
+      issues: [repoIssue('a', 1, 1), repoIssue('a', 2, 1), repoIssue('b', 3, 3), repoIssue('b', 4, 3)],
+    });
+    await s.orchestrator.tickNow();
+    await until(() => snapshot(s).running.length === 1 && s.runner.sessions.length === 1, 3_000, 'one running');
+    assert.equal(snapshot(s).running[0]?.issue_identifier, 'owner/a#1');
+    assert.deepEqual(snapshot(s).queue.map((item) => item.issue_identifier), ['owner/a#2', 'owner/b#3', 'owner/b#4']);
+    await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    await s.orchestrator.tickNow();
+    // Repository rank comes before priority: b's p3 issues move ahead of a's p1 issue.
+    assert.deepEqual(snapshot(s).queue.map((item) => item.issue_identifier), ['owner/b#3', 'owner/b#4', 'owner/a#2']);
+    assert.equal(snapshot(s).running[0]?.issue_identifier, 'owner/a#1', 'the running agent keeps running');
+    assert.equal(s.runner.sessions.length, 1);
+    // The dry run with the same order gives the same sequence.
+    const issues = [...s.tracker.issues.values()].filter((issue) => issue.identifier !== 'owner/a#1');
+    const plan = dryRunPlan(issues, s.workflow.current.config, s.tracker, new Map(), s.clock.now(), new Set(), ['owner/b', 'owner/a']);
+    assert.deepEqual(plan.map((item) => item.issueId), ['b-3', 'b-4', 'a-2']);
+    await s.orchestrator.shutdown(1_000);
+  });
+
+  it('survives a restart; an old state file without the field means .env', async () => {
+    const logDir = tempDir();
+    const first = setup({ front: front(), env: env('owner/a,owner/b'), logDir });
+    await first.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    const file = stateFile(logDir, 'owner_a+owner_b');
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(json.version, 1);
+    assert.deepEqual(json.repository_order, ['owner/b', 'owner/a']);
+    const second = setup({ front: front(), env: env('owner/a,owner/b'), logDir });
+    assert.deepEqual(snapshot(second).repository_order.source, 'dashboard');
+    assert.deepEqual(names(second), ['owner/b', 'owner/a']);
+    await second.orchestrator.resetRepositoryOrder();
+    assert.equal('repository_order' in JSON.parse(fs.readFileSync(file, 'utf8')), false, 'reset removes the field');
+
+    fs.writeFileSync(file, JSON.stringify({ version: 1, model_holds: [] }));
+    const old = setup({ front: front(), env: env('owner/a,owner/b'), logDir });
+    assert.equal(snapshot(old).repository_order.source, 'env');
+    assert.deepEqual(names(old), ['owner/a', 'owner/b']);
+  });
+
+  it('keeps the order when GITHUB_REPOSITORY gains or loses a repository', async () => {
+    const logDir = tempDir();
+    const first = setup({ front: front(), env: env('owner/a,owner/b'), logDir });
+    await first.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a'] });
+    // A new repository: a new state file, the order moves over, the new repository comes last.
+    const added = setup({ front: front(), env: env('owner/a,owner/b,owner/c'), logDir });
+    assert.equal(snapshot(added).repository_order.source, 'dashboard');
+    assert.deepEqual(names(added), ['owner/b', 'owner/a', 'owner/c']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(stateFile(logDir, 'owner_a+owner_b+owner_c'), 'utf8')).repository_order, ['owner/b', 'owner/a', 'owner/c']);
+    // A removed repository drops out silently.
+    const removed = setup({ front: front(), env: env('owner/b,owner/c'), logDir });
+    assert.deepEqual(names(removed), ['owner/b', 'owner/c']);
+    assert.equal(snapshot(removed).repository_order.source, 'dashboard');
+    // Without a neighbour that shares a repository the .env order applies.
+    const other = setup({ front: front(), env: env('owner/x,owner/y'), logDir });
+    assert.equal(snapshot(other).repository_order.source, 'env');
+  });
+});
+
 describe('reserved slots by role', () => {
   const hanging = () =>
     new FakeRunner((turn, params) => new Promise((resolve) => params.signal.addEventListener('abort', () => resolve({ ok: false, turnId: String(turn), code: 'turn_cancelled', message: 'cancelled' }))));

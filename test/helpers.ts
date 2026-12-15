@@ -460,6 +460,8 @@ export interface RenderedPage {
   fetches: Array<{ url: string; method: string; body?: unknown }>;
   /** The page's setInterval(fn, ms) calls (the timers never fire on their own). */
   intervals: Array<{ fn: () => unknown; ms: number }>;
+  /** The page's setTimeout(fn, ms) calls (they never fire on their own; call `fn` to run one). */
+  timeouts: Array<{ fn: () => unknown; ms: number }>;
   confirms: string[];
   /** Number of history.back() calls. */
   backs: number;
@@ -485,12 +487,13 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
   let timerId = 0;
   const timer = () => ++timerId;
   const intervals: RenderedPage['intervals'] = [];
+  const timeouts: RenderedPage['timeouts'] = [];
   const sandbox: Record<string, unknown> = {
     document,
     location,
     history: { length: opts.historyLength ?? 1, back: () => { page.backs++; }, replaceState: (_s: unknown, _t: string, u?: string) => u && setLocation(new URL(u, url)), pushState: () => {} },
     localStorage: { getItem: (k: string) => { if (storageThrows) throw new Error('SecurityError'); return store.get(k) ?? null; }, setItem: (k: string, v: unknown) => { if (storageThrows) throw new Error('SecurityError'); store.set(k, String(v)); }, removeItem: (k: string) => void store.delete(k) },
-    setTimeout: timer,
+    setTimeout: (fn: () => unknown, ms: number) => (timeouts.push({ fn, ms }), ++timerId),
     setInterval: (fn: () => unknown, ms: number) => (intervals.push({ fn, ms }), ++timerId),
     clearTimeout: () => {},
     clearInterval: () => {},
@@ -555,6 +558,7 @@ export function renderPage(html: string, state?: unknown, opts: RenderOptions = 
     click: (el) => el.dispatch('click', { bubbles: true, button: 0 }),
     fetches,
     intervals,
+    timeouts,
     confirms,
     location,
   };

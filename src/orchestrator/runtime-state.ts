@@ -5,6 +5,7 @@ import type { Logger } from '../log.ts';
 import { errorMessage } from '../util/errors.ts';
 import { configuredRepositories } from '../tracker/github-project/settings.ts';
 import type { TrackerConfig } from '../workflow/config.ts';
+import { repositoryOrderOf } from './repository-order.ts';
 import { limitOverrideJson, limitOverrideOf, NO_LIMIT_OVERRIDE, type AgentLimitOverride } from './limits.ts';
 
 /** No session of `model` starts until `until`: the model hit its own usage limit. */
@@ -44,6 +45,8 @@ export interface RuntimeState {
   pausedIssues: OperatorPause[];
   /** Agent slots set on the dashboard; they take precedence over `WORKFLOW.md`. */
   settings: AgentLimitOverride;
+  /** Repository order set on the dashboard (lowercased, best first); null = the order of `GITHUB_REPOSITORY`. */
+  repositoryOrder: string[] | null;
 }
 
 interface ModelHoldJson {
@@ -66,6 +69,8 @@ interface RuntimeStateJson {
     max_concurrent_agents_by_state: Record<string, number>;
     reserved_slots_by_role?: Record<string, number>;
   };
+  /** Written only while the dashboard overrides the order of `GITHUB_REPOSITORY`. */
+  repository_order?: string[];
 }
 
 const MAX_NAME_LENGTH = 100;
@@ -103,7 +108,7 @@ export class RuntimeStateStore {
 
   /** The stored state; holds that ended before `now` are dropped. */
   load(now: Date): RuntimeState {
-    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], settings: NO_LIMIT_OVERRIDE };
+    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], settings: NO_LIMIT_OVERRIDE, repositoryOrder: null };
     if (this.file === null) return empty;
     let text: string;
     try {
@@ -133,7 +138,43 @@ export class RuntimeStateStore {
       operatorHolds: operatorHolds.filter((hold): hold is OperatorHold => hold !== null),
       pausedIssues: pausedIssues.filter((pause): pause is OperatorPause => pause !== null),
       settings: limitOverrideOf(parsed.settings),
+      repositoryOrder: repositoryOrderOf(parsed.repository_order),
     };
+  }
+
+  /**
+   * The repository order of a neighbour state file, for the first start after `GITHUB_REPOSITORY` changed: the file is
+   * named after the repositories, so a changed list starts a new one. Null when this instance's own file exists (or
+   * there is no file), else the stored `repository_order` of the other file in the state folder that names the most
+   * configured repositories (ties: the newest file). Only the order moves over; holds, slots and pauses do not.
+   */
+  previousRepositoryOrder(configured: readonly string[]): string[] | null {
+    if (this.file === null || fs.existsSync(this.file)) return null;
+    const wanted = new Set(configured.map((name) => name.trim().toLowerCase()));
+    const dir = path.dirname(this.file);
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir).filter((name) => name.endsWith('.json') && path.join(dir, name) !== this.file);
+    } catch {
+      return null;
+    }
+    let best: { order: string[]; shared: number; mtime: number } | null = null;
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<RuntimeStateJson> | null;
+        if (parsed === null || typeof parsed !== 'object' || parsed.version !== 1) continue;
+        const order = repositoryOrderOf(parsed.repository_order);
+        if (order === null) continue;
+        const shared = order.filter((entry) => wanted.has(entry)).length;
+        if (shared === 0) continue;
+        const mtime = fs.statSync(file).mtimeMs;
+        if (best === null || shared > best.shared || (shared === best.shared && mtime > best.mtime)) best = { order, shared, mtime };
+      } catch {
+        // An unreadable neighbour is skipped.
+      }
+    }
+    return best?.order ?? null;
   }
 
   save(state: RuntimeState): void {
@@ -157,6 +198,7 @@ export class RuntimeStateStore {
         since: pause.since.toISOString(),
       })),
       settings: limitOverrideJson(state.settings),
+      ...(state.repositoryOrder === null ? {} : { repository_order: [...state.repositoryOrder] }),
     };
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });

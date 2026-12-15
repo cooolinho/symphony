@@ -1,15 +1,14 @@
-import { sleep } from '../../util/async.ts';
 import { errorMessage } from '../../util/errors.ts';
 import { TrackerError } from '../types.ts';
-import { compileIgnoreGlobs, describeChecks, evaluateRollup } from './checks.ts';
 import type { GithubGraphqlClient } from './client.ts';
 import { assertNoGraphqlErrors } from './client.ts';
+import { labelNames, nodes, obj, pullRequestGate, Stop, str, type Json } from './pull-request-gate.ts';
 import {
+  BRANCH_QUERY,
   CREATE_PULL_REQUEST_MUTATION,
-  MERGE_PULL_REQUEST_MUTATION,
   RELEASE_BRANCH_PULL_REQUESTS_QUERY,
-  RELEASE_PULL_REQUEST_QUERY,
   RELEASE_REPOSITORY_QUERY,
+  UPDATE_PULL_REQUEST_MUTATION,
 } from './queries.ts';
 import type { ReleaseSettings } from './settings.ts';
 import { restBase } from './statuses.ts';
@@ -24,14 +23,17 @@ import { restBase } from './statuses.ts';
  * 3. with a base branch other than the default branch: open (or reuse) the pull request base -> default branch titled
  *    `Release vX.Y.Z` and merge it (its checks must pass);
  * 4. create the tag and the GitHub release on that merge commit.
+ *
+ * In a repository with the staging branch (`tracker.provider.staging`) it only prepares the release: the branch
+ * `release/vX.Y.Z` is the staging branch plus the version bump, its pull request goes into the default branch, and a
+ * human merges it and pushes the tag. Symphony checks that the pull request carries nothing that was not on the staging
+ * branch, writes its title and body, and waits for the checks; it merges and tags nothing.
  */
-
-type Json = Record<string, unknown>;
 
 export const CHANGELOG_FILE = 'CHANGELOG.md';
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/;
-/** A push between the read and the merge: the next read sees the new head and its checks. */
-const HEAD_MOVED = /head branch was modified|head ref.*(?:changed|modified)|expected head oid/i;
+/** GitHub's compare API lists at most this many files. */
+const COMPARE_FILES_LIMIT = 300;
 
 export interface ReleaseRequest {
   /** `owner/name` of the release issue's repository. */
@@ -40,7 +42,7 @@ export interface ReleaseRequest {
   issueNumber: number;
   /** `X.Y.Z` or `vX.Y.Z`. */
   version: string;
-  /** The version-bump pull request into the base branch. */
+  /** The version-bump pull request into the base branch (with a staging branch: into the default branch). */
   pullRequest: number;
   /** Release notes (Markdown): the body of the release pull request and of the GitHub release. */
   notes: string;
@@ -48,8 +50,8 @@ export interface ReleaseRequest {
   files: string[];
 }
 
-export type ReleaseStatus = 'published' | 'pending' | 'failed';
-export type ReleaseStep = 'preconditions' | 'merge_bump' | 'merge_release' | 'tag';
+export type ReleaseStatus = 'published' | 'prepared' | 'pending' | 'failed';
+export type ReleaseStep = 'preconditions' | 'prepare' | 'merge_bump' | 'merge_release' | 'tag';
 
 export interface ReleaseResult {
   status: ReleaseStatus;
@@ -60,6 +62,8 @@ export interface ReleaseResult {
   release_url: string | null;
   /** Pull requests merged in this call or found merged. */
   merged: { bump: number | null; release: number | null };
+  /** `prepared` only: the pull request a human merges, and the branches around it. */
+  prepared?: { pull_request: number; url: string | null; merged: boolean; default_branch: string; staging_branch: string; base_branch: string };
   /** What to do next, for the agent. */
   next: string;
   /** Board column of the release issue after the call (set once the release is published). */
@@ -81,11 +85,37 @@ export function releaseReport(result: ReleaseResult, request: Pick<ReleaseReques
   return lines.join('\n');
 }
 
+/** Heading of the comment for a release that waits for a human's merge and tag. */
+export const RELEASE_PREPARED_HEADING = '## Release Prepared';
+
+/** The comment for a prepared release: what a human does now. */
+export function preparedReport(result: ReleaseResult, request: Pick<ReleaseRequest, 'notes'>): string {
+  const { tag, prepared } = result;
+  if (prepared === undefined) throw new Error('the release is not prepared');
+  const main = prepared.default_branch;
+  const steps = [
+    ...(prepared.merged ? [] : [`Merge #${prepared.pull_request} into \`${main}\` with a **merge commit** (no squash).`]),
+    `Tag that merge commit. The tag is the approval for production:\n\n   \`\`\`bash\n   git fetch origin && git tag -a ${tag} -m "${tag}" origin/${main} && git push origin ${tag}\n   \`\`\`\n`,
+    ...(prepared.base_branch !== main ? [`Merge \`${main}\` back into \`${prepared.base_branch}\` with a pull request, so the changelog and the tag reach the next release.`] : []),
+  ];
+  return [
+    RELEASE_PREPARED_HEADING,
+    '',
+    `**${tag}** is ready: pull request #${prepared.pull_request} holds the state of \`${prepared.staging_branch}\` plus the version bump, and its checks passed. Symphony merged nothing and set no tag.`,
+    '',
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
+    '',
+    request.notes.trim(),
+  ].join('\n');
+}
+
 export interface ReleaseDeps {
   client: GithubGraphqlClient;
   settings: ReleaseSettings;
   /** `tracker.provider.base_branch`; null = the bump pull request targets the default branch. */
   baseBranch: string | null;
+  /** `tracker.provider.staging.branch`; a repository that has it only gets its releases prepared. Null: never. */
+  stagingBranch?: string | null;
   rest: { fetch: typeof fetch; endpoint: string; token: string; timeoutMs: number };
   /** Injected for tests. */
   sleep?: (ms: number) => Promise<void>;
@@ -126,41 +156,9 @@ export function unexpectedFiles(changed: readonly string[], allowed: readonly st
   return changed.filter((path) => !permitted.has(clean(path)));
 }
 
-function obj(value: unknown): Json | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : null;
-}
-
-function nodes(connection: unknown): Json[] {
-  const list = obj(connection)?.nodes;
-  return Array.isArray(list) ? (list.map(obj).filter((n) => n !== null) as Json[]) : [];
-}
-
-function labelNames(connection: unknown): string[] {
-  return nodes(obj(connection)?.labels).map((label) => String(label.name ?? '').trim().toLowerCase());
-}
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value !== '' ? value : null;
-}
-
-/** Thrown inside the flow to end the call with a result. */
-class Stop extends Error {
-  readonly status: Exclude<ReleaseStatus, 'published'>;
-  readonly reason: string;
-
-  constructor(status: Exclude<ReleaseStatus, 'published'>, reason: string) {
-    super(reason);
-    this.status = status;
-    this.reason = reason;
-  }
-}
-
 export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest): Promise<ReleaseResult> {
   const { client, settings } = deps;
-  const wait = deps.sleep ?? ((ms: number) => sleep(ms));
-  const now = deps.now ?? Date.now;
-  const deadline = now() + settings.waitMs;
-  const ignore = compileIgnoreGlobs(settings.ignore);
+  const gate = pullRequestGate({ client, repository: request.repository, settings, sleep: deps.sleep, now: deps.now });
   const optOut = settings.optOutLabel.trim().toLowerCase();
   const [owner, name] = request.repository.split('/');
   const merged: ReleaseResult['merged'] = { bump: null, release: null };
@@ -202,7 +200,9 @@ export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest)
       step = 'tag';
       return done('published', `the GitHub release ${tag} exists already`, existingRelease, 'Nothing is left to do: Symphony closed the issue. End your turn.');
     }
-    if (labelNames(repository.issue).includes(optOut)) throw new Stop('failed', `the release issue has the label "${settings.optOutLabel}"`);
+    const staging = await stagingBranch();
+    // A prepared release is merged by a human anyway, so the opt-out label has nothing to stop there.
+    if (staging === null && labelNames(repository.issue).includes(optOut)) throw new Stop('failed', `the release issue has the label "${settings.optOutLabel}"`);
     const last = highestVersionTag(nodes(repository.refs).map((ref) => String(ref.name ?? '')));
     const lastVersion = last === null ? null : parseVersion(last);
     if (lastVersion !== null && compareVersions(version, lastVersion) <= 0) {
@@ -213,10 +213,11 @@ export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest)
       throw new Stop('failed', `the tag ${tag} exists already without a GitHub release (tagged by hand?); pick a higher version or release that tag by hand`);
     }
     const base = deps.baseBranch ?? defaultBranch;
+    if (staging !== null) return await prepare(staging, defaultBranch, base);
 
     // Step 2: the version bump into the base branch.
     step = 'merge_bump';
-    let bump = await readPullRequest(request.pullRequest);
+    let bump = await gate.read(request.pullRequest);
     if (bump === null) throw new Stop('failed', `pull request #${request.pullRequest} does not exist`);
     if (bump.baseRefName !== base) throw new Stop('failed', `pull request #${request.pullRequest} targets \`${String(bump.baseRefName)}\`, not the base branch \`${base}\``);
     const files = obj(bump.files);
@@ -238,7 +239,7 @@ export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest)
     } else {
       if (labelNames(bump).includes(optOut)) throw new Stop('failed', `pull request #${request.pullRequest} has the label "${settings.optOutLabel}"`);
       if (bump.isDraft === true) throw new Stop('failed', `pull request #${request.pullRequest} is a draft`);
-      bump = await mergeWhenGreen(request.pullRequest, `${tag}: Version (#${request.pullRequest})`);
+      bump = await gate.mergeWhenGreen(request.pullRequest, `${tag}: Version (#${request.pullRequest})`);
       merged.bump = request.pullRequest;
     }
     let target = str(obj(bump.mergeCommit)?.oid);
@@ -269,7 +270,7 @@ export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest)
           number = obj(obj(obj(created.data)?.createPullRequest)?.pullRequest)?.number;
           if (typeof number !== 'number') throw new Stop('failed', 'GitHub created no release pull request');
         }
-        const release = await mergeWhenGreen(number, `${title} (#${number})`);
+        const release = await gate.mergeWhenGreen(number, `${title} (#${number})`);
         merged.release = number;
         target = str(obj(release.mergeCommit)?.oid);
       }
@@ -291,46 +292,80 @@ export async function publishRelease(deps: ReleaseDeps, request: ReleaseRequest)
     return done('failed', `publish_release failed: ${message}`, null, 'Explain the reason on the issue and move it to Blocked.');
   }
 
-  async function readPullRequest(number: number): Promise<Json | null> {
-    const response = await client.request<Json>(RELEASE_PULL_REQUEST_QUERY, { owner, name, number });
-    assertNoGraphqlErrors(response.errors, (error) => error.type === 'NOT_FOUND');
-    return obj(obj(obj(response.data)?.repository)?.pullRequest);
+  /** The configured staging branch if this repository has it, else null (the release is published right away). */
+  async function stagingBranch(): Promise<string | null> {
+    const branch = deps.stagingBranch ?? null;
+    if (branch === null) return null;
+    const response = await client.request<Json>(BRANCH_QUERY, { owner, name, qualifiedName: `refs/heads/${branch}` });
+    assertNoGraphqlErrors(response.errors);
+    return obj(obj(obj(response.data)?.repository)?.ref) !== null ? branch : null;
   }
 
-  /** Waits (until the call's deadline) for the checks of pull request `number`, then merges it; returns it merged. */
-  async function mergeWhenGreen(number: number, headline: string): Promise<Json> {
-    for (;;) {
-      const pr = await readPullRequest(number);
-      if (pr === null) throw new Stop('failed', `pull request #${number} does not exist`);
-      if (pr.merged === true) return pr;
-      if (pr.state !== 'OPEN') throw new Stop('failed', `pull request #${number} is closed without being merged`);
-      if (pr.mergeable === 'CONFLICTING') throw new Stop('failed', `pull request #${number} has conflicts with \`${String(pr.baseRefName)}\``);
-      const checks = evaluateRollup(pr.commits, request.repository, ignore);
-      if (checks.state === 'failure') throw new Stop('failed', `the checks of pull request #${number} failed: ${describeChecks(checks.failing)}`);
-      let waiting: string | null = null;
-      if (checks.state === 'pending') waiting = `the checks of pull request #${number} are still running (${describeChecks(checks.pending)})`;
-      else if (pr.mergeable === 'UNKNOWN') waiting = `GitHub has not computed yet whether pull request #${number} can be merged`;
-      if (waiting === null) {
-        const result = await client.request<Json>(MERGE_PULL_REQUEST_MUTATION, {
-          pullRequestId: pr.id,
-          expectedHeadOid: pr.headRefOid,
-          method: settings.method,
-          headline,
-        });
-        if (result.errors.length === 0) {
-          const after = await readPullRequest(number);
-          if (after?.merged === true) return after;
-          waiting = `pull request #${number} is not shown as merged yet`;
-        } else {
-          const message = result.errors.map((e) => e.message).join('; ');
-          if (!HEAD_MOVED.test(message)) throw new Stop('failed', `GitHub refused to merge pull request #${number}: ${message}`);
-          waiting = `the head of pull request #${number} changed while merging`;
-        }
-      }
-      const left = deadline - now();
-      if (left <= 0) throw new Stop('pending', waiting);
-      await wait(Math.min(settings.pollMs, left));
+  /** Checks the release pull request into the default branch and leaves the merge and the tag to a human. */
+  async function prepare(staging: string, defaultBranch: string, base: string): Promise<ReleaseResult> {
+    step = 'prepare';
+    const number = request.pullRequest;
+    const head = `release/${tag}`;
+    const title = `Release ${tag}`;
+    const body = `${request.notes.trim()}\n\nCloses #${request.issueNumber}`;
+    const strict = pullRequestGate({
+      client,
+      repository: request.repository,
+      settings,
+      requireChecks: true,
+      conflictHint: `merge \`${defaultBranch}\` back into \`${base}\`, bring that to \`${staging}\` with a /staging issue, then release again`,
+      sleep: deps.sleep,
+      now: deps.now,
+    });
+    const pr = await strict.read(number);
+    if (pr === null) throw new Stop('failed', `pull request #${number} does not exist`);
+    if (pr.baseRefName !== defaultBranch) {
+      throw new Stop('failed', `pull request #${number} targets \`${String(pr.baseRefName)}\`; with the staging branch \`${staging}\` a release goes from \`${head}\` straight into \`${defaultBranch}\``);
     }
+    // Never the staging or base branch itself: GitHub's "delete head branches" would delete it after the merge.
+    if (pr.headRefName !== head) throw new Stop('failed', `pull request #${number} comes from \`${String(pr.headRefName)}\`, not from \`${head}\``);
+    if (pr.merged !== true && pr.state !== 'OPEN') throw new Stop('failed', `pull request #${number} is closed without being merged`);
+    if (pr.merged !== true) {
+      const extra = unexpectedFiles(await filesOnTopOf(staging, head), request.files);
+      if (extra.length > 0) {
+        throw new Stop(
+          'failed',
+          `\`${head}\` changes files that are not on \`${staging}\` besides the declared version files and ${CHANGELOG_FILE}: ${extra.join(', ')}. ` +
+            `Branch it from \`origin/${staging}\`: a release only carries what was on staging`,
+        );
+      }
+      if (pr.isDraft === true) throw new Stop('failed', `pull request #${number} is a draft`);
+      const updated = await client.request<Json>(UPDATE_PULL_REQUEST_MUTATION, { pullRequestId: pr.id, title, body });
+      if (updated.errors.length > 0) throw new Stop('failed', `GitHub refused to update pull request #${number}: ${updated.errors.map((e) => e.message).join('; ')}`);
+    }
+    const green = await strict.waitUntilGreen(number);
+    const isMerged = green.merged === true;
+    return {
+      ...done(
+        'prepared',
+        isMerged ? `pull request #${number} is merged; a human pushes the tag ${tag}` : `pull request #${number} is ready; a human merges it and pushes the tag ${tag}`,
+        null,
+        'Nothing is left to do: Symphony posted what the human does now and handed the issue over. End your turn; do not merge and do not tag.',
+      ),
+      prepared: { pull_request: number, url: str(green.url), merged: isMerged, default_branch: defaultBranch, staging_branch: staging, base_branch: base },
+    };
+  }
+
+  /** Files `head` changes on top of its common ancestor with `branch` (REST; GraphQL cannot compare files of two refs). */
+  async function filesOnTopOf(branch: string, head: string): Promise<string[]> {
+    const { rest } = deps;
+    const range = `${encodeURIComponent(branch)}...${encodeURIComponent(head)}`;
+    const response = await rest.fetch(`${restBase(rest.endpoint)}/repos/${request.repository}/compare/${range}`, {
+      headers: { Authorization: `Bearer ${rest.token}`, Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(rest.timeoutMs),
+    });
+    const text = await response.text().catch(() => '');
+    if (!response.ok) throw new Stop('failed', `GitHub could not compare \`${branch}\` with \`${head}\`: HTTP ${response.status} ${text.slice(0, 200)}`);
+    const files = obj(JSON.parse(text))?.files;
+    if (!Array.isArray(files)) throw new Stop('failed', `GitHub returned no files for \`${branch}...${head}\``);
+    if (files.length >= COMPARE_FILES_LIMIT) throw new Stop('failed', `\`${head}\` changes ${files.length} or more files on top of \`${branch}\`; a version bump changes only a few`);
+    // A rename counts with both names, so moving a file does not hide it behind a version file's name.
+    return files.map(obj).flatMap((file) => [str(file?.filename), str(file?.previous_filename)].filter((path) => path !== null));
   }
 
   /** REST `POST /repos/{repo}/releases`, creating the tag on `target` (null: the default branch). Returns the release's URL. */

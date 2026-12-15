@@ -678,7 +678,8 @@ export function createGuard(params: GuardParams): TransitionGuard {
 }
 
 /**
- * The tools a session of `role` on `issue` may use: `publish_release` only for a role with `publishes_releases`, tools
+ * The tools a session of `role` on `issue` may use: `publish_release` only for a role with `publishes_releases`,
+ * `publish_staging` only for one with `publishes_staging`, tools
  * that create sub-issues only for a role with `max_sub_issues`,
  * and for a role that reports a design only on an issue it may split into work packages (`subIssueLimit`). A role with
  * `result` hands off through `resultTool` (`report_result`, see `createResultTool`) instead of the adapter's tools that
@@ -693,10 +694,12 @@ export function toolsForRole(
   const subIssues = subIssueLimit(role, issue) !== null;
   const reportsResult = role?.result != null;
   const releases = role?.publishesReleases === true;
+  const staging = role?.publishesStaging === true;
   const allowed = specs.filter(
     (spec) =>
       (subIssues || spec.createsSubIssues !== true) &&
       (releases || spec.publishesReleases !== true) &&
+      (staging || spec.publishesStaging !== true) &&
       !(reportsResult && spec.transitionTarget !== undefined),
   );
   return reportsResult && resultTool !== null ? [...allowed, resultTool] : allowed;

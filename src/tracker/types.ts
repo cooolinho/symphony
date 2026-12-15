@@ -106,6 +106,8 @@ export interface AgentToolSpec {
   createsSubIssues?: boolean;
   /** The tool merges into the default branch and tags a release; only roles with `publishes_releases` get it. */
   publishesReleases?: boolean;
+  /** The tool merges into the staging branch; only roles with `publishes_staging` get it. */
+  publishesStaging?: boolean;
   /**
    * For tools that move the issue to another column: the target column named by `args`, or null when the call does
    * not change the column. Symphony's transition guard checks such calls before `execute` runs. May be asynchronous when

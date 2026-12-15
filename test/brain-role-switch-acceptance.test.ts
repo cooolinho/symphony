@@ -218,7 +218,7 @@ describe('role switch: shipped WORKFLOW.md and prompt section', () => {
       identifier: 'acme/app#42',
       title: 'Add invoices',
       state: 'In progress',
-      native_ref: { provider: 'github_project', repository: 'acme/app', number: 42, parent: null, sub_issues: [], base_branch: null },
+      native_ref: { provider: 'github_project', repository: 'acme/app', number: 42, parent: null, sub_issues: [], base_branch: null, staging_branch: null },
     });
     return renderPrompt(template, { issue: issueTemplateValue(issue, commandSkills([])), attempt: null, role, agents: [], ...scope });
   }

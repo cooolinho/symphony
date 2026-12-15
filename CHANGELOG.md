@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-15
+
+### Added
+- Issue-Befehl `/staging` mit der Rolle `stager` (nur lesend): schreibt eine Übersicht über alles, was in `SYMPHONY_BASE_BRANCH` liegt und noch nicht auf Staging ist. Das neue Tool `publish_staging` öffnet einen Pull Request aus einem Schnappschuss (`symphony/staging-<Issue>`) in den Staging-Branch und merged ihn mit Merge-Commit, sobald alle Checks grün sind; ohne einen Check, der wirklich gelaufen ist (keine oder nur übersprungene), wird nicht gemergt. Einschalten mit `SYMPHONY_STAGING_ENABLED=true` (Branch: `SYMPHONY_STAGING_BRANCH`, Standard `staging`). Ein Repository macht mit, indem es den Branch hat
+- Reihenfolge der Repositories festlegen: Auf `/tasks` zeigt der Block „Repositories“ (ab zwei Repositories) den Rang jedes Repositorys mit ↑, ↓, „Nach oben“ und „Auf .env zurücksetzen“; die API hat `PUT`/`DELETE /api/v1/settings/repositories`, `GET /api/v1/state` liefert `repository_order`. Die Reihenfolge übersteht einen Neustart (`repository_order` in der Runtime-State-Datei) und eine Änderung von `GITHUB_REPOSITORY`; jede Änderung schreibt `repository_order_changed` ins Repository-Log. Unter „Als Nächstes“ steht, wonach sortiert wird (#675)
+
+### Changed
+- `/release` in Repositories mit Staging-Branch (nur mit `SYMPHONY_STAGING_ENABLED=true`): bereitet das Release aus dem Staging-Branch nur vor. Symphony prüft, dass `release/vX.Y.Z` außer dem Versions-Bump nichts enthält, was nicht auf Staging war, und übergibt das Issue in `In review` (`release.review_state`); ein Mensch merged und setzt den Tag. Ohne den Branch ändert sich nichts
+- Dispatch-Reihenfolge mit mehreren Repositories: Die Reihenfolge in `GITHUB_REPOSITORY` ist ein Rang nach der Spalte (nur `column_first`) und vor Priorität und Alter; Issues des ersten Repositorys bekommen freie Slots zuerst. Fortsetzungen und fällige Retries bleiben vor neuen Issues; mit einem Repository ändert sich nichts (#675)
+
 ## [1.10.1] - 2026-12-03
 
 ### Changed
