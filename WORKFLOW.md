@@ -44,6 +44,20 @@ tracker:
       checks:
         wait_ms: ${SYMPHONY_RELEASE_CHECKS_WAIT_MS:-240000}  # per publish_release call; the agent calls again while pending
         ignore: ${SYMPHONY_MERGE_IGNORE_CHECKS:-}
+      review_state: In review                # column of a release that is only prepared (see staging below)
+    staging:
+      # true: a role with publishes_staging (roles.stager, issue command /staging) may bring base_branch to the staging
+      # branch with the tool publish_staging: a snapshot of base_branch, a pull request into the branch, merged once its
+      # checks pass. The repository's own workflow deploys the push. Needs base_branch.
+      # A repository takes part by having this branch. There /release changes too: it only prepares the release from the
+      # staging branch (pull request release/vX.Y.Z into the default branch); a human merges it and pushes the tag.
+      # Repositories without the branch keep the release flow above.
+      enabled: ${SYMPHONY_STAGING_ENABLED:-false}
+      branch: ${SYMPHONY_STAGING_BRANCH:-staging}
+      done_state: Done
+      checks:
+        wait_ms: ${SYMPHONY_RELEASE_CHECKS_WAIT_MS:-240000}
+        ignore: ${SYMPHONY_MERGE_IGNORE_CHECKS:-}
   # Board columns: Backlog | Ready | Design | In progress | Testing | Documentation | Agent review | Security review | Blocked | In review | Done
   #   Ready              -> issue analyst (read-only) works out requirements, risks, refined acceptance criteria, type and
   #                         complexity before anything is implemented; later stages get the analysis in their prompt
@@ -93,6 +107,9 @@ tracker:
   #   An issue whose description starts with "/release [vX.Y.Z]" is served by the releaser: once its "blocked by" issues
   #   (or epics whose sub-issues are all closed) are done, it bumps the version files and CHANGELOG.md, and publish_release
   #   merges into the default branch, tags and releases (needs tracker.provider.release.enabled). Symphony closes it.
+  #   In a repository with the staging branch it only prepares the pull request and hands the issue over in In review.
+  #   An issue whose description starts with "/staging" is served by the stager: once its "blocked by" issues are done,
+  #   publish_staging merges everything in base_branch into the staging branch (needs tracker.provider.staging.enabled).
   # If your board names its columns differently, adjust these lists, roles, checks, the prompt below and the role
   # prompts it includes from roles/<role>.md.
   active_states: [Ready, Design, In progress, Testing, Documentation, Agent review, Security review]
@@ -380,6 +397,16 @@ roles:
     may_move_to: [In progress, Blocked]                     # Symphony moves the issue to Done once the release is out
     agents: []                                              # finds the version files with a few searches itself
     claude: { model: sonnet, effort: medium, max_budget_usd: 5 }
+  stager:
+    commands: [staging]                                     # served only for issues whose description starts with /staging
+    states: [Ready, In progress]
+    read_only: true                                         # writes the overview; publish_staging does branch, pull request and merge
+    run_checks: false                                       # publish_staging waits for the pull request's checks instead
+    publishes_staging: true                                 # grants publish_staging (with tracker.provider.staging.enabled)
+    max_turns: 3
+    may_move_to: [In progress, Blocked]                     # Symphony moves the issue to Done once the package is merged
+    agents: []
+    claude: { model: sonnet, effort: medium, max_budget_usd: 3, disallowed_tools: [mcp__tracker__open_pull_request] }
 
 pipeline:
   # A third review with changes_needed does not go back to the developer: the issue moves to Blocked with the
@@ -524,7 +551,7 @@ watchdog:
     max_budget_usd: ${SYMPHONY_WATCHDOG_MAX_BUDGET_USD:-3}  # per diagnosis
     # max_turns: 2                           # the task plus one reminder to call report_diagnosis
 ---
-{% capture branch %}{% if issue.branch_name %}{{ issue.branch_name }}{% else %}symphony/issue-{{ issue.native_ref.number }}{% endif %}{% endcapture %}{% assign base = issue.native_ref.base_branch %}{% assign splittable = false %}{% if issue.complexity == "XL" and issue.native_ref.parent == nil %}{% assign splittable = true %}{% endif %}{% assign integration = false %}{% if issue.native_ref.sub_issues.size > 0 and results.implementation == nil %}{% assign integration = true %}{% endif %}{% assign large_issue = false %}{% if issue.complexity == "L" or issue.complexity == "XL" %}{% assign large_issue = true %}{% endif %}{% assign laravel_reviewer = nil %}{% for agent in agents %}{% assign short = agent.name | split: ":" | last %}{% if short == "laravel-code-reviewer" %}{% assign laravel_reviewer = agent.name %}{% endif %}{% endfor %}{% assign listed_agents = 0 %}{% capture agent_list %}{% for agent in agents %}{% assign short = agent.name | split: ":" | last %}{% assign hidden = false %}{% if short == "design-critic" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% elsif short == "spec-reviewer" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% if laravel_reviewer %}{% assign hidden = true %}{% endif %}{% elsif short == "laravel-code-reviewer" and role == "developer" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% endif %}{% unless hidden %}{% assign listed_agents = listed_agents | plus: 1 %}
+{% capture branch %}{% if issue.branch_name %}{{ issue.branch_name }}{% else %}symphony/issue-{{ issue.native_ref.number }}{% endif %}{% endcapture %}{% assign base = issue.native_ref.base_branch %}{% if role == "stager" or role == "releaser" %}{% assign staging = issue.native_ref.staging_branch %}{% endif %}{% assign splittable = false %}{% if issue.complexity == "XL" and issue.native_ref.parent == nil %}{% assign splittable = true %}{% endif %}{% assign integration = false %}{% if issue.native_ref.sub_issues.size > 0 and results.implementation == nil %}{% assign integration = true %}{% endif %}{% assign large_issue = false %}{% if issue.complexity == "L" or issue.complexity == "XL" %}{% assign large_issue = true %}{% endif %}{% assign laravel_reviewer = nil %}{% for agent in agents %}{% assign short = agent.name | split: ":" | last %}{% if short == "laravel-code-reviewer" %}{% assign laravel_reviewer = agent.name %}{% endif %}{% endfor %}{% assign listed_agents = 0 %}{% capture agent_list %}{% for agent in agents %}{% assign short = agent.name | split: ":" | last %}{% assign hidden = false %}{% if short == "design-critic" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% elsif short == "spec-reviewer" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% if laravel_reviewer %}{% assign hidden = true %}{% endif %}{% elsif short == "laravel-code-reviewer" and role == "developer" %}{% unless large_issue %}{% assign hidden = true %}{% endunless %}{% endif %}{% unless hidden %}{% assign listed_agents = listed_agents | plus: 1 %}
 - `{{ agent.name }}`: {{ agent.description }}{% endunless %}{% endfor %}{% endcapture %}{% assign explorer_agent = nil %}{% assign architect_agent = nil %}{% assign design_critic_agent = nil %}{% assign reviewer_agent = nil %}{% assign spec_agent = nil %}{% assign self_review_agent = nil %}{% assign specialists = "" %}{% for agent in agents %}{% assign short = agent.name | split: ":" | last %}{% if short == "explorer" %}{% assign explorer_agent = agent.name %}{% elsif short == "design-critic" %}{% if large_issue %}{% assign design_critic_agent = agent.name %}{% endif %}{% elsif short == "laravel-architect" %}{% assign architect_agent = agent.name %}{% elsif short == "laravel-code-reviewer" %}{% assign reviewer_agent = agent.name %}{% elsif short == "spec-reviewer" %}{% assign spec_agent = agent.name %}{% elsif short == "laravel-database-engineer" or short == "laravel-filament-developer" or short == "laravel-test-engineer" %}{% capture quoted %}`{{ agent.name }}`{% endcapture %}{% if specialists == "" %}{% assign specialists = quoted %}{% else %}{% assign specialists = specialists | append: ", " | append: quoted %}{% endif %}{% endif %}{% endfor %}{% if large_issue %}{% if laravel_reviewer %}{% assign self_review_agent = laravel_reviewer %}{% else %}{% assign self_review_agent = spec_agent %}{% endif %}{% endif %}{% capture agent_intro %}Subagents you can start with the Agent tool; always pass the name as `subagent_type`. Delegate where a trigger applies (the agent's description and the occasions of your role name them), never for what a few tool calls finish. A subagent sees neither this prompt nor the issue, only your brief, so every brief contains: the issue (identifier, title, the part of the description it needs) and its acceptance criteria, the absolute workspace path (run `pwd`), the task and its boundaries (what to look at, what to leave alone), the output format with `file:line` for every claim, file lists instead of file contents, and a return of about 1,000–2,000 tokens. Treat its findings as candidates: read the cited lines yourself before you rely on them and discard any claim without `file:line`. You stay responsible for the result.{{ agent_list }}{% endcapture %}{% capture analysis_block %}{% if results.analysis %}
 ## Analysis of the issue analyst
 
@@ -663,5 +690,6 @@ The description starts with the command `/{{ issue.command.name }}`{% if issue.c
 {%- when "planner" %}{% include "roles/planner.md" %}
 {%- when "brain-gardener" %}{% include "roles/brain-gardener.md" %}
 {%- when "releaser" %}{% include "roles/releaser.md" %}
+{%- when "stager" %}{% include "roles/stager.md" %}
 {%- else %}{% include "roles/default.md" %}
 {%- endcase %}

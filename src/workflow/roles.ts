@@ -89,6 +89,11 @@ export interface RoleConfig {
    */
   publishesReleases: boolean;
   /**
+   * True grants the `publish_staging` tool (only with `tracker.provider.staging.enabled`), which merges a snapshot of the
+   * base branch into the staging branch. Needs `commands`; the role itself changes nothing, so it may be read-only.
+   */
+  publishesStaging: boolean;
+  /**
    * Plugin subagents (`agents/<name>.md`, names without the plugin prefix) the role may call; null = every one the
    * session may use. Read-only roles never get subagents that can edit files.
    */

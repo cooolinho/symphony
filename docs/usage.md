@@ -882,6 +882,34 @@ release. If checks are still running after a few attempts, or something fails (r
 without a second pull request, tag or release. Releases of several stages are just several release issues, each
 blocked by its epics (and by the previous release issue, so the versions keep their order).
 
+In a repository with a [staging branch](#staging-per-issue-staging), step 3 is yours: Symphony prepares the pull request
+`release/vX.Y.Z` → default branch from the staging branch, comments what to do (`## Release Prepared`) and moves the issue
+to **In review**. You merge it, push the tag and merge the default branch back into the base branch.
+
+## Staging per issue (`/staging`)
+
+For repositories that deploy a `staging` branch: the agents merge many issues into `SYMPHONY_BASE_BRANCH`, and none of
+that deploys. When you want to try the result, put one issue on the board:
+
+```
+#210 /staging                  → waits until #201–#204 are done
+     Blocked by #201, #202, #203, #204
+```
+
+1. The `stager` (`sonnet`, read-only, budget $3) lists what is in the base branch but not on staging and writes an
+   overview: what to test, what else is in, which migrations or new environment variables the deploy brings.
+2. Symphony opens a pull request from a snapshot of the base branch into `staging` and merges it when its checks pass.
+   Your repository's workflow then deploys the push.
+3. Symphony posts the `## Staging Report`, closes #210 and moves it to Done. Whether the deploy worked, you see in GitHub
+   Actions.
+
+A package is always the whole base branch; leaving single issues out is not possible. The label `manual-merge` on the
+issue stops it before the merge.
+
+Set it up once: `SYMPHONY_STAGING_ENABLED=true`, and create the branch in each repository that should take part
+(`git push origin origin/main:refs/heads/staging`). From then on `/release` goes through staging in these repositories.
+Details: [github-project.md](adapters/github-project.md#staging).
+
 ## Continuations and pausing
 
 If a session ends normally but the issue is still in an active column, Symphony starts a **continuation session**

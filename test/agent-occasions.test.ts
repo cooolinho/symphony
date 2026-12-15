@@ -26,7 +26,7 @@ const issue = makeIssue({
   state: 'In progress',
   url: 'https://github.com/acme/app/issues/42',
   labels: ['feature', 'complexity: m'],
-  native_ref: { provider: 'github_project', repository: 'acme/app', number: 42, parent: null, sub_issues: [], base_branch: null },
+  native_ref: { provider: 'github_project', repository: 'acme/app', number: 42, parent: null, sub_issues: [], base_branch: null, staging_branch: null },
 });
 
 const agent = (name: string): Agent => ({ name: `symphony:${name}`, description: `The ${name}.` });

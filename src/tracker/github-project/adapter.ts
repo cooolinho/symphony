@@ -66,7 +66,8 @@ import {
 } from './queries.ts';
 import { KIND, type GithubProjectSettings } from './settings.ts';
 import { actionsJobOf, withJobLogs } from './job-logs.ts';
-import { publishRelease, releaseReport, type ReleaseRequest, type ReleaseResult } from './release.ts';
+import { preparedReport, publishRelease, releaseReport, type ReleaseRequest, type ReleaseResult } from './release.ts';
+import { publishStaging, stagingReport, type StagingRequest, type StagingResult } from './staging.ts';
 import { createMilestone, type MilestoneRef } from './milestones.ts';
 import { postCommitStatus } from './statuses.ts';
 import { createGithubTools } from './tools.ts';
@@ -529,7 +530,8 @@ export class GithubProjectAdapter implements TrackerAdapter {
   /**
    * `publish_release` with the adapter's token and settings; throws without `tracker.provider.release`. Once the release
    * is published, Symphony posts the report on the release issue, closes it and moves it to `release.done_state`: the
-   * agent never moves an issue to a terminal column itself.
+   * agent never moves an issue to a terminal column itself. A prepared release (repository with a staging branch) gets the
+   * steps for the human as comment and moves to `release.review_state`; the issue stays open until the merge closes it.
    */
   async publishRelease(issue: Issue, request: ReleaseRequest): Promise<ReleaseResult> {
     const settings = this.settings.release;
@@ -542,32 +544,56 @@ export class GithubProjectAdapter implements TrackerAdapter {
         client: this.client,
         settings,
         baseBranch: this.settings.baseBranch,
+        stagingBranch: this.settings.staging?.branch ?? null,
         rest: { fetch: (...args) => this.#fetch(...args), endpoint: this.settings.endpoint, token: this.settings.token, timeoutMs: this.settings.requestTimeoutMs },
       },
       request,
     );
+    if (result.status === 'prepared') return { ...result, ...(await this.#finish(issue, ref, 'release', preparedReport(result, request), settings.reviewState, false)) };
     if (result.status !== 'published') return result;
+    return { ...result, ...(await this.#finish(issue, ref, 'release', releaseReport(result, request), settings.doneState, true)) };
+  }
+
+  /**
+   * `publish_staging` with the adapter's token and settings; throws without `tracker.provider.staging`. Once the package
+   * is merged, Symphony posts the report, closes the issue and moves it to `staging.done_state`.
+   */
+  async publishStaging(issue: Issue, request: StagingRequest): Promise<StagingResult> {
+    const { staging: settings, baseBranch } = this.settings;
+    if (settings === null || baseBranch === null) {
+      throw new TrackerError('invalid_tracker_config', 'staging is off: set tracker.provider.staging.enabled (SYMPHONY_STAGING_ENABLED=true) to let a role merge into the staging branch');
+    }
+    const ref = this.#requireRef(issue, 'publish to staging');
+    const result = await publishStaging({ client: this.client, settings, baseBranch }, request);
+    if (result.status !== 'published') return result;
+    return { ...result, ...(await this.#finish(issue, ref, 'staging', stagingReport(result, request, settings.branch), settings.doneState, true)) };
+  }
+
+  /** After a release or a staging package: the report, closing the issue and its column. Failures are only warnings. */
+  async #finish(issue: Issue, ref: IssueRef, kind: 'release' | 'staging', report: string, column: string, close: boolean): Promise<{ issue_status: string; warnings?: string[] }> {
     const warnings: string[] = [];
     let status = issue.state;
     try {
-      await this.postComment(issue, releaseReport(result, request));
+      await this.postComment(issue, report);
     } catch (error) {
-      warnings.push(`could not post the release report: ${errorMessage(error)}`);
+      warnings.push(`could not post the ${kind} report: ${errorMessage(error)}`);
+    }
+    if (close) {
+      try {
+        const closed = await this.client.request<Json>(CLOSE_ISSUE_MUTATION, { issueId: ref.issueId });
+        assertNoGraphqlErrors(closed.errors);
+      } catch (error) {
+        warnings.push(`could not close the ${kind} issue: ${errorMessage(error)}`);
+      }
     }
     try {
-      const closed = await this.client.request<Json>(CLOSE_ISSUE_MUTATION, { issueId: ref.issueId });
-      assertNoGraphqlErrors(closed.errors);
-    } catch (error) {
-      warnings.push(`could not close the release issue: ${errorMessage(error)}`);
-    }
-    try {
-      const next = await this.statusOption(settings.doneState);
-      if (next.option === undefined) throw new Error(`board column "${settings.doneState}" does not exist`);
+      const next = await this.statusOption(column);
+      if (next.option === undefined) throw new Error(`board column "${column}" does not exist`);
       status = await this.#moveTo(ref, next.meta, next.option);
     } catch (error) {
-      warnings.push(`could not move the release issue to "${settings.doneState}": ${errorMessage(error)}`);
+      warnings.push(`could not move the ${kind} issue to "${column}": ${errorMessage(error)}`);
     }
-    return { ...result, issue_status: status, ...(warnings.length > 0 ? { warnings } : {}) };
+    return { issue_status: status, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
   /** Creates a milestone (REST; GraphQL has no mutation for it). 'exists' when GitHub answers 422 already_exists. */

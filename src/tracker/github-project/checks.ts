@@ -98,6 +98,19 @@ export function evaluateRollup(commits: unknown, repository: string, ignore: rea
   return { state, failing, pending, infra: failing.length > 0 && infra, sha };
 }
 
+/**
+ * Whether at least one check really ran and passed. `evaluateRollup` takes a commit whose checks were all skipped as
+ * `success`, which is right for an issue's pull request Symphony has tested itself, but says nothing about a package or
+ * a release.
+ */
+export function anyCheckPassed(commits: unknown, repository: string, ignore: readonly RegExp[]): boolean {
+  const rollup = obj(obj(nodes(commits)[0]?.commit)?.statusCheckRollup);
+  return nodes(rollup?.contexts).some((node) => {
+    const run = node.__typename === 'CheckRun';
+    return !ignored(repository, String((run ? node.name : node.context) ?? ''), ignore) && (run ? node.conclusion : node.state) === 'SUCCESS';
+  });
+}
+
 /** `name (STATE)` entries, linked when GitHub gave a URL. */
 export function describeChecks(checks: readonly CheckContext[]): string {
   return checks.map((check) => (check.url !== null ? `[${check.name}](${check.url}) (${check.state.toLowerCase()})` : `${check.name} (${check.state.toLowerCase()})`)).join(', ');

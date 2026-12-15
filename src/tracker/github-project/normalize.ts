@@ -213,7 +213,7 @@ export function inRepositoryScope(settings: Pick<GithubProjectSettings, 'reposit
 export function normalizeItemNode(
   node: unknown,
   meta: ProjectMeta,
-  settings: Pick<GithubProjectSettings, 'repositories' | 'assignee' | 'respectBlockers' | 'respectSubIssues' | 'baseBranch'>,
+  settings: Pick<GithubProjectSettings, 'repositories' | 'assignee' | 'respectBlockers' | 'respectSubIssues' | 'baseBranch'> & Partial<Pick<GithubProjectSettings, 'staging'>>,
 ): NormalizeOutcome {
   const item = obj(node);
   if (item === null) return { kind: 'invisible', reason: 'not found' };
@@ -277,6 +277,7 @@ export function normalizeItemNode(
         parent: linkedIssue(obj(content.parent)),
         sub_issues: subIssues,
         base_branch: settings.baseBranch,
+        staging_branch: settings.staging?.branch ?? null,
         dispatch_note: null,
       },
       identifier: `${repository}#${number}`,
