@@ -211,8 +211,17 @@ describe('repository list docs (#690)', () => {
   });
 
   it('has a changelog entry', () => {
-    const text = read('CHANGELOG.md');
-    const unreleased = text.slice(text.indexOf('## [Unreleased]'), text.indexOf('## [', text.indexOf('## [Unreleased]') + 5));
-    assert.match(unreleased, /#690/);
+    assert.match(read('CHANGELOG.md'), /Effektive Repository-Liste \(#690\)/);
+  });
+
+  it('--dry-run sets the scope before the fetch and prints the order line; the brain gets the effective list', () => {
+    const service = read('src/service.ts');
+    const dry = service.slice(service.indexOf('export async function dryRun('));
+    const scope = dry.indexOf('adapter.setRepositoryScope?.(repositories.scope)');
+    const fetch = dry.indexOf('adapter.fetchIssuesByStates(');
+    assert.ok(scope > 0 && fetch > scope, 'the scope is set before the first fetch');
+    assert.match(dry, /dryRunPlan\([^;]*repositories\.order,\s*repositories\.paused/);
+    assert.match(dry, /out\(repositories\.line\)/);
+    assert.match(service, /const brainRepositories = orchestrator\.repositoryNames\(\);\s*await prepareBrain\(config\.brain, brainRepositories\.length > 0 \? brainRepositories/);
   });
 });

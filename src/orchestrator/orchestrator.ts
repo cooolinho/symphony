@@ -1162,6 +1162,16 @@ export class Orchestrator {
       if (!hasRequiredLabels(issue, config.tracker.requiredLabels)) {
         return { ok: false, reason: 'not_eligible', message: `missing required labels (${config.tracker.requiredLabels.join(', ')})` };
       }
+      // Same order as the plan (#690): a paused repository comes before open sub-issues and a model hold.
+      const pausedRepository = this.#pausedRepository(issue, config);
+      if (pausedRepository !== null) {
+        return {
+          ok: false,
+          reason: 'repository_held',
+          message: `repository ${pausedRepository} is paused; resume the repository first`,
+          repository: pausedRepository,
+        };
+      }
       const subIssues = waitingForSubIssues(issue, roleFor(issue, config.roles), adapter);
       if (subIssues.length > 0) return { ok: false, reason: 'blocked', message: `waiting for sub-issues ${subIssues.join(', ')}` };
       const hold = this.#holdFor(issue, config);
@@ -1171,15 +1181,6 @@ export class Orchestrator {
             ? `model ${hold.model} is paused by the operator; resume the model first`
             : `model ${hold.model} is on hold until ${hold.until.toISOString()}; it cannot start before`;
         return { ok: false, reason: 'model_held', message, model: hold.model };
-      }
-      const pausedRepository = this.#pausedRepository(issue, config);
-      if (pausedRepository !== null) {
-        return {
-          ok: false,
-          reason: 'repository_held',
-          message: `repository ${pausedRepository} is paused; resume the repository first`,
-          repository: pausedRepository,
-        };
       }
 
       const record = this.#records.get(issueId);

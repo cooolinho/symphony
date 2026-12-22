@@ -142,6 +142,18 @@ describe('effective repository list on the orchestrator (#690)', () => {
     await r.orchestrator.shutdown(1_000);
   });
 
+  it('forceStart names the paused repository before a model hold (same order as the plan)', async () => {
+    const logDir = tempDir();
+    seed(logDir, 'owner/a,owner/b', { repositories_paused: ['owner/b'] });
+    const r = rig({ repos: 'owner/a,owner/b', logDir, issues: [makeIssue({ id: 'owner/b-1', identifier: 'owner/b#1', labels: ['model: fable'] })] });
+    assert.ok((await r.orchestrator.holdModel('fable')).ok);
+    await r.orchestrator.tickNow();
+    assert.equal(rowOf(r, 'owner/b#1')?.reason?.code, 'repository_hold');
+    const forced = await r.orchestrator.forceStart('owner/b#1');
+    assert.ok(!forced.ok && forced.reason === 'repository_held', JSON.stringify(forced));
+    await r.orchestrator.shutdown(1_000);
+  });
+
   it('two instances in one log directory keep their own state files', async () => {
     const logDir = tempDir();
     const both = seed(logDir, 'owner/a,owner/b', { repositories_paused: ['owner/a'], repositories_env: ['owner/a', 'owner/b'] });
