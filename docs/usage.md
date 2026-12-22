@@ -756,13 +756,15 @@ rendered to `<name>.png` (headless Chromium, 1440 px wide, the whole page) and e
 from `<file>.html`". A PNG next to the HTML file wins and nothing is rendered, except a PNG that Symphony rendered itself
 (its commit carries the `Symphony-Mockup-Path` trailer): that one is rendered again, so a changed mockup gets a new image.
 Rendering is offline: the page loads only files of the concept folder (no other host, no file outside the folder, no
-symbolic link out of it), and the renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each and 150 s in all by default
-([settings](adapters/github-project.md#mockup-images)). Symphony commits every image through the GitHub API to the branch
-`symphony/concept-images-<issue>` with a pull request into the base branch, never directly to it; the issues link the
-image by the SHA of its commit, so the picture shows at once and still does after the merge. The skill merges that pull
-request before its report when auto-merge allows it, otherwise it stays open for you. A mockup that cannot be rendered
-(time limit, page too tall, no browser in the image) stays text in the issue, and the report names it with the reason.
-The agent itself still writes nothing.
+symbolic link out of it), and the renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each
+and 150 s in all by default ([settings](adapters/github-project.md#mockup-images)).
+
+Where the PNGs land: Symphony commits each image through the GitHub API next to its HTML file (`<concept folder>/<name>.png`)
+on the branch `symphony/concept-images-<issue>`, with a pull request into the base branch, never directly to it. The issues link the image by the SHA of its commit, so the picture shows at once and still does after the
+merge. The skill merges that pull request before its report when auto-merge allows it. Otherwise it stays open for you,
+and the PNG reaches the base branch, and so the checkout of the developers, with that merge. A mockup that cannot be
+rendered (time limit, page too tall, no browser in the image) stays text in the issue, and the report names it with the
+reason. The agent itself still writes nothing.
 
 **The `Labels:` line.** Every epic and issue ends with a line that names the labels the agent chose, e.g.
 ``Labels: `concept`, `feature`, `Effort: high` ``. Every tick Symphony reads that line in the descriptions of the
