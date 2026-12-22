@@ -322,6 +322,22 @@ describe('repository history', () => {
     assert.deepEqual(implementation?.fields, { repo: 'acme/app', issue: 'acme/app#1', role: 'developer', kind: 'implementation', verdict: 'done' });
   });
 
+  it('writes the issue type into stage_result after complexity and leaves it out when unknown (#682)', () => {
+    const { log } = history();
+    const line = { repo: 'acme/app', issue: 'acme/app#1', run: 'r1', role: 'developer', kind: 'implementation', verdict: 'done', round: null, target: 'Testing', profile: null, complexity: 'M', findings: 0 };
+    const before = log.revision;
+    log.stageResult({ ...line, type: 'feature', at: new Date('2026-10-04T08:00:00Z') });
+    log.stageResult({ ...line, type: null, at: new Date('2026-10-04T08:01:00Z') });
+    log.stageResult({ ...line, at: new Date('2026-10-04T08:02:00Z') });
+    assert.equal(log.revision, before + 3);
+    const [typed, untyped, absent] = readHistory(log.dir, 'acme/app').entries;
+    assert.equal(typed?.fields.type, 'feature');
+    const keys = Object.keys(typed?.fields ?? {});
+    assert.equal(keys.indexOf('type'), keys.indexOf('complexity') + 1);
+    assert.equal('type' in (untyped?.fields ?? {}), false);
+    assert.equal('type' in (absent?.fields ?? {}), false);
+  });
+
   it('writes findings_confirmed and findings_refuted, also 0, and leaves them out when null', () => {
     const { log } = history();
     const line = { repo: 'acme/app', issue: 'acme/app#1', run: 'r1', role: 'reviewer', kind: 'review', verdict: 'approved', round: 1, target: null, profile: null, complexity: 'L', findings: 0 };

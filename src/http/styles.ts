@@ -38,6 +38,55 @@ export const BASE_JS = `
   const fmtClock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '--:--:--');
   const pad2 = (n) => String(n ?? 0).padStart(2, '0');
 
+  // Duration forecast (docs/usage.md#duration-forecast-dauer-prognose): estimates, so "ca." and "≈"; German like the pages.
+  const fmtApprox = (seconds) => {
+    const min = Math.round(Math.max(0, seconds || 0) / 60);
+    if (min < 1) return '< 1 min';
+    if (min < 60) return min + ' min';
+    const h = Math.floor(min / 60), m = min % 60;
+    if (h < 48) return h + ' h' + (m ? ' ' + m + ' min' : '');
+    const d = Math.floor(h / 24), rest = h % 24;
+    return d + ' d' + (rest ? ' ' + rest + ' h' : '');
+  };
+  // 14:30 on the same local day as nowMs, else with the date: 23.12. 14:30.
+  const fmtEtaClock = (iso, nowMs) => {
+    const d = new Date(iso), today = new Date(nowMs);
+    const clock = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+    return sameDay ? clock : pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '. ' + clock;
+  };
+  const DURATION_REASONS = {
+    insufficient_data: 'zu wenig Vergleichsdaten',
+    paused: 'pausiert',
+    model_hold: 'Modell pausiert',
+    dispatch_paused: 'Dispatch pausiert',
+    waiting_for_sub_issues: 'wartet auf Sub-Issues',
+    not_dispatchable: 'nicht startbar',
+    blocker_without_forecast: 'Blocker ohne Prognose',
+    blocker_cycle: 'Blocker im Kreis',
+  };
+  // "fertig ca. 14:30 (noch ≈ 1 h 20 min)", "länger als üblich (üblich ≈ 50 min)" or "keine Prognose (…)"; '' without forecast.
+  const durationForecastText = (f, nowMs) => {
+    if (!f) return '';
+    if (f.reason) return 'keine Prognose (' + (DURATION_REASONS[f.reason] || f.reason) + ')';
+    const eta = f.eta ? Date.parse(f.eta) : NaN;
+    if (f.overdue || Number.isNaN(eta) || eta <= nowMs) {
+      return 'länger als üblich' + (f.usual_seconds != null ? ' (üblich ≈ ' + fmtApprox(f.usual_seconds) + ')' : '');
+    }
+    return 'fertig ca. ' + fmtEtaClock(f.eta, nowMs) + ' (noch ≈ ' + fmtApprox((eta - nowMs) / 1000) + ')';
+  };
+  // "aus 12 Issues mit Complexity M und Typ feature, üblich 50 min – 2 h 10 min (ab Spalte In progress)"; '' without basis.
+  const durationBasisText = (f) => {
+    const b = f && f.basis;
+    if (!b) return '';
+    const who =
+      b.tier === 'complexity_type' ? b.issues + ' Issues mit Complexity ' + b.complexity + ' und Typ ' + b.type
+        : b.tier === 'complexity' ? b.issues + ' Issues mit Complexity ' + b.complexity
+          : b.issues + ' abgeschlossenen Issues';
+    const range = f.range ? ', üblich ' + fmtApprox(f.range.p25_seconds) + ' – ' + fmtApprox(f.range.p75_seconds) : '';
+    return 'aus ' + who + range + (b.from_state ? ' (ab Spalte ' + b.from_state + ')' : '');
+  };
+
   // Workspace integrations (e.g. Laravel Boost) as the API reports them: icon, name and status wording.
   const INTEGRATION_ICONS = { 'laravel-boost': '${BOOST_ICON_URI}' };
   const INTEGRATION_LABELS = { 'laravel-boost': 'Laravel Boost' };

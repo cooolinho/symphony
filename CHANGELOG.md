@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- Dauer-Prognose für freigegebene und laufende Issues: Aus den Durchlaufzeiten abgeschlossener Issues der letzten 90 Tage (Median, Spanne P25–P75; Fallback Complexity+Typ → Complexity → alle, je mindestens 5 Issues) schätzt Symphony, wann ein Issue in einer aktiven Spalte fertig ist und wann alles Offene fertig ist, mit Slots, Dispatch-Reihenfolge und offenen Blockern. Wartezeiten auf Menschen (Blocked, In review, Pause) zählen nicht. Anzeige auf den Karten der Tasks-Seite, auf der Issue-Seite (Prognose und Grundlage) und in der Übersicht; die API liefert `duration_forecast` in `GET /api/v1/state` und `GET /api/v1/<identifier>`. `stage_result` schreibt jetzt `type`, neue Log-Zeilen `missing_result` und `auto_merge` (#682)
+
 ## [1.11.0] - 2026-12-15
 
 ### Added
