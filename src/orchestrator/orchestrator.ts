@@ -22,7 +22,16 @@ import { MODEL_FAMILIES, modelFamilyOf } from '../agent/rate-limit.ts';
 import { contextWindowSuffix } from '../agent/model-name.ts';
 import type { AgentEvent, AgentRunner, ContextSnapshot, IntegrationReport, SubagentRun, TokenUsage } from '../agent/types.ts';
 import { contextWindowFor, estimateCost, totalTokens, type ModelTokenUsage, type PricingStore } from '../costs/pricing.ts';
-import { readHistory, type HistoryLog, type RunOutcome, type RunStart } from '../history/history.ts';
+import { readHistory, type HistoryEntry, type HistoryLog, type RunOutcome, type RunStart } from '../history/history.ts';
+import {
+  buildDurationModel,
+  forecastDurations,
+  issueForecastJson,
+  totalForecastJson,
+  type DurationForecast,
+  type DurationModel,
+} from '../history/duration-forecast.ts';
+import { durationOpenIssues } from './duration-input.ts';
 import { budgetAlerts, budgetReport, usageFromHistory, type BudgetAlert, type BudgetReport, type BudgetUsage } from '../budget/forecast.ts';
 import { fiveHourSeries, type FiveHourRange, type FiveHourSeries } from '../budget/five-hour-series.ts';
 import { readTranscript, type TranscriptChunk } from '../agent/transcript.ts';
@@ -179,6 +188,8 @@ export interface OrchestratorDeps {
   history?: HistoryLog | null;
   /** Workspace integrations prepared before each session; defaults to the registry. */
   integrations?: readonly WorkspaceIntegration[];
+  /** Reads all repository logs for the duration forecast model; defaults to `readHistory(dir, null).entries`. */
+  readHistoryEntries?: (dir: string) => HistoryEntry[];
 }
 
 /** `paused`: the operator paused the issue; `model_hold`: the operator paused the issue's model. */
@@ -760,6 +771,8 @@ export class Orchestrator {
   #boardLinkCache: { version: number; board: BoardLink | null } | null = null;
   /** The last successful board fetch: active-column candidates plus blocked-column issues, for the dashboard. */
   #board: { fetchedAt: Date; candidates: Issue[]; parked: Issue[] } | null = null;
+  /** Duration forecast model, rebuilt when the logs (history revision), the workflow or the UTC day change. */
+  #durationModel: { key: string; model: DurationModel } | null = null;
   #listeners = new Set<() => void>();
 
   constructor(deps: OrchestratorDeps) {
@@ -2433,7 +2446,7 @@ export class Orchestrator {
             record.results = results;
           },
           stageResult: ({ result, meta }) => {
-            const { complexity } = classify(entry.issue.labels);
+            const { complexity, type } = classify(entry.issue.labels);
             const counts = verificationCounts(result, complexity === 'L' || complexity === 'XL');
             this.#deps.history?.stageResult({
               repo: entry.repo,
@@ -2446,6 +2459,7 @@ export class Orchestrator {
               target: meta.target,
               profile: meta.profile,
               complexity,
+              type,
               findingsConfirmed: counts?.confirmed ?? null,
               findingsRefuted: counts?.refuted ?? null,
               panelVotes: panelVoteCounts(result),
@@ -2457,6 +2471,16 @@ export class Orchestrator {
           },
           commits: (commits) => this.#recordCommits(entry, adapter, commits),
           merged: (result) => {
+            // The immediate merge attempt on entering the trigger column; a wait for checks is logged by merge_retried later.
+            if (result.awaiting_checks !== true) {
+              this.#deps.history?.note(entry.repo, 'auto_merge', {
+                issue: entry.identifier,
+                title: entry.issue.title,
+                merged: result.merged,
+                status: result.status,
+                reason: result.reason,
+              });
+            }
             const work = this.#recordMerge(entry.issue, entry.repo, entry.role, result, entry.workspacePath, adapter);
             this.#skips.add(work);
             void work.finally(() => this.#skips.delete(work));
@@ -2748,6 +2772,7 @@ export class Orchestrator {
       return;
     }
     log.warn('stage ended without a result; issue moved', { from: fresh.state, to: target, role: role.name });
+    this.#deps.history?.note(entry.repo, 'missing_result', { issue: entry.identifier, title: fresh.title, role: role.name, from: fresh.state, to: target });
     const record = this.#records.get(issueId);
     if (record !== undefined) {
       this.#trace(record, {
@@ -3926,12 +3951,16 @@ export class Orchestrator {
       model_hold: rows.modelHold
         ? { model: rows.modelHold.model, source: rows.modelHold.source, until: rows.modelHold.until?.toISOString() ?? null }
         : null,
+      /** Duration forecast of the issue (docs/usage.md#duration-forecast-dauer-prognose); set by #issueRows. */
+      duration_forecast: null as ReturnType<typeof issueForecastJson>,
     };
   }
 
   /** `issues[]`, `queue[]` and `blocked[]` of GET /api/v1/state: running sessions, then the dispatch plan. */
-  #issueRows(workflow: EffectiveWorkflow, now: number, plan: PlanItem[]) {
+  #issueRows(workflow: EffectiveWorkflow, now: number, plan: PlanItem[], durations: DurationForecast | null = null) {
     const config = workflow.config;
+    const at = this.#clock.now();
+    const forecastOf = (identifier: string) => (durations === null ? null : issueForecastJson(durations.issues.get(identifier), at));
     const byId = new Map((this.#board?.candidates ?? []).map((issue) => [issue.id, issue]));
     const issues = [];
     for (const entry of this.#running.values()) {
@@ -3940,7 +3969,7 @@ export class Orchestrator {
     }
     const blocked = [];
     const parked = [];
-    const blockedRow = (issue: Issue, reason: string, code: string) => ({
+    const blockedRow = (issue: Issue, reason: string, code: string, forecast: ReturnType<typeof forecastOf> = null) => ({
       issue_id: issue.id,
       issue_identifier: issue.identifier,
       issue_url: issue.url,
@@ -3954,6 +3983,7 @@ export class Orchestrator {
       updated_at: issue.updated_at?.toISOString() ?? null,
       tracked: this.#records.has(issue.id),
       review_rounds: this.#reviewRounds(issue.id),
+      duration_forecast: forecast,
     });
     for (const item of plan) {
       const board = byId.get(item.issueId);
@@ -3961,7 +3991,7 @@ export class Orchestrator {
       const paused = this.#paused.get(item.issueId);
       const meta = this.#records.get(item.issueId)?.meta;
       if (item.group === 'blocked') {
-        if (board !== undefined) blocked.push(blockedRow(board, item.reason.text, item.reason.code));
+        if (board !== undefined) blocked.push(blockedRow(board, item.reason.text, item.reason.code, forecastOf(item.identifier)));
       } else if (item.kind === 'new') {
         if (board === undefined) continue;
         const note = typeof board.native_ref?.dispatch_note === 'string' ? board.native_ref.dispatch_note : null;
@@ -4004,6 +4034,7 @@ export class Orchestrator {
         priority: item.priority,
         model: item.model,
       }));
+    for (const row of issues) row.duration_forecast = forecastOf(row.issue_identifier);
     return { issues, queue, blocked: [...parked, ...blocked] };
   }
 
@@ -4169,6 +4200,55 @@ export class Orchestrator {
     return budgetAlerts(this.budget());
   }
 
+  /** The duration forecast model of the repository logs; read again only when a line was written (or workflow/day changed). */
+  #durationModelFor(workflow: EffectiveWorkflow, now: Date): DurationModel {
+    const history = this.#deps.history ?? null;
+    const key = `${history?.revision ?? 'none'}|${workflow.version}|${now.toISOString().slice(0, 10)}`;
+    if (this.#durationModel?.key === key) return this.#durationModel.model;
+    const read = this.#deps.readHistoryEntries ?? ((dir: string) => readHistory(dir, null).entries);
+    const entries = history === null ? [] : read(history.dir);
+    const config = workflow.config;
+    const model = buildDurationModel(entries, { now, activeStates: config.tracker.activeStates, blockedStates: this.#blockedStates(config) });
+    this.#durationModel = { key, model };
+    return model;
+  }
+
+  /** Per-issue times and the total of the duration forecast for the running sessions and the dispatch plan. */
+  #durationForecast(workflow: EffectiveWorkflow, plan: readonly PlanItem[]): DurationForecast {
+    const now = this.#clock.now();
+    const config = workflow.config;
+    const byId = new Map((this.#board?.candidates ?? []).map((issue) => [issue.id, issue]));
+    const issues = durationOpenIssues({
+      running: [...this.#running.values()].map((entry) => ({ identifier: entry.identifier, state: entry.issue.state, labels: entry.issue.labels, forced: entry.forced })),
+      plan,
+      issueOf: (item) => {
+        const board = byId.get(item.issueId);
+        if (board !== undefined) return { labels: board.labels, blocked_by: board.blocked_by };
+        const meta = this.#records.get(item.issueId)?.meta;
+        return meta ? { labels: meta.labels, blocked_by: meta.blockedBy } : null;
+      },
+      terminalStates: config.tracker.terminalStates,
+    });
+    return forecastDurations(this.#durationModelFor(workflow, now), {
+      now,
+      slots: effectiveAgentLimits(config, this.#limitOverride).maxConcurrentAgents,
+      issues,
+    });
+  }
+
+  /** `duration_forecast` of GET /api/v1/<identifier>: null when the issue is not open (not running and not in the plan). */
+  #issueDurationJson(identifier: string) {
+    const workflow = this.#deps.workflow.current;
+    let adapter: TrackerAdapter | null = null;
+    try {
+      adapter = this.#adapterFor(workflow);
+    } catch {
+      // As in snapshot(): the plan then ignores sub-issues.
+    }
+    const forecast = this.#durationForecast(workflow, this.#plan(workflow.config, adapter));
+    return issueForecastJson(forecast.issues.get(identifier), this.#clock.now());
+  }
+
   /** Runtime snapshot for GET /api/v1/state (spec 13.3). */
   snapshot() {
     const now = this.#clock.monotonicMs();
@@ -4185,7 +4265,8 @@ export class Orchestrator {
       // Reported by the tick's validation; the plan then ignores sub-issues.
     }
     const plan = this.#plan(config, adapter);
-    const { issues, queue, blocked } = this.#issueRows(workflow, now, plan);
+    const durations = this.#durationForecast(workflow, plan);
+    const { issues, queue, blocked } = this.#issueRows(workflow, now, plan, durations);
     return {
       generated_at: this.#clock.now().toISOString(),
       counts: {
@@ -4201,6 +4282,8 @@ export class Orchestrator {
       issues,
       queue,
       blocked,
+      /** Duration forecast of everything open (docs/usage.md#duration-forecast-dauer-prognose); not the budget forecast. */
+      duration_forecast: totalForecastJson(durations.total),
       board_fetched_at: this.#board?.fetchedAt.toISOString() ?? null,
       tracker: { board: this.boardLink() },
       pipeline_config: {
@@ -4353,6 +4436,8 @@ export class Orchestrator {
       tracked: { completed_before: this.#completed.has(issueId) },
       /** Agent slots now, for the Start now confirmation: `running` includes the `forced` sessions. */
       slots: this.#slotsJson(),
+      /** Duration forecast of the issue (docs/usage.md#duration-forecast-dauer-prognose); null when it is not open. */
+      duration_forecast: this.#issueDurationJson(identifier),
       archived: null as { archived_at: string; released: boolean } | null,
     };
   }
@@ -4396,6 +4481,8 @@ export class Orchestrator {
       gate: null,
       tracked: { completed_before: archived.completed_before },
       slots: this.#slotsJson(),
+      // A finished claim whose issue is open again (queued anew) still gets its forecast.
+      duration_forecast: this.#issueDurationJson(archived.issue_identifier),
       archived: { archived_at: archived.archived_at, released: archived.released },
     };
   }

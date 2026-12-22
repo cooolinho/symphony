@@ -220,6 +220,7 @@ describe('http extension', () => {
       'issues',
       'queue',
       'blocked',
+      'duration_forecast',
       'board_fetched_at',
       'tracker',
       'pipeline_config',

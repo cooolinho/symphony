@@ -1421,6 +1421,11 @@ ${PIPELINE_JS}
       '-',
       ['Tokens', t && t.tokens ? fmtCompact(t.tokens.total_tokens) : 'N/A'],
       ['Cost', t ? fmtCost(t.cost) : 'N/A'],
+      // Duration forecast (docs/usage.md#duration-forecast-dauer-prognose), only for open issues.
+      ...(d && d.duration_forecast
+        ? ['-', ['Prognose', durationForecastText(d.duration_forecast, Date.now())]].concat(
+            d.duration_forecast.basis ? [['Grundlage', durationBasisText(d.duration_forecast)]] : [])
+        : []),
     ]);
 
     // Tokens
