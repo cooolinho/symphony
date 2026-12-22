@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { DASHBOARD_HTML } from '../src/http/dashboard.ts';
 import { ALERTS_JS } from '../src/http/alerts.ts';
-import { HEAD_JS } from '../src/http/overview-head.ts';
+import { HEAD_CSS, HEAD_JS } from '../src/http/overview-head.ts';
 import { BASE_JS } from '../src/http/styles.ts';
 import { FakeElement, scriptContext, run } from './helpers/fake-dom.ts';
 import { renderPage } from './helpers.ts';
@@ -86,12 +86,19 @@ describe('headChips: repositories and dispatch pause', () => {
     assert.equal(repos(['a/1', 'a/2', 'a/3', 'a/4']).length, 4);
   });
 
-  it('collapses more than four repositories into one chip with the names in the title', () => {
+  it('turns more than four repositories into one button chip that opens the dialog, without a tooltip', () => {
     const five = repos(['a/1', 'a/2', 'a/3', 'a/4', 'a/5']);
     assert.equal(five.length, 1);
-    assert.equal(text(five[0]!), '5 Repositories');
-    assert.equal(five[0]!.title, 'a/1, a/2, a/3, a/4, a/5');
-    assert.equal(five[0]!.tagName.toLowerCase(), 'span');
+    const b = five[0]!;
+    assert.equal(text(b), '5 Repositories');
+    assert.equal(b.tagName.toLowerCase(), 'button');
+    assert.equal(b.type, 'button');
+    assert.equal(b.id, 'ov-repos-btn');
+    assert.equal(b.getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(b.getAttribute('aria-controls'), 'ov-repos-modal');
+    assert.equal(b.getAttribute('aria-label'), '5 Repositories anzeigen');
+    assert.ok(!b.title);
+    assert.ok(!repos(['a/1', 'a/2', 'a/3', 'a/4']).some((c) => c.id === 'ov-repos-btn'));
   });
 
   it('shows a neutral "alle Repositories" chip without a configured list', () => {
@@ -168,5 +175,104 @@ describe('title block on the page', () => {
     c.s = { issues: [], queue: [], health: { ...tick(10), poll_interval_ms: 5000 } };
     run(c, 'renderHead(s, n, true)');
     assert.ok(!sub.classList.contains('is-stale'));
+  });
+});
+
+describe('repository dialog (#681)', () => {
+  const NAMES = ['a/1', 'a/2', 'a/3', 'a/4', 'a/5'];
+  const order = (source: string, rows: Array<[string, number, number]>) => ({
+    source,
+    repositories: rows.map(([name, rank, open_issues]) => ({ name, rank, open_issues })),
+  });
+  const stateOf = (over: Record<string, unknown> = {}) =>
+    dashboardState({
+      health: { repositories: NAMES },
+      repository_order: order('dashboard', [['a/3', 3, 0], ['a/1', 1, 4], ['a/2', 2, 1], ['a/5', 5, 2], ['a/4', 4, 7]]),
+      ...over,
+    });
+  const rows = (page: ReturnType<typeof renderPage>) => page.query('#ov-repos-list li');
+  const page5 = () => renderPage(DASHBOARD_HTML, stateOf());
+
+  it('never opens by itself, not even after further polls', () => {
+    const page = page5();
+    assert.equal(page.$('ov-repos-modal').open, false);
+    page.render(stateOf());
+    assert.equal(page.$('ov-repos-modal').open, false);
+  });
+
+  it('the chip click opens the dialog with rank-sorted rows: rank, GitHub link, open issues', () => {
+    const page = page5();
+    page.$('ov-repos-btn').click();
+    const modal = page.$('ov-repos-modal');
+    assert.equal(modal.open, true);
+    assert.equal(page.$('ov-repos-title').textContent, 'Repositories · 5');
+    const list = rows(page);
+    assert.deepEqual(list.map((li) => li.children.map((c) => c.textContent)), [
+      ['1', 'a/1', '4 offen'], ['2', 'a/2', '1 offen'], ['3', 'a/3', '0 offen'], ['4', 'a/4', '7 offen'], ['5', 'a/5', '2 offen'],
+    ]);
+    const a = list[0]!.children[1]!;
+    assert.equal(a.href, 'https://github.com/a/1');
+    assert.equal(a.target, '_blank');
+    assert.match(a.rel, /noopener/);
+    assert.match(a.rel, /noreferrer/);
+  });
+
+  it('names the source of the order and links "Reihenfolge ändern" to the block on /tasks', () => {
+    const page = page5();
+    assert.equal(page.$('ov-repos-source').textContent, 'Reihenfolge im Dashboard festgelegt');
+    assert.match(page.$('ov-repos-order').href, /\/tasks#task-repos$/);
+    assert.equal(page.$('ov-repos-order').textContent, 'Reihenfolge ändern');
+    page.render(stateOf({ repository_order: order('env', [['a/1', 1, 0], ['a/2', 2, 0], ['a/3', 3, 0], ['a/4', 4, 0], ['a/5', 5, 0]]) }));
+    assert.equal(page.$('ov-repos-source').textContent, 'Reihenfolge aus .env');
+  });
+
+  it('without repository_order the dialog lists health.repositories with "–"', () => {
+    const page = renderPage(DASHBOARD_HTML, dashboardState({ health: { repositories: NAMES }, repository_order: undefined }));
+    page.$('ov-repos-btn').click();
+    assert.deepEqual(rows(page).map((li) => li.children.map((c) => c.textContent)).slice(0, 2), [['1', 'a/1', '–'], ['2', 'a/2', '–']]);
+  });
+
+  it('a hostile repository name is text only', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const page = renderPage(DASHBOARD_HTML, stateOf({ repository_order: order('env', [[evil, 1, 0], ['a/2', 2, 0], ['a/3', 3, 0], ['a/4', 4, 0], ['a/5', 5, 0]]) }));
+    assert.equal(page.query('#ov-repos-list img').length, 0);
+    assert.equal(rows(page)[0]!.children[1]!.textContent, evil);
+  });
+
+  it('close button, backdrop click and Esc close it and return the focus to the chip; a click inside does not close', () => {
+    const page = page5();
+    const modal = page.$('ov-repos-modal');
+    page.$('ov-repos-btn').click();
+    page.$('ov-repos-title').dispatch('click');
+    assert.equal(modal.open, true);
+    page.$('ov-repos-close').click();
+    assert.equal(modal.open, false);
+    assert.equal(FakeElement.active, page.$('ov-repos-btn'));
+    page.$('ov-repos-btn').click();
+    FakeElement.active = null;
+    modal.dispatch('click');
+    assert.equal(modal.open, false);
+    assert.equal(FakeElement.active, page.$('ov-repos-btn'));
+    page.$('ov-repos-btn').click();
+    FakeElement.active = null;
+    modal.close();
+    assert.equal(FakeElement.active, page.$('ov-repos-btn'));
+  });
+
+  it('a poll updates an open dialog in place: numbers and order change, it stays open and the focused row stays', () => {
+    const page = page5();
+    page.$('ov-repos-btn').click();
+    const second = rows(page)[1]!.children[1]!;
+    second.focus();
+    page.render(stateOf({ repository_order: order('dashboard', [['a/2', 1, 9], ['a/1', 2, 5], ['a/3', 3, 0], ['a/4', 4, 7], ['a/5', 5, 2]]) }));
+    assert.equal(page.$('ov-repos-modal').open, true);
+    assert.equal(FakeElement.active, second);
+    assert.equal(rows(page)[1]!.children[1], second);
+    assert.deepEqual(rows(page).slice(0, 2).map((li) => li.children.map((c) => c.textContent)), [['1', 'a/2', '9 offen'], ['2', 'a/1', '5 offen']]);
+  });
+
+  it('CSS: long names wrap and the name column may shrink (360 px)', () => {
+    assert.match(HEAD_CSS, /\.ov-rr-name \{[^}]*overflow-wrap: anywhere/);
+    assert.match(HEAD_CSS, /grid-template-columns: 2\.2em minmax\(0, 1fr\) auto/);
   });
 });

@@ -1,4 +1,5 @@
 import { configuredRepositories, isRepositoryName } from '../tracker/github-project/settings.ts';
+import { issueRepositoryKey } from './eligibility.ts';
 import type { TrackerConfig } from '../workflow/config.ts';
 
 /**
@@ -41,14 +42,39 @@ export function effectiveRepositoryOrder(configured: readonly string[], override
   return order;
 }
 
-/** The order for the state API and the dashboard: `source` and the repositories with their rank (from 1). */
+/**
+ * Open issues per repository (#681): the unique rows (by `issue_id`) of the snapshot's `issues[]` and `blocked[]`, keyed
+ * by the lowercased `owner/name` of the `issue_identifier`. Rows without a repository in the identifier are skipped.
+ */
+export function openIssueCounts(rows: Iterable<{ issue_id: string; issue_identifier: string }>): Map<string, number> {
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.issue_id)) continue;
+    seen.add(row.issue_id);
+    const key = issueRepositoryKey({ identifier: row.issue_identifier });
+    if (key === '') continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The order for the state API and the dashboard: `source` and the repositories with their rank (from 1). With
+ * `openIssues` each entry also carries `open_issues` (0 when the repository has none).
+ */
 export function repositoryOrderJson(
   configured: readonly string[],
   override: readonly string[] | null,
-): { source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number }> } {
+  openIssues?: ReadonlyMap<string, number>,
+): { source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number; open_issues?: number }> } {
   return {
     source: override === null ? 'env' : 'dashboard',
-    repositories: effectiveRepositoryOrder(configured, override).map((name, index) => ({ name, rank: index + 1 })),
+    repositories: effectiveRepositoryOrder(configured, override).map((name, index) => ({
+      name,
+      rank: index + 1,
+      ...(openIssues === undefined ? {} : { open_issues: openIssues.get(name.trim().toLowerCase()) ?? 0 }),
+    })),
   };
 }
 

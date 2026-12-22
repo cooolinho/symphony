@@ -333,3 +333,18 @@ describe('tasks page: regression, the existing page is undisturbed (#675)', () =
     assert.equal(repos.contains(p.$('task-pill')), false);
   });
 });
+
+describe('tasks page: anchor #task-repos (#681)', () => {
+  const render = (url: string) => {
+    const state = dashboardState({ repository_order: order(NAMES) });
+    const p = renderPage(TASKS_HTML, state, { url });
+    p.render(state);
+    return p.$('task-repos') as unknown as { hidden: boolean; open: boolean };
+  };
+  it('opens and shows the block with the hash, stays closed without it', () => {
+    const withHash = render('http://127.0.0.1/tasks#task-repos');
+    assert.equal(withHash.hidden, false);
+    assert.equal(withHash.open, true);
+    assert.ok(!render('http://127.0.0.1/tasks').open);
+  });
+});

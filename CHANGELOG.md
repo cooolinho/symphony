@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- Der Chip „N Repositories“ im Kopf der Übersicht (ab fünf Repositories) öffnet einen Dialog mit Rang, GitHub-Link und Zahl der offenen Issues je Repository; `repository_order.repositories[]` in `/api/v1/state` hat dazu das Feld `open_issues` (#681)
+
 ## [1.11.0] - 2026-12-15
 
 ### Added
