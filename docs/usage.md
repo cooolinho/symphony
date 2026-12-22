@@ -740,13 +740,14 @@ Check with `npm run dry-run`: the issue shows up with `role=analyst` and `↳ co
 
 **Mockups and screenshots in the issues.** The agent opens every image the concept (and the Markdown files it links)
 embeds or names, assigns it by what it shows, and embeds it as a picture in every epic or issue that implements it, so
-you see it when you open the issue. The link is built from the issue URL and the commit of the concept
-(`https://github.com/<owner>/<repo>/blob/<commit>/<path>?raw=true`, which also works in private repositories) and stays
-the same even if the file changes later. The issue also names the file's path, because the developer opens it from the
-checkout, and carries a criterion that ties the result to the mockup. Not embeddable are HTML mockups, PDFs, SVGs, Figma
-links and images on other sites, and files that are not on the base branch: the report lists them and asks for a PNG
-export. The agent never creates or converts images. An addendum embeds new images only in the issues it creates; it
-cannot change existing issues.
+you see it when you open the issue. The link is built from the repository host, owner and name and the commit of the
+concept (`https://github.com/<owner>/<repo>/blob/<commit>/<path>?raw=true`, which also works in private repositories)
+and stays the same even if the file changes later. The issue also names the file's path, because the developer opens it
+from the checkout, and carries a criterion that ties the result to the mockup. Not embeddable are HTML mockups, PDFs,
+SVGs, Figma links and images on other sites: the issue names them as text and the report asks for a PNG export. A
+named file that is not on the base branch is an open question in the report. The agent never creates or converts
+images. An addendum embeds new images only in the issues it creates; it cannot change existing issues, so the report
+asks a human to add an image there.
 
 The two comment headings are always English, whatever the language of the concept, because later runs search for them.
 Concept issues started before the skill was translated may carry `## Konzept-Plan` and `## Konzept-Bericht`; the agent
