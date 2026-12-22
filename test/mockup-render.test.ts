@@ -48,6 +48,21 @@ describe('renderMockups (with a stand-in renderer)', () => {
     );
   });
 
+  it('renders again over an image Symphony committed earlier, but not over one a human committed', async () => {
+    const dir = workspace({ 'docs/c/mine.html': 'm', 'docs/c/mine.png': 'human png', 'docs/c/old.html': 'o', 'docs/c/old.png': 'rendered png' });
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir });
+    git('init', '-q');
+    git('add', 'docs/c/mine.html', 'docs/c/mine.png', 'docs/c/old.html');
+    git('commit', '-qm', 'Concept with a PNG export\n\nSymphony-Mockup-Path: docs/c/other.png');
+    git('add', 'docs/c/old.png');
+    git('commit', '-qm', 'Mockup images for concept #42 (#100)\n\n* Mockup image docs/c/old.png (#42)\n\nSymphony-Mockup-Path: docs/c/old.png\nSymphony-Mockup-Source: ' + 'a'.repeat(64));
+    const result = await renderMockups({ workspacePath: dir, conceptDir: 'docs/c', paths: ['docs/c/mine.html', 'docs/c/old.html'] }, { ...LIMITS, childScript: fixtureChild(OK_CHILD) });
+    assert.deepEqual(result.map((r) => [r.path, r.status]), [
+      ['docs/c/mine.png', 'existing'],
+      ['docs/c/old.png', 'rendered'],
+    ]);
+  });
+
   it('renders an HTML mockup without an image to <name>.png and keeps it out of git', async () => {
     const dir = workspace({ 'docs/c/screens/checkout.html': '<p>x</p>' });
     execFileSync('git', ['init', '-q'], { cwd: dir });

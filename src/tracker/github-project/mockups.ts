@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { errorMessage } from '../../util/errors.ts';
-import type { RenderedMockup, RenderRequest } from '../../mockups/render.ts';
+import { MOCKUP_PATH_TRAILER, type RenderedMockup, type RenderRequest } from '../../mockups/render.ts';
 import { compileIgnoreGlobs, evaluateRollup } from './checks.ts';
 import type { GithubGraphqlClient } from './client.ts';
 import { assertNoGraphqlErrors } from './client.ts';
@@ -21,7 +21,7 @@ import type { AutoMergeSettings, MockupSettings } from './settings.ts';
  * sources finds them and commits nothing.
  */
 
-export const MOCKUP_PATH_TRAILER = 'Symphony-Mockup-Path';
+export { MOCKUP_PATH_TRAILER };
 export const MOCKUP_SOURCE_TRAILER = 'Symphony-Mockup-Source';
 
 export function mockupBranch(issueNumber: number): string {
@@ -140,12 +140,16 @@ export async function publishMockupImages(deps: MockupDeps, request: MockupReque
         toCommit.push(entry);
       }
     }
-    if (toCommit.length === 0) return finish();
+    // Unchanged images whose commits are only on the branch: an earlier call could not open the pull request.
+    const unopened = pending.some(({ file, result }) => result.status === 'unchanged' && commits.find((commit) => commit.path === file.path)?.pullRequest === null);
+    if (toCommit.length === 0 && (open !== null || !unopened)) return finish();
 
     const images = obj(repository.images);
     const imagesId = str(images?.id);
     let head = str(obj(images?.target)?.oid);
-    if (imagesId === null || head === null) {
+    if (toCommit.length === 0) {
+      // Nothing to commit; only the pull request below is missing.
+    } else if (imagesId === null || head === null) {
       await write(CREATE_REF_MUTATION, { repositoryId, name: `refs/heads/${branch}`, oid: baseHead }, `create \`${branch}\``);
       head = baseHead;
     } else if (open === null && pulls[0] !== undefined && head === str(pulls[0].headRefOid)) {
@@ -183,7 +187,7 @@ export async function publishMockupImages(deps: MockupDeps, request: MockupReque
 
     if (open !== null) {
       pullRequest = describePullRequest(open);
-    } else if (committed > 0) {
+    } else if (committed > 0 || unopened) {
       try {
         const created = await write(
           CREATE_PULL_REQUEST_MUTATION,

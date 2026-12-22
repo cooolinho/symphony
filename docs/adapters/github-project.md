@@ -424,7 +424,9 @@ A [role](../configuration.md#roles) with `publishes_mockups` (the shipped `analy
 `publish_mockup_images`. Per HTML file (`.html`, `.htm`) below `concept_dir`:
 
 1. **An image is already there.** `checkout.png` (or `.jpg`, `.jpeg`, `.webp`) next to `checkout.html`: status
-   `existing`, nothing is rendered; the skill embeds that image from the concept's commit.
+   `existing`, nothing is rendered; the skill embeds that image from the concept's commit. An image whose last
+   commit carries the `Symphony-Mockup-Path` trailer was rendered by Symphony itself (a merged images pull request) and
+   is rendered again, so a changed mockup gets a new image.
 2. **Render.** Headless Chromium in a child process, 1440 px wide, the whole page (at most 20000 px high, 4 MiB). The
    page loads from a virtual origin that serves only regular files of the concept folder; anything else (other hosts,
    `file:`, WebSockets, a symbolic link out of the folder, hidden files) is refused, Chromium resolves no host name and

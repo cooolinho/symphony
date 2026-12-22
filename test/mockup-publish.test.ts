@@ -376,6 +376,22 @@ describe('publishMockupImages', () => {
     assert.equal(repo.commits.length, 3, 'the branch was kept');
   });
 
+  it('opens the missing pull request on a retry with unchanged mockups', async () => {
+    const repo = new FakeRepo();
+    repo.failNext.set('SymphonyCreatePullRequest', 'no permission');
+    const first = await publishMockupImages(deps(repo), REQUEST);
+    assert.equal(first.pull_request, null);
+    const again = await publishMockupImages(deps(repo), REQUEST);
+    assert.deepEqual(again.files.map((f) => [f.status, f.commit]), first.files.map((f) => ['unchanged', f.commit]));
+    assert.equal(repo.commits.length, 2, 'nothing committed again');
+    assert.deepEqual([repo.prs.length, repo.prs[0]?.head, again.pull_request?.number], [1, 'symphony/concept-images-42', 100]);
+    // A third call finds the pull request and does nothing.
+    const opsBefore = repo.ops.length;
+    const third = await publishMockupImages(deps(repo), REQUEST);
+    assert.deepEqual(repo.ops.slice(opsBefore), ['SymphonyMockupRepository']);
+    assert.equal(third.pull_request?.number, 100);
+  });
+
   it('calls GitHub not at all without a rendered image, and never throws on a GitHub failure', async () => {
     const repo = new FakeRepo();
     const result = await publishMockupImages(deps(repo, fakeRender({ 'docs/shop/checkout.html': 'existing', 'docs/shop/cart.html': { failed: 'too_tall: x' } }).render), REQUEST);

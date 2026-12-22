@@ -5,6 +5,9 @@ import path from 'node:path';
 import { ATTACHMENTS_DIR, excludeFromGit } from '../workspace/attachments.ts';
 import { inside } from './serve.ts';
 
+/** Trailer of Symphony's mockup commits naming the image (also read by `tracker/github-project/mockups.ts`). */
+export const MOCKUP_PATH_TRAILER = 'Symphony-Mockup-Path';
+
 /**
  * Renders the HTML mockups of a concept to PNG for `publish_mockup_images`. Each mockup runs in its own child process
  * (`render-child.ts`) with an empty environment, a temporary home, a time limit and a SIGKILL behind it. The images go to
@@ -112,7 +115,7 @@ export async function renderMockups(request: RenderRequest, options: RenderOptio
       continue;
     }
     const existing = await existingImage(workspace, html);
-    if (existing !== null) {
+    if (existing !== null && !(await renderedBySymphony(workspace, existing))) {
       results.push({ html, path: existing, status: 'existing', localPath: null, file: null, source: null });
       continue;
     }
@@ -180,6 +183,20 @@ async function existingImage(workspace: string, html: string): Promise<string | 
     }
   }
   return null;
+}
+
+/**
+ * True when the last commit that touched `image` is a mockup commit of Symphony for it (its `Symphony-Mockup-Path`
+ * trailer, kept by merge, rebase and GitHub's squash message): that image is rendered again, so a changed HTML file gets
+ * a new image instead of the old one. An image a human committed, or any git failure, counts as theirs.
+ */
+async function renderedBySymphony(workspace: string, image: string): Promise<boolean> {
+  const message = await new Promise<string | null>((resolve) => {
+    execFile('git', ['log', '-1', '--format=%B', '--', image], { cwd: workspace, timeout: 10_000, maxBuffer: 1024 * 1024 }, (failure, stdout) =>
+      resolve(failure === null ? String(stdout) : null),
+    );
+  });
+  return message !== null && message.split('\n').some((line) => line.trim() === `${MOCKUP_PATH_TRAILER}: ${image}`);
 }
 
 type ChildOutcome = { ok: true; out: string; source: string } | { ok: false; reason: string; message: string };
