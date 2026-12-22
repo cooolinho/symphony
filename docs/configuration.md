@@ -387,8 +387,8 @@ the dashboard goes, and so do the added, removed and paused repositories (see
 a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
-`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset writes it only when it changes the
-order. With one repository there is no rank and the block is hidden.
+`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset writes it only when a dashboard
+order was set. With one repository there is no rank and the block is hidden.
 
 #### Effective repository list
 
@@ -429,7 +429,7 @@ matching `Origin`), need `Content-Type: application/json` and answer with the li
 
 | Action | Route | Effect |
 |---|---|---|
-| Add | `POST /api/v1/settings/repositories` with `{ "name": "owner/name" }` | Checks access, board and standard labels first. Without access (no repository, read only, archived, issues off) nothing is stored (`422 repository_no_access`); missing labels and an empty board are only hints in `check.hints`. Stored with GitHub's spelling, last under a dashboard order; served from the next tick (requested at once); the brain folder `Repos/<repo>/` is created. |
+| Add | `POST /api/v1/settings/repositories` with `{ "name": "owner/name" }` | Checks access, board and standard labels first. Without access (not found, forbidden, read only, archived, issues off) nothing is stored (`422 repository_no_access`); missing labels and an empty board are only hints in `check.hints`. Stored with GitHub's spelling, last under a dashboard order; served from the next tick (requested at once); the brain folder `Repos/<repo>/` is created. |
 | Remove | `DELETE /api/v1/settings/repositories/<owner>/<name>` | Leaves the list; the last repository cannot be removed (the instance would serve the whole board). |
 | Pause / resume | `POST …/<owner>/<name>/pause`, `/resume` | A paused repository starts no new session (tick, retry, continuation, *Start now*); its issues wait with `repository_hold`, running agents keep running. A change on the board does not lift the pause: it belongs to the repository. Resume requests a tick at once. |
 | Check | `POST …/<owner>/<name>/check` | The setup check for any valid name, also one not in the list; changes nothing but the stored check. |
