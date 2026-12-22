@@ -1002,12 +1002,12 @@ calls, tests and fixes, and by far the largest share of the cost. A strong revie
 |---|---|---|---|---|
 | issue-analyst | `sonnet` | `medium` | ignored | ignored |
 | architect | `opus`, `fable` at complexity L and XL | label, else `high` | ignored | applies |
-| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT` | applies | applies |
+| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT`, else `medium` | applies | applies |
 | test-engineer | `sonnet` | `high` | ignored | ignored |
 | docs | `haiku` | `medium` | ignored | ignored |
 | reviewer | `opus` | `high` | ignored | ignored |
 | security-auditor | `opus` | `high` | ignored | ignored |
-| auditor, autopilot, analyst, planner | `fable` | role or label | applies | applies |
+| auditor, autopilot, analyst, planner | `fable` | label, else `high` | applies | applies |
 
 - The complexity comes from the issue's `Complexity:` label, which the issue analyst sets when it is missing
   (`roles.<role>.claude.model_by_complexity`, see [Roles](configuration.md#roles)).
@@ -1027,9 +1027,11 @@ from the label applies to that issue:
 |---|---|
 | `Model: fable`, `Model: claude-fable` | `fable`, always the latest Fable model |
 | `Model: claude-fable-5-1` | `claude-fable-5-1` |
-| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model |
-| `Model: claude-opus-5-5` | `claude-opus-5-5` |
+| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model (5.6) |
+| `Model: opus-5-6`, `Model: claude-opus-5-6` | `claude-opus-5-6` |
+| `Model: opus-5-5`, `Model: claude-opus-5-5` | `claude-opus-5-5` |
 | `Model: sonnet`, `Model: claude-sonnet` | `sonnet`, always the latest Sonnet model |
+| `Model: sonnet-5-6`, `Model: claude-sonnet-5-6` | `claude-sonnet-5-6` |
 | `Model: sonnet-5-5`, `Model: claude-sonnet-5-5` | `claude-sonnet-5-5` |
 | `Model: haiku` | `haiku`, always the latest Haiku model |
 
@@ -1055,7 +1057,7 @@ from the label applies to that issue:
 
 The effort controls how much Claude thinks and how thoroughly it works. It mainly affects cost, run time and quota:
 `low` or `medium` are enough for small tasks (typos, docs, a config value), `xhigh` or `max` give a tricky issue more
-room without changing the model. Every session uses the effort from `CLAUDE_EFFORT`, unless the issue has a label
+room without changing the model. Every session uses the effort from `CLAUDE_EFFORT` (unset: `medium`), unless the issue has a label
 `Effort: …`. Then the effort from the label applies to that issue:
 
 | Label | Effort for Claude Code |
@@ -1069,7 +1071,7 @@ room without changing the model. Every session uses the effort from `CLAUDE_EFFO
 - `repo-init` creates all five labels, together with the model labels.
 - Case does not matter. Other values (e.g. `Effort: hi`) are unknown.
 - Precedence: `Effort:` label over the role's `effort` (`roles.<role>.claude.effort`) over `CLAUDE_EFFORT` (that is,
-  `claude.effort` in the `WORKFLOW.md`). If none of these is set, Claude Code's default applies. A role with
+  `claude.effort` in the `WORKFLOW.md`). The shipped `WORKFLOW.md` ends at `medium` (`${CLAUDE_EFFORT:-medium}`); Claude Code's own default applies only if that line is changed. A role with
   `effort_label: ignore` keeps its own effort whatever the label says; in the shipped `WORKFLOW.md` these are the
   issue analyst, test engineer, docs agent, reviewer and security auditor (see
   [Model and effort per role](#model-and-effort-per-role)). The dry run then shows
@@ -1670,7 +1672,7 @@ The most common settings in the `WORKFLOW.md`. All options are described in
 | `workspace.cleanup_terminal` | delete workspaces on `Done` (default) or keep them |
 | `claude.max_budget_usd` | cost cap per session |
 | `claude.auto_compact_window` | tokens at which Claude Code compacts (`auto` or 100000–1000000), also per role |
-| `claude.effort` | thinking effort: `low` … `max`. Comes from `CLAUDE_EFFORT`; a label `Effort: …` on the issue takes precedence, see [Choosing the effort per issue](#choosing-the-effort-per-issue) |
+| `claude.effort` | thinking effort: `low` … `max`. Comes from `CLAUDE_EFFORT` (unset: `medium`); a label `Effort: …` on the issue takes precedence, see [Choosing the effort per issue](#choosing-the-effort-per-issue) |
 | `claude.allowed_tools` | actions that are always allowed, e.g. `"Bash(npm test:*)"` |
 | `claude.plugins`, `claude.skills` | plugin folders for all sessions (default: `./.claude`) and which skills are active (`all`) |
 | `laravel.*` | Laravel Boost: `boost: auto` or `off`, PHP and Composer command, environment for Boost (`env`, default `APP_ENV: local`) and agent (`agent_env`), tool restrictions (`allow_tinker`, `deny_tools`) |

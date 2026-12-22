@@ -14,26 +14,30 @@ const json = <T>(rel: string): T => JSON.parse(text(rel)) as T;
 
 const SDK = '@anthropic-ai/claude-agent-sdk';
 
-describe('#668 SDK pin 0.3.335', () => {
-  it('pins exactly 0.3.335 in package.json', () => {
-    assert.equal(json<{ dependencies: Record<string, string> }>('package.json').dependencies[SDK], '0.3.335');
+describe('#668 SDK pin (at least 0.3.335; #689 raised it)', () => {
+  const patch = (v: string | undefined): number => Number((v ?? '').split('.')[2]);
+  const pin = json<{ dependencies: Record<string, string> }>('package.json').dependencies[SDK] ?? '';
+
+  it('pins exactly 0.3.x, at least 0.3.335, in package.json', () => {
+    assert.match(pin, /^0\.3\.\d+$/);
+    assert.ok(patch(pin) >= 335);
   });
 
-  it('locks the SDK and its linux-x64 package at 0.3.335 with resolved url and integrity', () => {
+  it('locks the SDK and its linux-x64 package at the pin with resolved url and integrity', () => {
     const lock = json<{ packages: Record<string, { version?: string; resolved?: string; integrity?: string; dependencies?: Record<string, string> }> }>('package-lock.json');
-    assert.equal(lock.packages['']?.dependencies?.[SDK], '0.3.335');
+    assert.equal(lock.packages['']?.dependencies?.[SDK], pin);
     for (const name of [SDK, `${SDK}-linux-x64`]) {
       const entry = lock.packages[`node_modules/${name}`];
-      assert.equal(entry?.version, '0.3.335', name);
-      assert.match(entry?.resolved ?? '', /0\.3\.335\.tgz$/, name);
+      assert.equal(entry?.version, pin, name);
+      assert.ok((entry?.resolved ?? '').endsWith(`-${pin}.tgz`), name);
       assert.match(entry?.integrity ?? '', /^sha512-/, name);
     }
   });
 
-  it('has the installed SDK report claudeCodeVersion 2.1.335', { skip: !fs.existsSync(new URL(`node_modules/${SDK}/package.json`, root)) }, () => {
+  it('has the installed SDK report a Claude Code of at least 2.1.335', { skip: !fs.existsSync(new URL(`node_modules/${SDK}/package.json`, root)) }, () => {
     const pkg = json<{ version: string; claudeCodeVersion: string }>(`node_modules/${SDK}/package.json`);
-    assert.equal(pkg.version, '0.3.335');
-    assert.equal(pkg.claudeCodeVersion, '2.1.335');
+    assert.equal(pkg.version, pin);
+    assert.ok(patch(pkg.claudeCodeVersion) >= 335);
   });
 });
 
