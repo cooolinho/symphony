@@ -27,6 +27,7 @@ import type {
   TrackerApiBudget,
 } from '../src/tracker/types.ts';
 import { decodeMarker } from '../src/workflow/results.ts';
+import { issueRepositoryKey } from '../src/orchestrator/eligibility.ts';
 import { normalizeStateName, resolveConfig } from '../src/workflow/config.ts';
 import type { EffectiveWorkflow, WorkflowLoadError } from '../src/workflow/store.ts';
 import { compilePrompt, DEFAULT_CONTINUATION_PROMPT } from '../src/workflow/template.ts';
@@ -104,8 +105,24 @@ export class FakeTracker implements TrackerAdapter {
   /** Set to make entering a column run `auto_merge`: its result is part of the move, undefined = no merge. */
   autoMerge?: (issue: Issue, column: string) => AutoMergeResult | undefined;
 
+  /** The repository scope set by `setRepositoryScope` (lowercased); null = every repository. */
+  scope: string[] | null = null;
+  scopeCalls = 0;
+
   constructor(issues: Issue[] = []) {
     for (const issue of issues) this.issues.set(issue.id, issue);
+  }
+
+  setRepositoryScope(repositories: readonly string[] | null): void {
+    this.scopeCalls++;
+    this.scope = repositories === null ? null : repositories.map((name) => name.trim().toLowerCase());
+  }
+
+  /** Issues without a repository key are never filtered (like the real adapter, which has a repository for each). */
+  #inScope(issue: Issue): boolean {
+    if (this.scope === null) return true;
+    const key = issueRepositoryKey(issue);
+    return key === '' || this.scope.includes(key);
   }
 
   /**
@@ -136,13 +153,13 @@ export class FakeTracker implements TrackerAdapter {
     this.#maybeFail();
     if (states.length === 0) return [];
     const wanted = new Set(states.map(normalizeStateName));
-    return [...this.issues.values()].filter((issue) => wanted.has(normalizeStateName(issue.state)));
+    return [...this.issues.values()].filter((issue) => wanted.has(normalizeStateName(issue.state)) && this.#inScope(issue));
   }
 
   async fetchIssuesByIds(ids: string[]): Promise<Issue[]> {
     this.calls.byIds++;
     this.#maybeFail();
-    return ids.map((id) => this.issues.get(id)).filter((issue): issue is Issue => issue !== undefined);
+    return ids.map((id) => this.issues.get(id)).filter((issue): issue is Issue => issue !== undefined && this.#inScope(issue));
   }
 
   /** Executed `set_status` calls, in order (only those that reached the tracker). */

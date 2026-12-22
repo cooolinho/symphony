@@ -483,6 +483,7 @@ export function totalForecastJson(total: TotalDurationForecast) {
 export function planCodeHold(code: string): DurationReason | null {
   switch (code) {
     case 'paused':
+    case 'repository_hold':
       return 'paused';
     case 'model_hold':
       return 'model_hold';

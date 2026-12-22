@@ -15,7 +15,10 @@ It replaces the manual routine of asking a separate Claude session what went wro
 and moving the card.
 
 The watchdog is a separate process from the same image (`node src/watchdog/cli.ts`, compose service `watchdog`). The
-orchestrator ignores the `watchdog` section. If the orchestrator hangs, the watchdog keeps running and logs the
+orchestrator ignores the `watchdog` section. It reads the repository list of the orchestrator's runtime state file on
+every pass ([effective repository list](configuration.md#effective-repository-list)): with a `GITHUB_REPOSITORY` list it
+watches only the repositories of that list (with an empty one, every repository of the board), and it gives no
+diagnosis to a blocked issue of a repository paused on the dashboard. If the orchestrator hangs, the watchdog keeps running and logs the
 unreachable API in its evidence.
 
 ## Start
