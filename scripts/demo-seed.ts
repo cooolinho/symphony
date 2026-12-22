@@ -103,6 +103,13 @@ export function seedHistory(history: HistoryLog, now: number): void {
     past.stages.forEach(([role, model, effort], index) => {
       at = finished(`${REPO}#${past.number}`, past.title, role, model, effort, at, past.stages[index + 1]?.[0]) + (5 + rnd() * 40) * 60_000;
     });
+    // The reviewer's handoff to In review: the comparison issues of the duration forecast (#682).
+    if (past.merged) {
+      history.stageResult({
+        repo: REPO, issue: `${REPO}#${past.number}`, run: `${past.number}-handoff`, role: 'reviewer', kind: 'review', verdict: 'approved', round: 1,
+        target: 'In review', profile: null, complexity: null, type: null, findings: 0, at: new Date(at),
+      });
+    }
   }
   // Earlier sessions of the issues on the board, within the last few hours (Context-Budget, tokens per role).
   finished(`${REPO}#11`, 'Implement CSV import for recurring tasks', 'issue-analyst', 'sonnet', null, now - 3.5 * HOUR, 'developer');
