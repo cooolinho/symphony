@@ -12,7 +12,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(
 const text = (n: { textContent: string }) => n.textContent;
 const ROUTE = '/api/v1/settings/repositories';
 
-const order = (names: string[], source: 'env' | 'dashboard' = 'env') => ({ source, repositories: names.map((name, i) => ({ name, rank: i + 1 })) });
+const order = (names: string[], source: 'env' | 'dashboard' = 'env') => ({ source, customized: source === 'dashboard', repositories: names.map((name, i) => ({ name, rank: i + 1, paused: false, source: 'env', check: null })) });
 
 async function open(over: Obj = {}, answer: (url: string, init: { method: string; body?: unknown }) => unknown = () => ({ entries: [] })) {
   const state = dashboardState({ repository_order: order(['owner/a', 'owner/b', 'owner/c']), ...over });
@@ -27,12 +27,14 @@ const byLabel = (p: Awaited<ReturnType<typeof open>>, label: string) => p.query(
 const sent = (p: Awaited<ReturnType<typeof open>>) => p.fetches.filter((f) => f.url === ROUTE);
 
 describe('tasks page: repository order control (#675)', () => {
-  it('is hidden without repository_order and with one repository, visible from two', async () => {
+  it('is always visible (#693): without repository_order, with one repository and from two', async () => {
     const none = await open({ repository_order: undefined });
-    assert.equal(none.$('task-repos').hidden, true);
+    assert.equal(none.$('task-repos').hidden, false);
+    assert.equal(rows(none).length, 0);
     const one = await open({ repository_order: order(['owner/a']) });
-    assert.equal(one.$('task-repos').hidden, true);
-    assert.equal(rows(one).length, 0);
+    assert.equal(one.$('task-repos').hidden, false);
+    assert.equal(rows(one).length, 1);
+    assert.equal(one.query('button.task-repo-move').length, 0, 'no rank buttons with one repository');
     const two = await open({ repository_order: order(['owner/a', 'owner/b']) });
     assert.equal(two.$('task-repos').hidden, false);
     assert.equal(rows(two).length, 2);
@@ -44,8 +46,8 @@ describe('tasks page: repository order control (#675)', () => {
     const list = rows(p);
     assert.deepEqual(list.map((li) => text(li.querySelector('.task-repo-rank')!)), ['1.', '2.', '3.']);
     assert.deepEqual(list.map((li) => text(li.querySelector('.task-repo-name')!)), ['owner/a', 'owner/b', 'owner/c']);
-    assert.deepEqual(list[0]!.querySelectorAll('button').map((b) => text(b)), ['↑', '↓']);
-    assert.deepEqual(list[1]!.querySelectorAll('button').map((b) => text(b)), ['↑', '↓', 'Nach oben']);
+    assert.deepEqual(list[0]!.querySelectorAll('button.task-repo-move').map((b) => text(b)), ['↑', '↓']);
+    assert.deepEqual(list[1]!.querySelectorAll('button.task-repo-move').map((b) => text(b)), ['↑', '↓', 'Nach oben']);
     assert.equal(byLabel(p, 'owner/a eine Position höher')!.disabled, true);
     assert.equal(byLabel(p, 'owner/c eine Position tiefer')!.disabled, true);
     assert.equal(byLabel(p, 'owner/b eine Position höher')!.disabled, false);
@@ -53,12 +55,12 @@ describe('tasks page: repository order control (#675)', () => {
     for (const b of p.query('#task-repo-list button')) assert.ok(b.getAttribute('aria-label'), 'every move button has an aria-label');
   });
 
-  it('shows the source and the reset button only for an order set on the dashboard', async () => {
+  it('shows the source and the reset button only for a list changed on the dashboard (customized)', async () => {
     const env = await open();
     assert.match(text(env.$('task-repo-source')), /aus \.env/);
     assert.equal(env.query('button.task-repo-reset').length, 0);
     const dash = await open({ repository_order: order(['owner/b', 'owner/a'], 'dashboard') });
-    assert.match(text(dash.$('task-repo-source')), /im Dashboard festgelegt/);
+    assert.match(text(dash.$('task-repo-source')), /im Dashboard geändert/);
     const reset = dash.query('button.task-repo-reset');
     assert.equal(reset.length, 1);
     assert.equal(text(reset[0]!), 'Auf .env zurücksetzen');

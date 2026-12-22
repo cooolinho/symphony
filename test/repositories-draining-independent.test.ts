@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -13,8 +12,6 @@ import { FakeRunner, FakeTracker, ManualClock, ManualTimers, StaticWorkflow, bas
 
 // Independent tests for #692 (group 3: pausing and draining a repository with a running agent), written from the
 // acceptance criteria and the public interface only.
-
-const BASE_SHA = '35bafa10e5e80f4cd45517c58e393a89a9c5fb14';
 
 type Mode = 'hang' | 'ok' | 'fail';
 
@@ -535,28 +532,5 @@ describe('workspaces and logs of a removed repository (#692, independent)', () =
     assert.ok(entries.length >= logBefore, 'the repository log keeps its entries');
     assert.ok(entries.some((entry) => entry.event === 'repository_removed'), 'and has the removal');
     await r.orchestrator.shutdown(1_000);
-  });
-});
-
-describe('the tasks page (#692, independent)', () => {
-  // REGRESSION (green at the base commit by design): the page must not change in this issue.
-  it('criterion 7: src/http/tasks-page.ts is identical to the base commit', (t) => {
-    const cwd = path.resolve(import.meta.dirname, '..');
-    const git = (...args: string[]): string | null => {
-      try {
-        return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      } catch {
-        return null;
-      }
-    };
-    const base = git('rev-parse', `${BASE_SHA}:src/http/tasks-page.ts`);
-    const head = git('rev-parse', 'HEAD:src/http/tasks-page.ts');
-    const worktree = git('hash-object', 'src/http/tasks-page.ts');
-    if (base === null || head === null || worktree === null) {
-      t.skip('git or the base commit is not available');
-      return;
-    }
-    assert.equal(head, base, 'committed page');
-    assert.equal(worktree, base, 'page in the working tree');
   });
 });

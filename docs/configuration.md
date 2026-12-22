@@ -388,7 +388,7 @@ a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
 `dashboard` or `reset`, `old` and `new` order) and an info log line. A reset writes it only when a dashboard
-order was set. With one repository there is no rank and the block is hidden.
+order was set. With one repository there is no rank and the block shows no arrows.
 
 #### Effective repository list
 
@@ -423,7 +423,8 @@ are not taken over. Several instances in one log directory keep their own files.
 
 #### Managing repositories at runtime
 
-The repository list of a running instance changes without a restart and without touching `.env` (#692). All routes
+The repository list of a running instance changes without a restart and without touching `.env` (#692). The block
+*Repositories* on the Tasks page uses these routes; see [Repositories on the Tasks page](usage.md#repositories-on-the-tasks-page). All routes
 are [control routes](usage.md#dashboard-and-api) (the same guard as retry: loopback bind, or `server.allow_remote_control` with a
 matching `Origin`), need `Content-Type: application/json` and answer with the list after the action:
 

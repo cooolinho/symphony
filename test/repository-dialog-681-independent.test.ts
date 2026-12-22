@@ -374,8 +374,10 @@ describe('link "Reihenfolge ändern" lands on the block on /tasks (#681, indepen
     assert.ok(!block('http://127.0.0.1/tasks#other', NAMES3).open);
   });
 
-  it('with one repository the block stays hidden, even with the hash', () => {
-    assert.equal(block('http://127.0.0.1/tasks#task-repos', ['owner/a']).hidden, true);
+  it('with one repository the block is visible and opens with the hash (#693)', () => {
+    const one = block('http://127.0.0.1/tasks#task-repos', ['owner/a']);
+    assert.equal(one.hidden, false);
+    assert.equal(one.open, true);
   });
 });
 

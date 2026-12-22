@@ -324,7 +324,8 @@ To go back to the old behavior, remove `roles` and `checks`: then every issue ru
 | Cancel and clean up | Move the issue to `Done` |
 | Pause all new starts | Set `agent.max_concurrent_agents: 0` in the `WORKFLOW.md` (or `PUT /api/v1/settings/agents` with `0`); the slot controller on the Tasks page (`/tasks`) steps from 1 to 8. Running agents keep working. |
 | Change the number of agent slots | In the pill at the top right of the Tasks page (`/tasks`), use **−** / **+** for the total (1 to 8; a higher or lower value from the `WORKFLOW.md` or `curl` is shown as is). Column limits and the slots reserved per role are in the collapsible block *Spalten-Limits, Reservierungen und Modelle* below the head (**×** returns a column or a role to its `WORKFLOW.md` value, **Auf WORKFLOW.md zurücksetzen** removes every override). The change applies from the next tick without a restart and survives a restart; a reload of `WORKFLOW.md` does not overwrite it, and the dashboard shows the `WORKFLOW.md` value next to it. Lowering it below the running count stops no agent: nothing new starts until the count is below the limit ("3 running, limit 2: no new starts until 2 finish"). With `curl`: `PUT /api/v1/settings/agents` with `Content-Type: application/json`, see [Dashboard and API](#dashboard-and-api). The same rights as restart apply. See [Agent slots set on the dashboard](configuration.md#agent-slots-set-on-the-dashboard). |
-| Change the repository order | With several repositories, the block *Repositories* on the Tasks page (`/tasks`, shown from two repositories on) moves a repository with **↑**, **↓** or **Nach oben**; **Auf .env zurücksetzen** returns to `GITHUB_REPOSITORY` (order, added, removed and paused repositories). It applies from the next tick and stops no running agent. See [Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). |
+| Change the repository order | With several repositories, the block *Repositories* on the Tasks page (`/tasks`) moves a repository with **↑**, **↓** or **Nach oben**; **Auf .env zurücksetzen** returns to `GITHUB_REPOSITORY` (order, added, removed and paused repositories). It applies from the next tick and stops no running agent. See [Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). |
+| Add, check, pause or remove a repository | In the block *Repositories* on the Tasks page (`/tasks`): the form *Repository hinzufügen* checks (**Prüfen**) and adds (**Hinzufügen**, or Enter) an `owner/name`; each row has **Prüfen**, **Pausieren** / **Fortsetzen** and **Entfernen**. `.env` is not written; see [Repositories on the Tasks page](#repositories-on-the-tasks-page). The same rights as restart apply. |
 | Change the prompt or settings | Edit `WORKFLOW.md`. This applies right away to new sessions, without a restart. |
 | Restart a waiting or paused worker right away | On the issue card (or the agent page) click **Retry now** or **Resume now**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/retry` (the identifier URL-encoded, e.g. `owner%2Frepository%2312`). This is the way out of a session limit when you have topped up credits and do not want to wait for the reset. On a non-loopback address (`SYMPHONY_HOST`) it only works with `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; with `curl` through the proxy, pass `-H 'Origin: https://<domain>'`, see [Dashboard and API](#dashboard-and-api). |
 | Start an issue now, even when every slot is taken | On the first card (place 1) of the *Als Nächstes* column of the Tasks page (or on the agent page) click **Jetzt starten**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/force`. The issue starts at once in an extra slot, for one session; see [Retry now or Start now](#retry-now-or-start-now). The same rights as restart apply. |
@@ -1193,6 +1194,45 @@ Free slots go down this list; an issue that waits for something else (a model ho
 sub-issues, a slot reserved for another role) takes no slot, the next one gets it. A retry in its backoff holds no slot. This puts finishing work ahead
 of starting new work: while continuations run, new cards wait longer.
 
+### Repositories on the Tasks page
+
+The block *Repositories* on the Tasks page (`/tasks`, `/tasks#task-repos` opens it) manages the
+[effective repository list](configuration.md#effective-repository-list) of the running instance. It is always there;
+its summary reads *N · aus .env* or *N · im Dashboard geändert*. `.env` is never written: `GITHUB_REPOSITORY` is only the
+starting value.
+
+- **Rows:** one per repository in rank order: the rank, the name (the full name as tooltip, long names wrap), the
+  source (*aus .env* or *im Dashboard hinzugefügt*), *pausiert* for a paused repository and the state of the last
+  setup check: *nicht geprüft*, *geprüft · in Ordnung*, *geprüft · n Hinweise* (the hints below the row, e.g.
+  *Standard-Labels fehlen*) or *kein Zugriff* with the reason. From two repositories on, **↑**, **↓** and **Nach oben**
+  change the rank (see [Dispatch order](#dispatch-order)).
+- **Prüfen** checks the repository again (access, board, labels) and shows the result below the form.
+- **Pausieren** / **Fortsetzen:** a paused repository starts no new session; its issues wait with `repository_hold`,
+  running agents keep working.
+- **Entfernen** asks first (*Repository owner/name entfernen? Laufende Agenten laufen zu Ende, Workspaces und Logs
+  bleiben liegen.*). The repository drains: running agents finish, nothing new starts. The last repository cannot be
+  removed (the button is disabled).
+- **Repository hinzufügen:** type `owner/name`; **Prüfen** only checks, **Hinzufügen** (or Enter) checks and adds. The
+  result area shows access, board and the missing standard labels. Without access nothing is added; the result area reads
+  *Kein Zugriff* with the reason (a listed repository whose check fails shows *kein Zugriff* in its row). **Fehlende Labels anlegen** creates the missing labels once the repository is in
+  the list. Board columns and Laravel Boost are set up by `npm run repo-init`, not by the dashboard.
+- **Auf .env zurücksetzen** (only after a change on the dashboard) returns to `GITHUB_REPOSITORY`: order, added,
+  removed and paused repositories. When repositories drop out or pauses end it asks first and names them.
+
+Every action answers at once, is announced to screen readers (*Repositories: …*) and keeps the focus on the same
+button (after **Entfernen** on the input). An error shows for 8 seconds, then the block reloads. Without control
+rights (a non-loopback address without `SYMPHONY_ALLOW_REMOTE_CONTROL`) the block only shows the list, without buttons
+and form. Without `GITHUB_REPOSITORY` the instance serves every repository of the board; the block then reads
+*Diese Instanz bedient alle Repositories des Boards. Setze GITHUB_REPOSITORY, um Repositories hier zu verwalten.*
+The routes behind the buttons are in
+[Managing repositories at runtime](configuration.md#managing-repositories-at-runtime).
+
+![Repositories block with one repository at 1280 px](screenshots/693-tasks-repos-one-1280.png)
+![Several repositories, one paused, at 1280 px](screenshots/693-tasks-repos-several-1280.png)
+![Check result with hints at 1280 px](screenshots/693-tasks-repos-hints-1280.png)
+![No access when adding at 1280 px](screenshots/693-tasks-repos-noaccess-1280.png)
+![Several repositories at 390 px](screenshots/693-tasks-repos-several-390.png)
+
 ### Example: 3 slots with a developer and a reviewer slot
 
 With `max_concurrent_agents: 3`, `max_concurrent_agents_by_state: { "Agent review": 1 }` and
@@ -1399,7 +1439,7 @@ Where the data comes from and where the limits are:
 | Endpoint | Content |
 |---|---|
 | `GET /` | Dashboard |
-| `GET /tasks` | Tasks page: the dispatcher queue in six columns (Läuft, Als Nächstes, Wartet, Pausiert, Blockiert, Kürzlich erledigt) with a reason chip per card, the glass pill with the slot controller (1 to 8) and the model-hold chips, and the actions Pausieren, Jetzt starten (place 1 only), Jetzt erneut (waiting for a retry), Fortsetzen (the existing control routes; no buttons without `controls.retry`); polls `/api/v1/state` every 2 s |
+| `GET /tasks` | Tasks page: the dispatcher queue in six columns (Läuft, Als Nächstes, Wartet, Pausiert, Blockiert, Kürzlich erledigt) with a reason chip per card, the glass pill with the slot controller (1 to 8) and the model-hold chips, and the actions Pausieren, Jetzt starten (place 1 only), Jetzt erneut (waiting for a retry), Fortsetzen (the existing control routes; no buttons without `controls.retry`), and the block *Repositories* (see [Repositories on the Tasks page](#repositories-on-the-tasks-page)); polls `/api/v1/state` every 2 s |
 | `GET /changes` | Feed of the recorded code changes (commits and merges) and brain writes. Title block with a segment Alle/Code/Brain (with counts) and a Repository select; filters in the URL: `?type=code\|brain`, `&repo=owner/name`, `&issue=<identifier>` (exact). The feed is grouped by day (Heute · …, Gestern · …) and made of cards: icon tile, time, role, issue, kind chip (Commit, Merge, Notiz neu, Notiz geändert, Befördert, Verworfen, Schreiben abgewiesen), title, a meta line (repo · branch · hash, or folder · status), the files with two-colour bars (first 8, then "+k weitere") or a diff box of at most 5 lines, and a status chip (PR checks, gemerged, Kandidat · wartet auf dich, approved, Konflikt offen/gelöst, verworfen). A rejected write has a red border. Candidates have the buttons Befördern, In Obsidian öffnen ↗ (only with `brain.obsidian_url`) and Verwerfen (same POST as on `/brain`, only with remote control allowed); the chip changes without a reload. "Ältere laden" loads the next page. Right: "Heute in Zahlen" (code commits, brain changes, merged PRs, open conflicts) and "Hotspots · 7 Tage" (files and notes, with the clashes of a note). Without `brain.enabled` the Brain segment, note cards and note hotspots are missing |
 | `GET /brain` | Brain page: title block (*Vault* path, number of commits, *In Obsidian öffnen ↗* only with `brain.obsidian_url`), the vitals (notes with a stacked status bar, links per note, orphans, broken links, writes / reads today with the share of the top folder), the candidate review oldest first (type as *Lesson*, *Repo-Wissen*, *Entscheidung*, *Agent-Notiz* or *Sonstiges*, the target folder, the first 200 characters), the graph around a repository index (folder colours, at most 24 nodes), the structure with seven entries and the write clashes with the week's balance. "Befördern", "In Obsidian bearbeiten ↗", "Verwerfen", "Rückgängig" and "Als gelöst markieren" show only when control is allowed (`controls.retry` of `/api/v1/state`); after a decision the card keeps a chip and "Rückgängig" until the page is reloaded. Reloads every 15 s. Without `brain.enabled` it shows only the title and a notice with a link to `docs/brain.md` |
 | `GET /api/v1/changes` | One page of the change feed as JSON: `?type=code\|brain&repo=owner/name&issue=<identifier>&limit=50&tz=<IANA zone>&before=<id>`. `before` is the `id` of the last entry of the previous page (not a timestamp: commits of one second would be ambiguous); `limit` is 1 to 199. Answers `{ generated_at, entries, next_before, counts: { all, code, brain }, stats }`: `next_before` is the id for the next page or `null`; `counts` count all matches of `repo` and `issue` whatever `type` is; `stats` (`today`: commits, merges, files, added, deleted, brain (brain writes without conflicts) of the calendar day in `tz`; `hotspots`: the 10 most often committed files of the last 7 days) is `null` when `before` is set |
@@ -1481,7 +1521,7 @@ the active issues of the repository: the rows of `issues` (running, waiting, ret
 issues in a Blocked column). Backlog and terminal columns do not count. The repository is matched by the name in the
 issue identifier, case-insensitively, and each issue counts once. `open_issues` is only in the state: the answer of
 the repository routes carries `{ name, rank, paused, source, check }` and `customized` beside `source` (no `open_issues`). Without configured repositories the list
-is empty; the Tasks page shows the block from two repositories on.
+is empty; the Tasks page always shows the block (see [Repositories on the Tasks page](#repositories-on-the-tasks-page)).
 
 ```bash
 curl -s http://127.0.0.1:4000/api/v1/state
@@ -1667,7 +1707,8 @@ built-in default of $5 / $25 applies to all models. Claude Code's own estimate i
   `GITHUB_REPOSITORY=owner/repository1,owner/repository2`. Each issue is worked on in a clone of its
   own repository. The hook uses `$SYMPHONY_ISSUE_REPOSITORY` for this. The order of the list is the repository rank:
   issues of `repository1` get free slots before those of `repository2` (after the column with `column_first`, before
-  priority and age). Change it without a restart in the block *Repositories* on the Tasks page; see
+  priority and age). Change it, add, pause or remove repositories without a restart in the block *Repositories* on
+  the Tasks page; see [Repositories on the Tasks page](#repositories-on-the-tasks-page) and
   [Dispatch order](#dispatch-order).
 - **One board per repository:** Create a separate env file per board and start one instance per board with its own
   port:
