@@ -20,6 +20,8 @@ import type {
   MergeWatch,
   PostedComment,
   RemoveLabelsResult,
+  RepositorySetupCheck,
+  StandardLabelsResult,
   StatusChange,
   ToolResult,
   TrackedResult,
@@ -102,6 +104,10 @@ export class FakeTracker implements TrackerAdapter {
   apiBudget?: () => TrackerApiBudget | null;
   /** Set to report the open pull request of the issue's branch; trackers without it have none. */
   branchPullRequest?: (issue: Issue) => Promise<BranchPullRequest | null>;
+  /** Set to give the tracker a repository setup check (#691/#692); trackers without it cannot check. */
+  checkRepository?: (repository: string) => Promise<RepositorySetupCheck>;
+  /** Set to let the tracker create the standard labels of a repository (#691/#692). */
+  createStandardLabels?: (repository: string) => Promise<StandardLabelsResult>;
   /** Set to make entering a column run `auto_merge`: its result is part of the move, undefined = no merge. */
   autoMerge?: (issue: Issue, column: string) => AutoMergeResult | undefined;
 

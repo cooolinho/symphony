@@ -3967,9 +3967,9 @@ describe('repository order set on the dashboard (#675)', () => {
       source: 'env',
       customized: false,
       repositories: [
-        { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 },
-        { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0 },
-        { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0 },
+        { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0, check: null },
+        { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0, check: null },
+        { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0, check: null },
       ],
     });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/c', 'OWNER/A', 'owner/b'] });
@@ -3979,9 +3979,9 @@ describe('repository order set on the dashboard (#675)', () => {
       source: 'dashboard',
       customized: true,
       repositories: [
-        { name: 'owner/c', rank: 1, paused: false, source: 'env' },
-        { name: 'owner/a', rank: 2, paused: false, source: 'env' },
-        { name: 'owner/b', rank: 3, paused: false, source: 'env' },
+        { name: 'owner/c', rank: 1, paused: false, source: 'env', check: null },
+        { name: 'owner/a', rank: 2, paused: false, source: 'env', check: null },
+        { name: 'owner/b', rank: 3, paused: false, source: 'env', check: null },
       ],
     });
     assert.equal(snapshot(s).repository_order.source, 'dashboard');
@@ -4016,7 +4016,7 @@ describe('repository order set on the dashboard (#675)', () => {
     assert.deepEqual(snapshot(s).repository_order, {
       source: 'env',
       customized: false,
-      repositories: [{ name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 }],
+      repositories: [{ name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0, check: null }],
     });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/a'] });
     assert.match(result.ok === false && result.reason === 'invalid' ? result.message : '', /at least two/);

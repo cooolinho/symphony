@@ -178,7 +178,8 @@ describe('repository order routes (#675, independent)', () => {
     const server = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator, logger: Logger.silent() });
     try {
       assert.equal((await request(server.port, 'GET', route)).status, 405);
-      assert.equal((await request(server.port, 'POST', route, json, '{}')).status, 405);
+      // POST adds a repository since #692; other methods stay refused.
+      assert.equal((await request(server.port, 'PATCH', route, json, '{}')).status, 405);
     } finally {
       await server.close();
     }

@@ -359,3 +359,46 @@ export function repositoryOverridesOf(json: unknown): RepositoryOverrides {
     order: repositoryOrderOf(fields.repository_order),
   };
 }
+
+/** What changed between two effective lists (#692), as names; `paused`/`resumed` only for repositories in both. */
+export interface RepositoryListChanges {
+  added: string[];
+  removed: string[];
+  paused: string[];
+  resumed: string[];
+}
+
+/** Compares two effective lists by lowercased key: repositories added, removed, paused and resumed (in list order). */
+export function repositoryListChanges(before: readonly EffectiveRepository[], after: readonly EffectiveRepository[]): RepositoryListChanges {
+  const old = new Map(before.map((entry) => [repositoryKey(entry.name), entry]));
+  const now = new Map(after.map((entry) => [repositoryKey(entry.name), entry]));
+  const changes: RepositoryListChanges = { added: [], removed: [], paused: [], resumed: [] };
+  for (const entry of after) {
+    const previous = old.get(repositoryKey(entry.name));
+    if (previous === undefined) changes.added.push(entry.name);
+    else if (!previous.paused && entry.paused) changes.paused.push(entry.name);
+    else if (previous.paused && !entry.paused) changes.resumed.push(entry.name);
+  }
+  for (const entry of before) if (!now.has(repositoryKey(entry.name))) changes.removed.push(entry.name);
+  return changes;
+}
+
+/**
+ * Validates the body of `POST /api/v1/settings/repositories` (#692): an object with exactly the field `name`, a
+ * string. The name itself is checked by `addRepositoryOverride`.
+ */
+export function parseAddRepositoryBody(body: unknown): { ok: true; name: string } | { ok: false; message: string } {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return { ok: false, message: 'the body must be a JSON object' };
+  const fields = body as Record<string, unknown>;
+  const unknown = Object.keys(fields).filter((key) => key !== 'name');
+  if (unknown.length > 0) return { ok: false, message: `unknown field ${unknown[0]}; use name` };
+  if (!('name' in fields)) return { ok: false, message: 'set name: the repository to add (owner/name)' };
+  if (typeof fields.name !== 'string') return { ok: false, message: 'name must be a repository name (owner/name)' };
+  return { ok: true, name: fields.name };
+}
+
+/** True for a repository name (`owner/name`) whose parts are not `.` or `..` (they would name a path, not a repository). */
+export function isAddableRepositoryName(name: string): boolean {
+  const trimmed = name.trim();
+  return isRepositoryName(trimmed) && trimmed.split('/').every((part) => part !== '.' && part !== '..');
+}

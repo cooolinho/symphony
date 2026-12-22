@@ -263,10 +263,13 @@ describe('no callers outside the adapter (independent)', () => {
     });
   }
 
-  it('orchestrator, server and dashboard do not call the new methods', () => {
+  // Since #692 the orchestrator calls them for the repository actions; server and dashboard still go through it.
+  it('server and dashboard do not call the new methods', () => {
     const offenders = sources('src').filter((file) => {
-      if (file.includes('tracker/github-project/') || file.endsWith('tracker/types.ts')) return false;
-      return /\b(checkRepository|createStandardLabels|checkRepositorySetup|createMissingLabels)\b/.test(readFileSync(file, 'utf8'));
+      if (file.includes('tracker/github-project/') || file.endsWith('tracker/types.ts') || file.endsWith('orchestrator/orchestrator.ts')) return false;
+      // The orchestrator's own action of the same name (`orchestrator.checkRepository`) is the way in.
+      const text = readFileSync(file, 'utf8').replaceAll('orchestrator.checkRepository(', '');
+      return /\b(checkRepository|createStandardLabels|checkRepositorySetup|createMissingLabels)\b/.test(text);
     });
     assert.deepEqual(offenders, []);
   });

@@ -1228,7 +1228,7 @@ describe('agent settings routes', () => {
       const reset = await request(server.port, 'DELETE', route, json);
       assert.equal(reset.status, 200);
       assert.deepEqual(JSON.parse(reset.body).limits.max_concurrent_agents, { effective: 2, workflow: 2, override: null });
-      assert.equal((await request(server.port, 'POST', route, json, '{}')).status, 405);
+      assert.equal((await request(server.port, 'PATCH', route, json, '{}')).status, 405);
       assert.equal((await request(server.port, 'GET', route)).status, 405);
     } finally {
       await server.close();
@@ -1347,9 +1347,9 @@ describe('repository order routes (#675)', () => {
         source: 'env',
         customized: false,
         repositories: [
-          { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 },
-          { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0 },
-          { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0 },
+          { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0, check: null },
+          { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0, check: null },
+          { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0, check: null },
         ],
       });
 
@@ -1362,7 +1362,7 @@ describe('repository order routes (#675)', () => {
       assert.deepEqual(body.repositories.map((entry: { name: string }) => entry.name), ['owner/c', 'owner/a', 'owner/b']);
       const state = JSON.parse((await request(server.port, 'GET', '/api/v1/state')).body).repository_order;
       assert.equal(state.source, 'dashboard');
-      assert.deepEqual(state.repositories[0], { name: 'owner/c', rank: 1, paused: false, source: 'env', open_issues: 0 });
+      assert.deepEqual(state.repositories[0], { name: 'owner/c', rank: 1, paused: false, source: 'env', open_issues: 0, check: null });
 
       const same = await request(server.port, 'PUT', route, json, JSON.stringify({ order: ['owner/c', 'owner/a', 'owner/b'] }));
       assert.equal(same.status, 200);
@@ -1372,7 +1372,7 @@ describe('repository order routes (#675)', () => {
       assert.equal(reset.status, 200);
       assert.equal(JSON.parse(reset.body).source, 'env');
       assert.equal(JSON.parse((await request(server.port, 'DELETE', route, json)).body).changed, false);
-      assert.equal((await request(server.port, 'POST', route, json, '{}')).status, 405);
+      assert.equal((await request(server.port, 'PATCH', route, json, '{}')).status, 405);
       assert.equal((await request(server.port, 'GET', route)).status, 405);
     } finally {
       await orchestrator.shutdown(1_000);
