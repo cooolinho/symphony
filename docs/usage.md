@@ -1181,6 +1181,7 @@ Every issue in the plan carries a reason (`reason.code` and a text; times in the
 | `column_limit` | `agent.max_concurrent_agents_by_state` of its column is reached | `Agent review limit 1/1` |
 | `reserved_for_role` | the free slots are kept for other roles by `agent.reserved_slots_by_role` | `the free slot is reserved for reviewer`, `the 2 free slots are reserved for developer, reviewer` |
 | `model_hold` | its model is on hold after a model limit | `model fable on hold until 2026-10-03 18:00 UTC` |
+| `repository_hold` | its repository is paused in the [effective repository list](configuration.md#effective-repository-list); also continuations and retries, it takes no slot | `repository owner/repo paused by the operator` |
 | `waiting_for_sub_issues` | its role has `wait_for_sub_issues` and sub-issues are open | `waiting for sub-issues owner/repo#7` |
 | `session_limit` | a session-limit retry, or new sessions held back by the dispatch gate | `session limit (five hour): retry after the reset at …`, `new sessions paused until …` |
 | `backoff` | a failure retry before its due time | `retry 2 after a failure at …` |
@@ -1400,7 +1401,7 @@ Where the data comes from and where the limits are:
 | `DELETE /api/v1/settings/agents` | remove the override: `WORKFLOW.md` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` with `changed` and `limits`; `403` as for retry |
 | `PUT /api/v1/settings/repositories` | change the repository order (dashboard override), e.g. `{ "order": ["owner/b", "owner/a"] }`: every configured repository exactly once, best first (case ignored). Requires `Content-Type: application/json` (else `415`), body at most 16 KiB (else `413`). Response `200` with `changed` (`false` when the order is the one in force), `source`, `repositories` and `requested_at`. Errors: `400 invalid_settings` (unknown, duplicate or missing repository, another field, fewer than two configured repositories), `400 bad_request` (invalid JSON), `409 stopping`, `403` as for retry |
 | `DELETE /api/v1/settings/repositories` | remove the override: the order of `GITHUB_REPOSITORY` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` as for `PUT`; `403` as for retry |
-| `POST /api/v1/<identifier>/force` | start an issue in *Up next*, *Waiting* or *Paused* now, in an extra slot beyond the limits, for one session. Response `202` with `started`, `issue_identifier`, `previous` and `slots` (`running`, `forced`, `limit`). Errors: `404`, `409` (`running`, `blocked`, `not_eligible`, `model_held`, `invalid_workflow`, `stopping`), `502 tracker_error`, `403` as for retry; see [Retry now or Start now](#retry-now-or-start-now) |
+| `POST /api/v1/<identifier>/force` | start an issue in *Up next*, *Waiting* or *Paused* now, in an extra slot beyond the limits, for one session. Response `202` with `started`, `issue_identifier`, `previous` and `slots` (`running`, `forced`, `limit`). Errors: `404`, `409` (`running`, `blocked`, `not_eligible`, `model_held`, `repository_held`, `invalid_workflow`, `stopping`), `502 tracker_error`, `403` as for retry; see [Retry now or Start now](#retry-now-or-start-now) |
 | `POST /api/v1/<identifier>/retry` | restart a waiting (retry queue, including session limit) or paused worker right away. Response `202` with `queued`, `issue_identifier` and `previous` (`retrying` or `paused`). Errors: `404` (issue unknown), `409` (`running`: currently running; `not_waiting`: not waiting for anything; `stopping`: Symphony is shutting down), `403` (`control_disabled` on a non-loopback address without `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; `forbidden_origin` for cross-origin requests and, on a non-loopback address, also without an `Origin` header) |
 
 `queue[]` lists the [dispatch plan](#dispatch-order) without running and blocked issues, in order: Up next, then
@@ -1428,12 +1429,16 @@ lead to but that never gets a slot under the reservations, e.g. the test enginee
 and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
 `repository_order` is the repository rank of the [dispatch order](#dispatch-order):
-`{ source, repositories: [{ name, rank, open_issues }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or
-`dashboard` (set on the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. `open_issues` counts
+`{ source, customized, repositories: [{ name, rank, paused, source, open_issues }] }`, `source` `env` (the order of
+`GITHUB_REPOSITORY`) or `dashboard` (set on the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1.
+The list is the [effective repository list](configuration.md#effective-repository-list): `customized` is `true` when the
+stored state changes anything (an order, an added or removed repository, a pause), per entry `paused` is `true` for a
+paused repository (its issues wait with `repository_hold`) and `source` says where it comes from (`env` from
+`GITHUB_REPOSITORY`, `dashboard` added on the dashboard). `health.repositories` holds the effective names. `open_issues` counts
 the active issues of the repository: the rows of `issues` (running, waiting, retrying, paused) and of `blocked` (also
 issues in a Blocked column). Backlog and terminal columns do not count. The repository is matched by the name in the
 issue identifier, case-insensitively, and each issue counts once. `open_issues` is only in the state: the answer of
-`PUT` and `DELETE /api/v1/settings/repositories` carries `{ name, rank }` only. Without configured repositories the list
+`PUT` and `DELETE /api/v1/settings/repositories` carries `{ name, rank, paused, source }` and `customized` beside `source`. Without configured repositories the list
 is empty; the Tasks page shows the block from two repositories on.
 
 ```bash
@@ -1484,12 +1489,14 @@ slots, so the regular slots keep filling from the queue.
 | Counters (continuations, session-limit hits) | reset | reset |
 | Blockers, open sub-issues (`wait_for_sub_issues`), required labels, active column | respected | respected: `409` |
 | Model on hold (limit or operator) | respected: waits | respected: `409 model_held`; release the model first |
+| Repository paused | respected: waits (`repository_hold`) | respected: `409 repository_held`; resume the repository first |
 | When it starts | at the next retry pass, if a slot is free | in the same request |
 
 `POST /api/v1/<identifier>/force` answers `202` with `started`, `issue_identifier`, `previous` (`queued`, `retrying`,
 `paused`) and `slots` (`running` including the forced sessions, `forced`, `limit`). Errors: `404 issue_not_found`
 (not in *Up next*, *Waiting* or *Paused*), `409` with `running` (already running), `blocked` (open blockers or
-sub-issues), `not_eligible` (missing required label, not in an active column), `model_held`, `invalid_workflow`
+sub-issues), `not_eligible` (missing required label, not in an active column), `model_held`, `repository_held` (the issue's
+repository is paused), `invalid_workflow`
 (dispatch validation fails) or `stopping` (Symphony is shutting down), `502 tracker_error` (the issue could not be
 refreshed), `403` as for retry. The running entry in `GET /api/v1/state` has `forced: true`, `counts.forced` counts
 them, and the issue's timeline and the repository log get a `worker_forced` line with the slot counts.

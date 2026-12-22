@@ -419,6 +419,23 @@ describe('github_project adapter reads', () => {
     assert.equal(issues.get('no-subs')?.dispatchable, false);
   });
 
+  it('setRepositoryScope replaces the repository scope of both fetches; null serves every repository (#690)', async () => {
+    const github = new FakeGithub().add(
+      itemNode('A', { number: 1 }),
+      itemNode('N', { number: 2, repo: 'acme/new' }),
+      itemNode('O', { number: 3, repo: 'other/repo' }),
+    );
+    const tracker = adapter(github, { repositories: 'acme/app' });
+    assert.deepEqual((await tracker.fetchIssuesByStates(['Todo'])).map((i) => i.id), ['A']);
+    tracker.setRepositoryScope?.(['ACME/New', 'acme/app']);
+    assert.deepEqual((await tracker.fetchIssuesByStates(['Todo'])).map((i) => i.id), ['A', 'N']);
+    assert.deepEqual((await tracker.fetchIssuesByIds(['A', 'N', 'O'])).map((i) => i.id), ['A', 'N']);
+    tracker.setRepositoryScope?.(['acme/new']);
+    assert.deepEqual((await tracker.fetchIssuesByIds(['A', 'N'])).map((i) => i.id), ['N']);
+    tracker.setRepositoryScope?.(null);
+    assert.deepEqual((await tracker.fetchIssuesByStates(['Todo'])).map((i) => i.id), ['A', 'N', 'O']);
+  });
+
   it('omits unknown ids and items of other projects, and fails on malformed requested items', async () => {
     const github = new FakeGithub().add(itemNode('A'), itemNode('X', { project: 'PVT_other' }));
     const tracker = adapter(github);

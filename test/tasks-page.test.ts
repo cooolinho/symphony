@@ -58,7 +58,7 @@ describe('tasks page (E5-1)', () => {
   });
 
   it('covers every plan reason code with a German text', () => {
-    assert.equal(Object.keys(REASON_LABELS).length, 13);
+    assert.equal(Object.keys(REASON_LABELS).length, 14);
     for (const label of Object.values(REASON_LABELS)) assert.ok(label.length > 3);
   });
 
@@ -120,6 +120,22 @@ describe('tasks page (E5-1)', () => {
     });
     const p = renderPage(TASKS_HTML, state);
     assert.equal(p.query('.tasks-grid button').length, 0);
+  });
+
+  it('puts an issue of a paused repository under Wartet, labelled "Repository pausiert", without a start button (#690)', () => {
+    const state = fixture({
+      issues: [row(2, { section: 'next', status: 'queued', running: null, position: 1, reason: { code: 'repository_hold', text: 'repository acme/app paused by the operator' } })],
+      blocked: [],
+      retrying: [],
+    });
+    const p = renderPage(TASKS_HTML, state);
+    assert.equal(p.query('#col-next .task-card').length, 0);
+    assert.equal(p.query('#col-waiting .task-card').length, 1);
+    const chip = p.query('#col-waiting .task-reason')[0]!;
+    assert.equal(chip.getAttribute('title'), 'repository_hold');
+    assert.equal(text(chip), 'Repository pausiert');
+    assert.equal(p.query('.tasks-grid button').length, 0);
+    assert.equal(REASON_LABELS.repository_hold, 'Repository pausiert');
   });
 
   it('renders no buttons without controls.retry and shows the notice', () => {

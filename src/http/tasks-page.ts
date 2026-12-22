@@ -39,6 +39,7 @@ export const REASON_LABELS: Record<PlanReasonCode | 'column', string> = {
   backoff: 'Backoff nach Fehler',
   session_limit: 'Session-Limit erreicht',
   model_hold: 'Modell pausiert',
+  repository_hold: 'Repository pausiert',
   waiting_for_sub_issues: 'Wartet auf Sub-Issues',
   inactive: 'Nicht aktiv',
   paused: 'Pausiert',
@@ -123,13 +124,13 @@ export const TASKS_JS = `
   const TASK_COLUMNS = ${JSON.stringify(TASK_COLUMNS)};
   const TASK_REASONS = ${JSON.stringify(REASON_LABELS)};
   const TASK_OUTCOMES = ${JSON.stringify(OUTCOME_LABELS)};
-  const TASK_WAIT_CODES = new Set(['model_hold', 'session_limit', 'waiting_for_sub_issues']);
+  const TASK_WAIT_CODES = new Set(['model_hold', 'repository_hold', 'session_limit', 'waiting_for_sub_issues']);
   const TASK_READING = new Set(['analyst', 'architect']);
   const TASK_REVIEWING = new Set(['reviewer', 'tester', 'security']);
   const TASK_HUMAN = { label: 'Mensch', color: UI_ROLE_COLORS.human };
   const TASK_SYMPHONY = { label: 'Symphony', color: UI_ROLE_COLORS.symphony };
   const TASK_SLOT_MAX = 8;
-  const TASK_UNFORCEABLE = new Set(['model_hold', 'waiting_for_sub_issues']);
+  const TASK_UNFORCEABLE = new Set(['model_hold', 'repository_hold', 'waiting_for_sub_issues']);
   // Route, label, busy label and success label of each control verb.
   const TASK_CONTROL = {
     pause: ['Pausieren', 'Pausiere…', 'Pausiert'],
