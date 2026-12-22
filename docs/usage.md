@@ -982,12 +982,12 @@ calls, tests and fixes, and by far the largest share of the cost. A strong revie
 |---|---|---|---|---|
 | issue-analyst | `sonnet` | `medium` | ignored | ignored |
 | architect | `opus`, `fable` at complexity L and XL | label, else `high` | ignored | applies |
-| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT` | applies | applies |
+| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT`, else `medium` | applies | applies |
 | test-engineer | `sonnet` | `high` | ignored | ignored |
 | docs | `haiku` | `medium` | ignored | ignored |
 | reviewer | `opus` | `high` | ignored | ignored |
 | security-auditor | `opus` | `high` | ignored | ignored |
-| auditor, autopilot, analyst, planner | `fable` | role or label | applies | applies |
+| auditor, autopilot, analyst, planner | `fable` | label, else `high` | applies | applies |
 
 - The complexity comes from the issue's `Complexity:` label, which the issue analyst sets when it is missing
   (`roles.<role>.claude.model_by_complexity`, see [Roles](configuration.md#roles)).
@@ -1007,9 +1007,11 @@ from the label applies to that issue:
 |---|---|
 | `Model: fable`, `Model: claude-fable` | `fable`, always the latest Fable model |
 | `Model: claude-fable-5-1` | `claude-fable-5-1` |
-| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model |
-| `Model: claude-opus-5-5` | `claude-opus-5-5` |
+| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model (5.6) |
+| `Model: opus-5-6`, `Model: claude-opus-5-6` | `claude-opus-5-6` |
+| `Model: opus-5-5`, `Model: claude-opus-5-5` | `claude-opus-5-5` |
 | `Model: sonnet`, `Model: claude-sonnet` | `sonnet`, always the latest Sonnet model |
+| `Model: sonnet-5-6`, `Model: claude-sonnet-5-6` | `claude-sonnet-5-6` |
 | `Model: sonnet-5-5`, `Model: claude-sonnet-5-5` | `claude-sonnet-5-5` |
 | `Model: haiku` | `haiku`, always the latest Haiku model |
 

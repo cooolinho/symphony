@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- Agent SDK 0.3.354 (Claude Code 2.1.354, #689): `opus` und `sonnet` laufen auf Opus 5.6 und Sonnet 5.6; der Rückweg auf 5.5 geht über `Model: opus-5-5` / `Model: sonnet-5-5`. Der Effort ist festgeschrieben, weil Claude Code 5.6 sonst bei `medium` startet: Standard `${CLAUDE_EFFORT:-medium}` (der Wert, mit dem `developer` und `brain-gardener` unter 5.5 liefen), `brain-gardener` `medium`, `auditor` und `autopilot` `high`. `model-costs.yml`: Cache Read von Sonnet 0.10 statt 0.20.
+
 ### Added
 - Dauer-Prognose für freigegebene und laufende Issues: Aus den Durchlaufzeiten abgeschlossener Issues der letzten 90 Tage (Median, Spanne P25–P75; Fallback Complexity+Typ → Complexity → alle, je mindestens 5 Issues) schätzt Symphony, wann ein Issue in einer aktiven Spalte fertig ist und wann alles Offene fertig ist, mit Slots, Dispatch-Reihenfolge und offenen Blockern. Wartezeiten auf Menschen (Blocked, In review, Pause) zählen nicht. Anzeige auf den Karten der Tasks-Seite, auf der Issue-Seite (Prognose und Grundlage) und in der Übersicht; die API liefert `duration_forecast` in `GET /api/v1/state` und `GET /api/v1/<identifier>`. `stage_result` schreibt jetzt `type`, neue Log-Zeilen `missing_result` und `auto_merge` (#682)
 - Der Chip „N Repositories“ im Kopf der Übersicht (ab fünf Repositories) öffnet einen Dialog mit Rang, GitHub-Link und Zahl der offenen Issues je Repository; `repository_order.repositories[]` in `/api/v1/state` hat dazu das Feld `open_issues` (#681)
