@@ -94,6 +94,12 @@ export interface RoleConfig {
    */
   publishesStaging: boolean;
   /**
+   * True grants the `publish_mockup_images` tool (only with `tracker.provider.mockups.enabled`), which renders HTML
+   * mockups and commits the images through the API. Needs `commands`; the role itself changes nothing, so it may be
+   * read-only.
+   */
+  publishesMockups: boolean;
+  /**
    * Plugin subagents (`agents/<name>.md`, names without the plugin prefix) the role may call; null = every one the
    * session may use. Read-only roles never get subagents that can edit files.
    */

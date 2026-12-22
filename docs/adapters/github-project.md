@@ -23,6 +23,7 @@ Every key accepts a whole-value `$NAME` reference; an unset or empty variable co
 | `auto_merge` | off | Map; Symphony merges an issue's pull request when the issue enters a column. See [Auto-merge](#auto-merge). |
 | `release` | off | Map; lets a role with `publishes_releases` merge into the default branch and publish a release. See [Releases](#releases). |
 | `staging` | off | Map; lets a role with `publishes_staging` merge the base branch into the staging branch, and makes releases of repositories with that branch go through it. See [Staging](#staging). |
+| `mockups` | off | Map; lets a role with `publishes_mockups` render the HTML mockups of a concept as PNG images and commit them through a pull request. See [Mockup images](#mockup-images). |
 | `endpoint` | `https://api.github.com/graphql` | GraphQL endpoint (GitHub Enterprise Server). |
 | `request_timeout_ms` | `30000` | Per-request timeout. |
 | `request_retries` | `2` | Extra attempts for read queries after network errors, timeouts and HTTP 502/503/504 (waiting 1 s, 2 s, …). Mutations (status, comments, pull requests) are never retried automatically, so nothing is created twice; the agent gets the error and can retry. |
@@ -127,6 +128,7 @@ they create are sub-issues of that issue (`create_sub_issue`).
 | `list_milestones` | `state?` (`open` default, `closed`, `all`) | no | JSON `{milestones: [{title, number, state, url}]}`: milestones of the session's repository, newest first, at most 100. Offered to every role. |
 | `publish_release` | `version`, `pull_request`, `notes`, `files` | yes | Publishes a release from a version-bump pull request into the base branch and returns `{status: published\|prepared\|pending\|failed, step, reason, tag, release_url, merged: {bump, release}, next, issue_status?, warnings?}`. Only offered to [roles](../configuration.md#roles) with `publishes_releases`, and refuses (`not_allowed`) without [`release.enabled`](#releases). See [Releases](#releases). |
 | `publish_staging` | `title`, `notes` | yes | Merges a snapshot of the base branch into the staging branch through a pull request and returns `{status: published\|pending\|failed, reason, pull_request, pull_request_url, commit, next, issue_status?, warnings?}`. Only offered to [roles](../configuration.md#roles) with `publishes_staging`, and refuses (`not_allowed`) without [`staging.enabled`](#staging). |
+| `publish_mockup_images` | `concept_dir`, `paths` (at most 50), `merge` | yes | Renders HTML mockups below `concept_dir` to `<name>.png` next to each file and commits each image to `symphony/concept-images-<issue>`, with a pull request into the base branch. Returns `{files: [{html, path, status: rendered\|unchanged\|existing\|failed, commit, local_path, reason?}], pull_request: {number, url, state, note}\|null, branch, base, warnings?}`; `merge: true` merges that pull request instead. Only offered with [`mockups.enabled`](#mockup-images), and only to [roles](../configuration.md#roles) with `publishes_mockups`. |
 
 `set_status` declares its target column (`transitionTarget`), so Symphony's
 [transition guard](../configuration.md#transition-guard) checks every call before the mutation is sent: terminal
@@ -401,6 +403,71 @@ In a repository with the branch, `publish_release` merges nothing and tags nothi
    it.
 
 `release.enabled` is needed here too. The token needs no right to create tags, so a tag ruleset can keep them to admins.
+
+## Mockup images
+
+`mockups` lets `/concept` show HTML mockups in the epics and issues it creates: an issue can only show a picture, and the
+developer can only open a picture, not a page. Off by default:
+
+```yaml
+tracker:
+  provider:
+    mockups:
+      enabled: ${SYMPHONY_MOCKUPS_ENABLED:-false}
+      max_files: 20          # mockups rendered per call (at most 50)
+      timeout_ms: 20000      # per mockup
+      budget_ms: 150000      # per call, all mockups together (at most 240000)
+      checks:                # like release.checks, for the merge with merge: true
+        wait_ms: 240000
+        ignore: []
+```
+
+A [role](../configuration.md#roles) with `publishes_mockups` (the shipped `analyst` of `/concept`) gets the tool
+`publish_mockup_images`. Per HTML file (`.html`, `.htm`) below `concept_dir`:
+
+1. **An image is already there.** `checkout.png` (or `.jpg`, `.jpeg`, `.webp`) next to `checkout.html`: status
+   `existing`, nothing is rendered; the skill embeds that image from the concept's commit. An image whose last
+   commit carries the `Symphony-Mockup-Path` trailer was rendered by Symphony itself (a merged images pull request) and
+   is rendered again, so a changed mockup gets a new image.
+2. **Render.** Headless Chromium in a child process, 1440 px wide, the whole page (at most 20000 px high, 4 MiB). The
+   page loads from a virtual origin that serves only regular files of the concept folder; anything else (other hosts,
+   `file:`, WebSockets, a symbolic link out of the folder, hidden files) is refused, Chromium resolves no host name and
+   reaches no proxy. The child gets no environment of Symphony (no token, no settings; only `PATH`,
+   `PLAYWRIGHT_BROWSERS_PATH`, a new empty temporary `HOME` and `TZ=UTC`); it stops after `timeout_ms`, and the parent kills
+   it at the latest 5 s later. A mockup that fails
+   returns `failed` with a `reason` (`timeout`, `too_tall`, `too_large`, `no_browser`, `invalid_path`, `limit`,
+   `budget`, `github`, `error`); the other files go on. The image lands in `.issue-assets/mockups/<path>` of the
+   workspace (kept out of git) for the agent to look at; nothing in the checkout changes.
+3. **Commit.** One commit per image through the GraphQL API (`createCommitOnBranch`, no git, no push from the
+   workspace) on `symphony/concept-images-<issue>`, the PNG at `<name>.png` next to the HTML file. The commit carries
+   the image path and a hash of everything the page loaded (`Symphony-Mockup-Path`, `Symphony-Mockup-Source`): a
+   second call with unchanged sources commits nothing and returns the same commit (`unchanged`).
+4. **Pull request.** The branch has one pull request `Mockup images for concept #<issue>` into the base branch (without
+   `Closes`). After it is merged, the next changed mockup starts the branch again from the base branch. Once a pull
+   request is merged or closed, a call with unchanged mockups opens no new one. When a changed mockup starts a new
+   pull request after one was closed without merge, the unchanged images of the closed one are committed again, so the
+   new pull request holds all of them. Only pull requests from this repository into the base branch count: one from a
+   fork with a branch of the same name is never used, never merged, and its commits are never embedded.
+
+**Why a pull request, and why the commit SHA.** The issues need a link that works at once, keeps working, and needs
+nobody to act first. The skill embeds each image as `blob/<commit>/<path>?raw=true` with the SHA of its own commit.
+GitHub keeps the commits of a pull request under `refs/pull/<n>/head` for good, so the link works before the merge,
+after a squash merge and after the branch is deleted. Nothing is pushed to the base branch directly: like any change, the
+images reach it only through a pull request with its checks. And no step waits for a human: the issues are created with
+working images in the same run; the merge only puts the PNG next to its HTML file in the base branch, for the checkout
+of the developers.
+
+**Merge.** `publish_mockup_images(merge: true)`, which the skill calls before its report, merges that pull request with
+the [auto-merge](#auto-merge) method once its checks pass (waiting at most `checks.wait_ms` per call; a pull request
+without any check after two minutes counts as green). It stays open, with the reason in `pull_request.note`, when
+`auto_merge` is off, when the base branch is the default branch, when the pull request or the concept issue has the
+opt-out label, when its head is not the head of `symphony/concept-images-<issue>`, or when the checks fail or are
+still running. A human merges it then; the links work either way. The merge message lists one
+`Symphony-Mockup-Path` line per image, whatever the squash message setting of the repository, so a later run knows
+that Symphony rendered the PNG.
+
+The image needs a browser (`WITH_BROWSER=true`, the default); without one every mockup returns `no_browser` and stays
+text in the issues.
 
 ## Errors
 

@@ -69,7 +69,8 @@ export interface PullRequestGate {
   /** Waits (until the call's deadline) for the checks of pull request `number`; returns it open and green, or merged. */
   waitUntilGreen(number: number): Promise<Json>;
   /** Waits for the checks, then merges; returns the pull request merged. */
-  mergeWhenGreen(number: number, headline: string): Promise<Json>;
+  /** `body` replaces the commit message body GitHub would write (left out: GitHub's default). */
+  mergeWhenGreen(number: number, headline: string, body?: string): Promise<Json>;
   /** One poll interval, or what is left until the deadline; stops with `pending` and `reason` when nothing is left. */
   pause(reason: string): Promise<void>;
 }
@@ -125,7 +126,7 @@ export function pullRequestGate(options: GateOptions): PullRequestGate {
     }
   }
 
-  async function mergeWhenGreen(number: number, headline: string): Promise<Json> {
+  async function mergeWhenGreen(number: number, headline: string, body?: string): Promise<Json> {
     for (;;) {
       const pr = await waitUntilGreen(number);
       if (pr.merged === true) return pr;
@@ -134,6 +135,7 @@ export function pullRequestGate(options: GateOptions): PullRequestGate {
         expectedHeadOid: pr.headRefOid,
         method: settings.method,
         headline,
+        ...(body !== undefined ? { body } : {}),
       });
       if (result.errors.length === 0) {
         const after = await read(number);

@@ -54,6 +54,8 @@ Blocked by #<n>
 ![<what it shows: screen, viewport, state>](https://<host>/<owner>/<repo>/blob/<full commit hash>/<path>?raw=true)
 `<path>` – <concept section>. Open the file with the Read tool: layout, order, labels and texts follow it.
 <Not embeddable (HTML, PDF, SVG, Figma, other site): name it here as text with its path or link and say that it cannot be opened.>
+<Rendered from an HTML mockup: the link takes the image's own commit from publish_mockup_images, and the line below reads>
+`<path>.png` – rendered from `<file>.html` (<concept section>). The HTML file is the source: open it with the Read tool.
 
 ## Starting point
 `<file>:<line>` / `<route>` / `<resource>`: <what exists or is missing today; for something new: where it connects>
@@ -77,7 +79,9 @@ Labels: `concept`, `<category>`, `Effort: <level>`, `Model: <model>`, `manual-me
 
 The section "Mockups and screenshots" is only there if the plan assigns images to the issue. The link is always built as
 `https://<host>/<owner>/<repo>/blob/<full commit hash>/<url-encoded path>?raw=true` (host, owner and repository from the
-issue URL, the hash from Phase 1); this form also works in private repositories.
+issue URL, the hash from Phase 1); this form also works in private repositories. A rendered image takes the `commit`
+that `publish_mockup_images` returned for it instead of the concept's hash; the link works before its pull request is
+merged and after.
 
 The last line of every body, after a blank line, is the `Labels:` line: it names exactly the labels you pass in the
 `labels` argument of the call, each in backticks, separated by commas, at the start of the line and outside any code
@@ -121,6 +125,10 @@ Only if the concept has images. **Image commit:** `<full commit hash>` · host/r
 |---|---|---|
 | `<path>` | <screen, viewport, state> | E1, E1-2, E1-3 |
 | `<path>` | <…> | not embedded: <reason: format, missing, non-goal> |
+| `<path>.png` (rendered from `<file>.html`, commit `<commit>`) | <…> | E2-1 |
+| `<file>.html` | <…> | not rendered: <reason from the tool> |
+
+Rendered images: "rendered from `<file>.html`", in a German concept „gerendert aus `<datei>.html`“.
 
 ### Assumptions and questions
 - <assumption or open question>
@@ -147,6 +155,10 @@ Only if the concept has images. **Image commit:** `<full commit hash>` · host/r
 Only if the concept has images.
 - `<path>`: embedded in #<n>, #<m>
 - `<path>`: not embedded: <reason, e.g. HTML mockup: please add a PNG export; file missing on the base commit; non-goal>
+- `<path>.png`: rendered from `<file>.html`, embedded in #<n>
+- `<file>.html`: not rendered: <reason from the tool, e.g. timeout: …>; please add a PNG export
+
+**Mockup images pull request:** #<n> (<merged | open: note from the tool>)
 
 ### Open questions
 - <decision a human should make, and what depends on it>

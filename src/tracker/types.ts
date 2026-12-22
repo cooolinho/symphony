@@ -72,6 +72,8 @@ export interface AgentToolContext {
   role?: string;
   /** Run id; absent outside a run. */
   runId?: string;
+  /** Absolute path of the session's workspace (the repository checkout); absent outside a run. */
+  workspacePath?: string;
 }
 
 /** A move the transition guard allowed for one tool call. */
@@ -108,6 +110,8 @@ export interface AgentToolSpec {
   publishesReleases?: boolean;
   /** The tool merges into the staging branch; only roles with `publishes_staging` get it. */
   publishesStaging?: boolean;
+  /** The tool renders HTML mockups and commits the images; only roles with `publishes_mockups` get it. */
+  publishesMockups?: boolean;
   /**
    * For tools that move the issue to another column: the target column named by `args`, or null when the call does
    * not change the column. Symphony's transition guard checks such calls before `execute` runs. May be asynchronous when

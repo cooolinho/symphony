@@ -712,6 +712,46 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
       ),
   };
 
+  const mockupQueue = new SerialQueue();
+  const publishMockupImagesTool: AgentToolSpec = {
+    name: 'publish_mockup_images',
+    description:
+      'Render HTML mockups of the concept as PNG images (1440 px wide, full page, offline: only files of the concept ' +
+      'folder load) and commit each image next to its HTML file, on the branch symphony/concept-images-<issue> with a ' +
+      'pull request into the base branch. An HTML file with an image of the same name next to it is not rendered ' +
+      '(status existing). Embed every other image by its commit: ' +
+      'https://github.com/<owner>/<repo>/blob/<commit>/<path>?raw=true. Calling it again with unchanged HTML commits ' +
+      'nothing and returns the same commit (status unchanged). Per file: html, path, status rendered | unchanged | ' +
+      'existing | failed, commit, local_path (open it with Read to check the image) and reason (failed). With merge: ' +
+      'true, after all issues are created: merges the pull request of the images once its checks pass, or leaves it ' +
+      'open for a human (pull_request.note says why).',
+    inputSchema: {
+      concept_dir: z.string().max(500).optional().describe('Folder of the concept, relative to the repository root, e.g. "docs/concepts/shop"; required without merge'),
+      paths: z.array(z.string().min(1).max(500)).max(50).optional().describe('HTML mockups relative to the repository root, below concept_dir, e.g. ["docs/concepts/shop/checkout.html"]'),
+      merge: z.boolean().optional().describe('true: merge the pull request of the images instead of rendering'),
+    },
+    mutates: true,
+    publishesMockups: true,
+    execute: (args, context) =>
+      guarded(context, () =>
+        mockupQueue.run(async () => {
+          if (adapter.settings.mockups === null) {
+            return fail('not_allowed', 'mockup images are off: set tracker.provider.mockups.enabled (SYMPHONY_MOCKUPS_ENABLED=true) to let /concept render HTML mockups');
+          }
+          const merge = args.merge === true;
+          const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
+          const conceptDir = typeof args.concept_dir === 'string' ? args.concept_dir.trim() : '';
+          if (!merge && (conceptDir === '' || paths.length === 0)) {
+            return fail('invalid_argument', 'pass concept_dir and at least one HTML file in paths, or merge: true');
+          }
+          if (!merge && (context.workspacePath === undefined || context.workspacePath === '')) {
+            return fail('invalid_context', 'publish_mockup_images needs the workspace of the session to read the mockups');
+          }
+          return ok(await adapter.publishMockupImages(context.issue, { workspacePath: context.workspacePath ?? '', conceptDir, paths, merge }));
+        }),
+      ),
+  };
+
   const listMilestones: AgentToolSpec = {
     name: 'list_milestones',
     description: "List the milestones of the issue's repository (newest first, at most 100): title, number, state OPEN or CLOSED, url. Read-only.",
@@ -725,5 +765,5 @@ export function createGithubTools(adapter: GithubProjectAdapter): AgentToolSpec[
       }),
   };
 
-  return [getIssue, getIssueByNumber, listMilestones, setStatus, addComment, openPullRequest, createSubIssue, publishReleaseTool, publishStagingTool];
+  return [getIssue, getIssueByNumber, listMilestones, setStatus, addComment, openPullRequest, createSubIssue, publishReleaseTool, publishStagingTool, ...(adapter.settings.mockups !== null ? [publishMockupImagesTool] : [])];
 }

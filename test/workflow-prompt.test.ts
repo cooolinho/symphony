@@ -165,6 +165,25 @@ describe('shipped WORKFLOW.md', () => {
     assert.equal(staging({ SYMPHONY_STAGING_ENABLED: 'true', SYMPHONY_STAGING_BRANCH: 'test' })?.branch, 'test');
   });
 
+  it('grants publish_mockup_images only to the read-only analyst of /concept, and keeps mockups off by default', async () => {
+    const { definition } = await loadWorkflowFile(shipped);
+    const base = { GITHUB_PROJECT_NUMBER: '1', GITHUB_REPOSITORY: 'acme/app', GITHUB_TOKEN: 't' };
+    const config = resolveConfig(definition.config, { workflowPath: shipped, env: base, trackerDefaults });
+    const granted = (config.roles ?? []).filter((role) => role.publishesMockups).map((role) => [role.name, role.readOnly, role.commands]);
+    assert.deepEqual(granted, [['analyst', true, ['concept']]]);
+    const mockups = (env: Record<string, string>) => {
+      const all = { ...base, ...env };
+      const { settings, errors } = parseSettings(resolveConfig(definition.config, { workflowPath: shipped, env: all, trackerDefaults }).tracker.provider, all);
+      assert.deepEqual(errors, []);
+      return settings?.mockups ?? null;
+    };
+    assert.equal(mockups({}), null);
+    assert.deepEqual(
+      (({ maxFiles, timeoutMs, budgetMs }) => ({ maxFiles, timeoutMs, budgetMs }))(mockups({ SYMPHONY_MOCKUPS_ENABLED: 'true' }) ?? { maxFiles: 0, timeoutMs: 0, budgetMs: 0 }),
+      { maxFiles: 20, timeoutMs: 20000, budgetMs: 150000 },
+    );
+  });
+
   it('sets brain per role: write, read or off', async () => {
     const { definition } = await loadWorkflowFile(shipped);
     const config = resolveConfig(definition.config, { workflowPath: shipped, env: { GITHUB_PROJECT_NUMBER: '1', GITHUB_REPOSITORY: 'acme/app', GITHUB_TOKEN: 't' }, trackerDefaults });
