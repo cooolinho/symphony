@@ -2,7 +2,7 @@ import { MASONRY_CSS, MASONRY_JS } from './ui/masonry.ts';
 import { BUDGET_CHART_CSS, BUDGET_CHART_JS } from './budget-chart.ts';
 import { ACTIVITY_CSS, ACTIVITY_JS } from './overview-activity.ts';
 import { BRAIN_CSS, BRAIN_JS, BRAIN_PANELS_HTML } from './overview-brain.ts';
-import { HEAD_CSS, HEAD_JS } from './overview-head.ts';
+import { HEAD_CSS, HEAD_DIALOG_HTML, HEAD_JS } from './overview-head.ts';
 import { TEAMS_CSS, TEAMS_JS } from './overview-teams.ts';
 import { AURORA, page } from './ui/layout.ts';
 import { SCALES, SYSTEM_COLORS, rgba } from './ui/palette.ts';
@@ -188,6 +188,7 @@ ${BRAIN_PANELS_HTML}
   </div>
 `,
   after: `<div class="rain" id="rain" aria-hidden="true"></div>
+${HEAD_DIALOG_HTML}
 <div class="scrim" id="logs-scrim"></div>
 <aside class="drawer" id="logs-drawer" role="dialog" aria-modal="true" aria-labelledby="logs-title">
   <div class="drawer-head">

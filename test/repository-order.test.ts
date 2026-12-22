@@ -7,6 +7,7 @@ import {
   applyRepositoryOrderUpdate,
   configuredRepositoryOrder,
   effectiveRepositoryOrder,
+  openIssueCounts,
   repositoryOrderJson,
   repositoryOrderOf,
   sameRepositoryOrder,
@@ -134,6 +135,29 @@ describe('RuntimeStateStore repository order (#675)', () => {
     write(dir, 'owner_a+owner_b+owner_c.json', { version: 1, model_holds: [] });
     assert.equal(fresh.previousRepositoryOrder(['owner/a', 'owner/b', 'owner/c']), null, 'an own file wins');
     assert.equal(new RuntimeStateStore(null, Logger.silent()).previousRepositoryOrder(['owner/a']), null);
+  });
+});
+
+describe('open issues per repository (#681)', () => {
+  const row = (issue_id: string, issue_identifier: string) => ({ issue_id, issue_identifier });
+  it('openIssueCounts counts a duplicate issue_id once, folds case and skips identifiers without #', () => {
+    const counts = openIssueCounts([row('1', 'Owner/A#1'), row('1', 'Owner/A#1'), row('2', 'owner/a#2'), row('3', 'owner/b#3'), row('4', 'no-hash')]);
+    assert.deepEqual([...counts], [['owner/a', 2], ['owner/b', 1]]);
+  });
+
+  it('repositoryOrderJson adds open_issues only with a count map (0 when missing)', () => {
+    assert.deepEqual(repositoryOrderJson(['Owner/A', 'owner/b'], null).repositories, [{ name: 'Owner/A', rank: 1 }, { name: 'owner/b', rank: 2 }]);
+    const counts = new Map([['owner/a', 3]]);
+    assert.deepEqual(repositoryOrderJson(['Owner/A', 'owner/b'], null, counts).repositories, [
+      { name: 'Owner/A', rank: 1, open_issues: 3 },
+      { name: 'owner/b', rank: 2, open_issues: 0 },
+    ]);
+  });
+
+  it('documents the dialog and open_issues', () => {
+    const usage = fs.readFileSync(path.join(root, 'docs/usage.md'), 'utf8');
+    assert.match(usage, /open_issues/);
+    assert.match(usage, /Repositories · N/);
   });
 });
 

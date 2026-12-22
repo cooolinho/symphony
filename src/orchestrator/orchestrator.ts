@@ -42,6 +42,7 @@ import {
   applyRepositoryOrderUpdate,
   configuredRepositoryOrder,
   effectiveRepositoryOrder,
+  openIssueCounts,
   repositoryOrderJson,
   sameRepositoryOrder,
   type RepositoryOrderSource,
@@ -165,7 +166,7 @@ export type AgentSettingsResult =
   | { ok: false; reason: 'stopping' };
 
 export type RepositoryOrderResult =
-  | { ok: true; changed: boolean; source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number }> }
+  | { ok: true; changed: boolean; source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number; open_issues?: number }> }
   | { ok: false; reason: 'invalid'; message: string }
   | { ok: false; reason: 'stopping' };
 
@@ -4306,7 +4307,7 @@ export class Orchestrator {
       ],
       model_controls: this.#modelControls(plan),
       limits: limitsJson(config, this.#limitOverride, this.#runningByRole()),
-      repository_order: repositoryOrderJson(repositories, this.#repositoryOrder),
+      repository_order: repositoryOrderJson(repositories, this.#repositoryOrder, openIssueCounts([...issues, ...blocked])),
       agent_totals: {
         input_tokens: this.#totals.inputTokens,
         output_tokens: this.#totals.outputTokens,
