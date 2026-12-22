@@ -175,6 +175,13 @@ describe('repository routes (#692)', () => {
         const res = await request(server.port, 'POST', path, json);
         assert.equal(res.status, 404, path);
       }
+      for (const method of ['DELETE', 'POST']) {
+        const res = await request(server.port, method, `${route}/owner/a/remove`, json);
+        assert.equal(res.status, 404, `${method} …/owner/a/remove is no route`);
+        assert.equal(errorOf(res).code, 'not_found');
+      }
+      const state = rig.orchestrator.snapshot() as { repository_order: { repositories: Array<{ name: string }> } };
+      assert.deepEqual(state.repository_order.repositories.map((entry) => entry.name), ['owner/a', 'owner/b'], 'the list is unchanged');
       assert.equal((await request(server.port, 'GET', `${route}/owner/a/pause`)).status, 405);
       assert.equal((await request(server.port, 'POST', `${route}/owner/a`, json)).status, 405);
       assert.equal((await request(server.port, 'DELETE', `${route}/owner/a/check`, json)).status, 405);

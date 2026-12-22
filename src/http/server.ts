@@ -66,7 +66,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, heade
 }
 
 const REPOSITORIES_PATH = '/api/v1/settings/repositories';
-const REPOSITORY_ACTIONS: ReadonlySet<string> = new Set(['remove', 'pause', 'resume', 'check', 'labels']);
+const REPOSITORY_ACTIONS: ReadonlySet<string> = new Set(['pause', 'resume', 'check', 'labels']);
 
 /**
  * The answer of the repository routes (#692): 200 with the list after the action (plus `check` / `labels` when the
@@ -650,8 +650,9 @@ export function startHttpServer(options: {
         return;
       }
       const parts = rest.split('/');
-      const action = parts.length === 3 ? parts[2] : parts.length === 2 ? 'remove' : undefined;
-      if (parts.length < 2 || parts.length > 3 || parts[0] === '' || parts[1] === '' || action === undefined || !REPOSITORY_ACTIONS.has(action)) {
+      // Two parts: remove (internal action name only); three parts: one of pause|resume|check|labels.
+      const action = parts.length === 2 ? 'remove' : parts.length === 3 && REPOSITORY_ACTIONS.has(parts[2] as string) ? parts[2] : undefined;
+      if (action === undefined || parts[0] === '' || parts[1] === '') {
         sendError(res, 404, 'not_found', `no route for ${pathname}`);
         return;
       }
