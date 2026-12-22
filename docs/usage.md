@@ -766,8 +766,8 @@ a warning in the issue's log (once per failure series), not a tracker error; if 
 read, the tick goes on without them.
 
 To take a label off for good, remove it from the issue: once Symphony has seen a label of the line on the issue (or
-added it), it never adds it again, also after a restart (remembered in `<logDir>/labels/`, one file per repository). If you remove the label
-before Symphony saw it, also delete the name from the line.
+added it), it never adds it again, also after a restart (remembered in `<logDir>/labels/`, one file per repository).
+If you remove the label before Symphony saw it, also delete the name from the line.
 
 The two comment headings are always English, whatever the language of the concept, because later runs search for them.
 Concept issues started before the skill was translated may carry `## Konzept-Plan` and `## Konzept-Bericht`; the agent
