@@ -759,12 +759,13 @@ Rendering is offline: the page loads only files of the concept folder (no other 
 symbolic link out of it), and the renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each
 and 150 s in all by default ([settings](adapters/github-project.md#mockup-images)).
 
-Where the PNGs land: Symphony commits each image through the GitHub API next to its HTML file (`<concept folder>/<name>.png`)
-on the branch `symphony/concept-images-<issue>`, with a pull request into the base branch, never directly to it. The issues link the image by the SHA of its commit, so the picture shows at once and still does after the
-merge. The skill merges that pull request before its report when auto-merge allows it. Otherwise it stays open for you,
-and the PNG reaches the base branch, and so the checkout of the developers, with that merge. A mockup that cannot be
-rendered (time limit, page too tall, no browser in the image) stays text in the issue, and the report names it with the
-reason. The agent itself still writes nothing.
+Where the PNGs land: Symphony commits each image through the GitHub API next to its HTML file
+(`<concept folder>/<name>.png`) on the branch `symphony/concept-images-<issue>`, with a pull request into the base
+branch, never directly to it. The issues link the image by the SHA of its commit, so the picture shows at once and
+still does after the merge. The skill merges that pull request before its report when auto-merge allows it. Otherwise
+it stays open for you, and the PNG reaches the base branch, and so the checkout of the developers, with that merge. A
+mockup that cannot be rendered (time limit, page too tall, no browser in the image) stays text in the issue, and the
+report names it with the reason. The agent itself still writes nothing.
 
 **The `Labels:` line.** Every epic and issue ends with a line that names the labels the agent chose, e.g.
 ``Labels: `concept`, `feature`, `Effort: high` ``. Every tick Symphony reads that line in the descriptions of the
