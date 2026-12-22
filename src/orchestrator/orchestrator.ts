@@ -41,7 +41,11 @@ import type { Logger } from '../log.ts';
 import {
   applyRepositoryOrderUpdate,
   configuredRepositoryOrder,
-  effectiveRepositoryOrder,
+  effectiveRepositories,
+  NO_REPOSITORY_OVERRIDES,
+  repositoryBaseNames,
+  repositoryOverridesStored,
+  type RepositoryOverrides,
   openIssueCounts,
   repositoryOrderJson,
   sameRepositoryOrder,
@@ -74,6 +78,7 @@ import {
   isActiveState,
   isRoutable,
   isTerminalState,
+  issueRepositoryKey,
   routableWhileRunning,
   sessionLimitWaitMs,
   stateLimit,
@@ -157,7 +162,8 @@ export interface ForceSlots {
 export type ForceResult =
   | { ok: true; issueIdentifier: string; previous: 'queued' | 'retrying' | 'paused'; slots: ForceSlots }
   | { ok: false; reason: 'not_found' | 'running' | 'stopping' | 'blocked' | 'not_eligible' | 'invalid_workflow' | 'tracker_error' | 'spawn_failed'; message: string }
-  | { ok: false; reason: 'model_held'; message: string; model: string };
+  | { ok: false; reason: 'model_held'; message: string; model: string }
+  | { ok: false; reason: 'repository_held'; message: string; repository: string };
 
 export type ModelControlResult =
   | { ok: true; model: string; issues: number }
@@ -169,7 +175,13 @@ export type AgentSettingsResult =
   | { ok: false; reason: 'stopping' };
 
 export type RepositoryOrderResult =
-  | { ok: true; changed: boolean; source: RepositoryOrderSource; repositories: Array<{ name: string; rank: number; open_issues?: number }> }
+  | {
+      ok: true;
+      changed: boolean;
+      source: RepositoryOrderSource;
+      customized: boolean;
+      repositories: Array<{ name: string; rank: number; paused: boolean; source: RepositoryOrderSource; open_issues?: number }>;
+    }
   | { ok: false; reason: 'invalid'; message: string }
   | { ok: false; reason: 'stopping' };
 
@@ -763,8 +775,11 @@ export class Orchestrator {
   #operatorHolds = new Map<string, OperatorHold>();
   /** Agent slots set on the dashboard; they take precedence over `WORKFLOW.md`, persisted in the runtime state file. */
   #limitOverride: AgentLimitOverride = NO_LIMIT_OVERRIDE;
-  /** Repository order set on the dashboard (lowercased, best first); null = the order of `GITHUB_REPOSITORY`. */
-  #repositoryOrder: string[] | null = null;
+  /**
+   * Repository list set on the dashboard (#690): added, removed, paused and the order, as deviations from
+   * `GITHUB_REPOSITORY`; persisted in the runtime state file. An empty `.env` list ignores it.
+   */
+  #repositoryOverrides: RepositoryOverrides = { ...NO_REPOSITORY_OVERRIDES };
   #runtimeState: RuntimeStateStore;
   /** Declared labels (`Labels:` line) settled per issue, one file per repository under `<logDir>/labels/`. */
   #labelStore: LabelSyncStore;
@@ -826,19 +841,25 @@ export class Orchestrator {
       this.#limitOverride = restored.settings;
       this.#logger.info('agent slots set on the dashboard (restored)', limitsSummary(deps.workflow.current.config, restored.settings));
     }
-    let adoptedOrder = false;
     const configuredOrder = configuredRepositoryOrder(tracker, deps.env);
-    if (restored.repositoryOrder !== null) {
-      this.#repositoryOrder = restored.repositoryOrder;
-      this.#logger.info(`repository order set on the dashboard (restored): ${effectiveRepositoryOrder(configuredOrder, this.#repositoryOrder).join(', ')}`);
-    } else if (configuredOrder.length >= 2) {
-      // The state file is named after the repositories: after a change of GITHUB_REPOSITORY the order of the previous
-      // file moves over once (new repositories at the end, removed ones dropped).
-      const previous = this.#runtimeState.previousRepositoryOrder(configuredOrder);
-      if (previous !== null) {
-        this.#repositoryOrder = effectiveRepositoryOrder(configuredOrder, previous).map((name) => name.toLowerCase());
-        adoptedOrder = true;
-        this.#logger.info(`repository order taken over from the previous state file: ${this.#repositoryOrder.join(', ')}`);
+    // The state file is named after the repositories: after a change of GITHUB_REPOSITORY the repository block of the
+    // previous file moves over once (cleaned for the new list, see adoptRepositoryOverrides).
+    const { overrides, adopted: adoptedOrder } = this.#runtimeState.repositoryOverrides(restored.repositories, configuredOrder);
+    this.#repositoryOverrides = overrides;
+    if (configuredOrder.length > 0 && repositoryOverridesStored(overrides)) {
+      const effective = effectiveRepositories(configuredOrder, overrides);
+      if (overrides.order !== null) {
+        this.#logger.info(
+          adoptedOrder
+            ? `repository order taken over from the previous state file: ${overrides.order.join(', ')}`
+            : `repository order set on the dashboard (restored): ${effective.map((entry) => entry.name).join(', ')}`,
+        );
+      }
+      if (overrides.added.length > 0 || overrides.removed.length > 0 || overrides.paused.length > 0) {
+        const paused = effective.filter((entry) => entry.paused).map((entry) => entry.name);
+        this.#logger.info(
+          `repositories set on the dashboard (${adoptedOrder ? 'taken over from the previous state file' : 'restored'}): ${repositoryBaseNames(configuredOrder, overrides).join(', ')}; paused: ${paused.length > 0 ? paused.join(', ') : 'none'}`,
+        );
       }
     }
     // Restored pauses keep their claim; the next reconcile fills in the board fields or releases them.
@@ -1141,6 +1162,16 @@ export class Orchestrator {
       if (!hasRequiredLabels(issue, config.tracker.requiredLabels)) {
         return { ok: false, reason: 'not_eligible', message: `missing required labels (${config.tracker.requiredLabels.join(', ')})` };
       }
+      // Same order as the plan (#690): a paused repository comes before open sub-issues and a model hold.
+      const pausedRepository = this.#pausedRepository(issue, config);
+      if (pausedRepository !== null) {
+        return {
+          ok: false,
+          reason: 'repository_held',
+          message: `repository ${pausedRepository} is paused; resume the repository first`,
+          repository: pausedRepository,
+        };
+      }
       const subIssues = waitingForSubIssues(issue, roleFor(issue, config.roles), adapter);
       if (subIssues.length > 0) return { ok: false, reason: 'blocked', message: `waiting for sub-issues ${subIssues.join(', ')}` };
       const hold = this.#holdFor(issue, config);
@@ -1255,33 +1286,39 @@ export class Orchestrator {
   updateRepositoryOrder(body: unknown): Promise<RepositoryOrderResult> {
     return this.#serial.run((): RepositoryOrderResult => {
       if (this.#stopping) return { ok: false, reason: 'stopping' };
-      const configured = configuredRepositoryOrder(this.#deps.workflow.current.config.tracker, this.#deps.env);
-      const result = applyRepositoryOrderUpdate(body, configured);
+      const configured = this.#configuredRepositories(this.#deps.workflow.current.config);
+      // A permutation of the effective list (#690), named in base order in the messages.
+      const result = applyRepositoryOrderUpdate(body, repositoryBaseNames(configured, this.#repositoryOverrides));
       if (!result.ok) return { ok: false, reason: 'invalid', message: result.message };
-      if (sameRepositoryOrder(result.order, effectiveRepositoryOrder(configured, this.#repositoryOrder))) {
-        return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOrder) };
+      if (sameRepositoryOrder(result.order, this.#rankedRepositoryNames(this.#deps.workflow.current.config))) {
+        return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
       }
       return this.#setRepositoryOrder(configured, result.order, 'dashboard');
     });
   }
 
-  /** Removes the dashboard order (`DELETE /api/v1/settings/repositories`): the order of `GITHUB_REPOSITORY` applies again. */
+  /**
+   * Removes the dashboard order (`DELETE /api/v1/settings/repositories`): the base order (`GITHUB_REPOSITORY`, then
+   * added repositories) applies again. Added, removed and paused repositories stay.
+   */
   resetRepositoryOrder(): Promise<RepositoryOrderResult> {
     return this.#serial.run((): RepositoryOrderResult => {
       if (this.#stopping) return { ok: false, reason: 'stopping' };
-      const configured = configuredRepositoryOrder(this.#deps.workflow.current.config.tracker, this.#deps.env);
-      if (this.#repositoryOrder === null) return { ok: true, changed: false, ...repositoryOrderJson(configured, null) };
+      const configured = this.#configuredRepositories(this.#deps.workflow.current.config);
+      if (this.#repositoryOverrides.order === null) return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
       return this.#setRepositoryOrder(configured, null, 'reset');
     });
   }
 
   #setRepositoryOrder(configured: readonly string[], order: string[] | null, source: 'dashboard' | 'reset'): RepositoryOrderResult {
-    const previous = effectiveRepositoryOrder(configured, this.#repositoryOrder);
-    this.#repositoryOrder = order;
+    const rank = (overrides: RepositoryOverrides) => effectiveRepositories(configured, overrides).map((entry) => entry.name);
+    const previous = rank(this.#repositoryOverrides);
+    this.#repositoryOverrides = { ...this.#repositoryOverrides, order };
     this.#saveRuntimeState();
-    const current = effectiveRepositoryOrder(configured, order);
+    const current = rank(this.#repositoryOverrides);
     const detail = { source, old: previous.join(', '), new: current.join(', '), running: this.#running.size };
-    const repos = configured.length > 0 ? configured : this.#knownRepos();
+    const names = repositoryBaseNames(configured, this.#repositoryOverrides);
+    const repos = names.length > 0 ? names : this.#knownRepos();
     for (const repo of repos) this.#deps.history?.note(repo, 'repository_order_changed', { source, old: detail.old, new: detail.new });
     this.#logger.info(
       `repository order ${source === 'reset' ? 'reset to .env' : 'changed on the dashboard'}: ${detail.old} -> ${detail.new}`,
@@ -1290,7 +1327,52 @@ export class Orchestrator {
     // The new rank applies to the next tick's dispatch.
     this.requestRefresh();
     this.#notify();
-    return { ok: true, changed: true, ...repositoryOrderJson(configured, order) };
+    return { ok: true, changed: true, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
+  }
+
+  /** The `.env` list (`GITHUB_REPOSITORY` / `tracker.provider.repositories`) of the current workflow, in `.env` order. */
+  #configuredRepositories(config: ServiceConfig): string[] {
+    return configuredRepositoryOrder(config.tracker, this.#deps.env);
+  }
+
+  /** The effective repository list (#690), computed anew on every call so a reload of WORKFLOW.md applies. */
+  #effectiveRepositories(config: ServiceConfig) {
+    return effectiveRepositories(this.#configuredRepositories(config), this.#repositoryOverrides);
+  }
+
+  /** The effective repository names by rank, best first; `[]` for an empty `.env` list. */
+  #rankedRepositoryNames(config: ServiceConfig): string[] {
+    return this.#effectiveRepositories(config).map((entry) => entry.name);
+  }
+
+  /**
+   * The effective repository names in base order (`.env` order, then added ones), for `health.repositories` and the
+   * brain; `[]` when the instance serves every repository of the board.
+   */
+  repositoryNames(): string[] {
+    return repositoryBaseNames(this.#configuredRepositories(this.#deps.workflow.current.config), this.#repositoryOverrides);
+  }
+
+  /** The issue's repository when it is paused on the dashboard, else null. */
+  #pausedRepository(issue: Pick<Issue, 'identifier' | 'native_ref'>, config: ServiceConfig): string | null {
+    const key = issueRepositoryKey(issue);
+    if (key === '') return null;
+    return this.#effectiveRepositories(config).find((entry) => entry.paused && entry.name.toLowerCase() === key)?.name ?? null;
+  }
+
+  /** Lowercased keys of the paused repositories, for the dispatch plan. */
+  #pausedRepositoryKeys(config: ServiceConfig): Set<string> {
+    return new Set(this.#effectiveRepositories(config).filter((entry) => entry.paused).map((entry) => entry.name.toLowerCase()));
+  }
+
+  /**
+   * Sets the adapter's repository scope to the effective list (#690). Nothing for an empty `.env` list: the instance
+   * serves every repository of the board and the stored dashboard state is ignored.
+   */
+  #applyRepositoryScope(adapter: TrackerAdapter, config: ServiceConfig): void {
+    const configured = this.#configuredRepositories(config);
+    if (configured.length === 0) return;
+    adapter.setRepositoryScope?.(repositoryBaseNames(configured, this.#repositoryOverrides));
   }
 
   /**
@@ -1403,6 +1485,11 @@ export class Orchestrator {
       const workflow = this.#deps.workflow.current;
       const config = workflow.config;
       this.#pollIntervalMs = config.polling.intervalMs;
+      try {
+        this.#applyRepositoryScope(this.#adapterFor(workflow), config);
+      } catch {
+        // An adapter that cannot be built is reported by #validate.
+      }
 
       await this.#reconcile(workflow);
 
@@ -1717,6 +1804,7 @@ export class Orchestrator {
   #adapterFor(workflow: EffectiveWorkflow): TrackerAdapter {
     if (this.#adapterCache?.version !== workflow.version) {
       const adapter = this.#createAdapter(workflow.config, this.#deps.env, this.#logger);
+      this.#applyRepositoryScope(adapter, workflow.config);
       this.#adapterCache = { version: workflow.version, adapter };
     }
     return this.#adapterCache.adapter;
@@ -1831,6 +1919,7 @@ export class Orchestrator {
       !this.#cleanups.has(issue.id) &&
       this.#slotsFor(issue, config) > 0 &&
       this.#holdFor(issue, config) === null &&
+      this.#pausedRepository(issue, config) === null &&
       waitingForSubIssues(issue, roleFor(issue, config.roles), adapter).length === 0
     );
   }
@@ -1874,7 +1963,8 @@ export class Orchestrator {
     const gate = this.#dispatchGate();
     return planDispatch({
       config: withAgentLimits(config, this.#limitOverride),
-      repositoryOrder: effectiveRepositoryOrder(configuredRepositoryOrder(config.tracker, this.#deps.env), this.#repositoryOrder),
+      repositoryOrder: this.#rankedRepositoryNames(config),
+      pausedRepositories: this.#pausedRepositoryKeys(config),
       now,
       running: this.#slotted().map((entry) => ({ state: entry.issue.state, role: entry.role })),
       retries,
@@ -2041,8 +2131,8 @@ export class Orchestrator {
         .filter((paused) => paused.source === 'operator')
         .map((paused) => ({ issueId: paused.issueId, identifier: paused.identifier, url: paused.url, since: paused.pausedAt })),
       settings: this.#limitOverride,
-      repositoryOrder: this.#repositoryOrder,
-    });
+      repositories: this.#repositoryOverrides,
+    }, this.#configuredRepositories(this.#deps.workflow.current.config));
   }
 
   #modelHoldJson(hold: ModelHold) {
@@ -4404,7 +4494,8 @@ export class Orchestrator {
     const now = this.#clock.monotonicMs();
     const workflow = this.#deps.workflow.current;
     const config = workflow.config;
-    const repositories = configuredRepositoryOrder(config.tracker, this.#deps.env);
+    const configuredRepositories = this.#configuredRepositories(config);
+    const repositories = repositoryBaseNames(configuredRepositories, this.#repositoryOverrides);
     let activeSeconds = 0;
     for (const entry of this.#running.values()) activeSeconds += (now - entry.startedAtMs) / 1000;
     const gate = this.#dispatchGate();
@@ -4457,7 +4548,7 @@ export class Orchestrator {
       ],
       model_controls: this.#modelControls(plan),
       limits: limitsJson(config, this.#limitOverride, this.#runningByRole()),
-      repository_order: repositoryOrderJson(repositories, this.#repositoryOrder, openIssueCounts([...issues, ...blocked])),
+      repository_order: repositoryOrderJson(configuredRepositories, this.#repositoryOverrides, openIssueCounts([...issues, ...blocked])),
       agent_totals: {
         input_tokens: this.#totals.inputTokens,
         output_tokens: this.#totals.outputTokens,
@@ -4490,7 +4581,7 @@ export class Orchestrator {
         tracker_kind: config.tracker.kind,
         /** Remaining tracker API budget from its last response (GitHub: the rate-limit headers); null while unknown. */
         tracker_api: adapter?.apiBudget?.() ?? null,
-        /** Configured repositories (owner/name, deduplicated); null = no restriction, every repository on the board. */
+        /** Effective repositories (owner/name, base order: `.env`, then added on the dashboard); null = every repository on the board. */
         repositories: repositories.length > 0 ? repositories : null,
         active_states: config.tracker.activeStates,
         terminal_states: config.tracker.terminalStates,

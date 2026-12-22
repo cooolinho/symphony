@@ -16,7 +16,12 @@ import { waitingForSubIssues } from './orchestrator/eligibility.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
 import { RuntimeStateStore, runtimeStateFile } from './orchestrator/runtime-state.ts';
 import { hasLimitOverride, withAgentLimits } from './orchestrator/limits.ts';
-import { configuredRepositoryOrder, effectiveRepositoryOrder } from './orchestrator/repository-order.ts';
+import {
+  configuredRepositoryOrder,
+  effectiveRepositories,
+  hasRepositoryOverrides,
+  repositoryBaseNames,
+} from './orchestrator/repository-order.ts';
 import { configuredRepositories } from './tracker/github-project/settings.ts';
 import { getTrackerFactory } from './tracker/registry.ts';
 import type { Issue, TrackerAdapter } from './tracker/types.ts';
@@ -110,7 +115,9 @@ export async function runService(options: ServiceOptions): Promise<number> {
   store.watch();
 
   const config = store.current.config;
-  await prepareBrain(config.brain, configuredRepositories(config.tracker.provider.repositories, env), logger);
+  // The effective repository list (#690); an instance that serves every repository of the board keeps the configured one.
+  const brainRepositories = orchestrator.repositoryNames();
+  await prepareBrain(config.brain, brainRepositories.length > 0 ? brainRepositories : configuredRepositories(config.tracker.provider.repositories, env), logger);
   if (config.brain.enabled) await orchestrator.loadBrainChanges();
   await orchestrator.buildBrainIndex();
   const system = new SystemCollector({
@@ -190,8 +197,10 @@ export function dryRunPlan(
   now: Date,
   /** Issues the operator paused (runtime state file): listed as paused, never started. */
   pausedIds: ReadonlySet<string> = new Set(),
-  /** Effective repository order (`effectiveRepositoryOrder`), best first; `[]` = no rank. */
+  /** Effective repository order (`effectiveRepositories`), best first; `[]` = no rank. */
   repositoryOrder: readonly string[] = [],
+  /** Lowercased keys of the repositories paused on the dashboard (#690): their issues wait with `repository_hold`. */
+  pausedRepositories: ReadonlySet<string> = new Set(),
 ): PlanItem[] {
   return planDispatch({
     config,
@@ -204,7 +213,39 @@ export function dryRunPlan(
     gate: null,
     waitingForSubIssues: (issue) => waitingForSubIssues(issue, roleFor(issue, config.roles), adapter),
     repositoryOrder,
+    pausedRepositories,
   });
+}
+
+/**
+ * The repository list of the dry run (#690), loaded like the orchestrator does (`RuntimeStateStore.repositoryOverrides`):
+ * `scope` for the adapter (null for an empty `.env` list: every repository of the board), the effective order by rank,
+ * the paused keys and the `Repository order` line (null with fewer than two repositories and no dashboard change).
+ */
+export function dryRunRepositories(
+  logDir: string | null,
+  tracker: ServiceConfig['tracker'],
+  env: NodeJS.ProcessEnv,
+  logger: Logger,
+  now: Date,
+): { scope: string[] | null; order: string[]; paused: Set<string>; line: string | null } {
+  const store = new RuntimeStateStore(runtimeStateFile(logDir, tracker, env), logger);
+  const configured = configuredRepositoryOrder(tracker, env);
+  const { overrides } = store.repositoryOverrides(store.load(now).repositories, configured);
+  const effective = effectiveRepositories(configured, overrides);
+  const order = effective.map((entry) => entry.name);
+  const pausedNames = effective.filter((entry) => entry.paused).map((entry) => entry.name);
+  const customized = hasRepositoryOverrides(configured, overrides);
+  const line =
+    order.length >= 2 || customized
+      ? `Repository order: ${order.join(', ')}${pausedNames.length > 0 ? ` (paused: ${pausedNames.join(', ')})` : ''}${customized ? ' (set on the dashboard)' : ''}`
+      : null;
+  return {
+    scope: configured.length === 0 ? null : repositoryBaseNames(configured, overrides),
+    order,
+    paused: new Set(pausedNames.map((name) => name.toLowerCase())),
+    line,
+  };
 }
 
 /** Dry-run lines of one plan item: position and decision, then the reason the dashboard shows as well. */
@@ -295,25 +336,33 @@ export async function dryRun(options: Pick<ServiceOptions, 'workflowPath' | 'env
       out();
     }
     const skills = commandSkills(config.claude.plugins);
-    const issues = await adapter.fetchIssuesByStates(config.tracker.activeStates);
     const now = new Date();
+    // The same repository list the orchestrator uses: the dashboard state of the state file (or, on the first start
+    // after a change of GITHUB_REPOSITORY, the one it would take over), else GITHUB_REPOSITORY.
+    const repositories = dryRunRepositories(options.logDir, config.tracker, options.env, logger, now);
+    if (repositories.scope !== null) adapter.setRepositoryScope?.(repositories.scope);
+    const issues = await adapter.fetchIssuesByStates(config.tracker.activeStates);
     const runtimeStore = new RuntimeStateStore(runtimeStateFile(options.logDir, config.tracker, options.env), logger);
     const runtime = runtimeStore.load(now);
-    // The same order the orchestrator uses: the dashboard override of the state file (or, on the first start after a
-    // change of GITHUB_REPOSITORY, the one it would take over), else GITHUB_REPOSITORY.
-    const configuredOrder = configuredRepositoryOrder(config.tracker, options.env);
-    const orderOverride = runtime.repositoryOrder ?? (configuredOrder.length >= 2 ? runtimeStore.previousRepositoryOrder(configuredOrder) : null);
-    const repositoryOrder = effectiveRepositoryOrder(configuredOrder, orderOverride);
     const holds = runtime.modelHolds;
     const planHolds = new Map<string, { until: Date | null }>(holds.map((hold) => [hold.model, hold]));
     for (const hold of runtime.operatorHolds) planHolds.set(hold.model, { until: null });
     const planConfig = withAgentLimits(config, runtime.settings);
-    const plan = dryRunPlan(issues, planConfig, adapter, planHolds, now, new Set(runtime.pausedIssues.map((pause) => pause.issueId)), repositoryOrder);
+    const plan = dryRunPlan(
+      issues,
+      planConfig,
+      adapter,
+      planHolds,
+      now,
+      new Set(runtime.pausedIssues.map((pause) => pause.issueId)),
+      repositories.order,
+      repositories.paused,
+    );
     const byId = new Map(issues.map((issue) => [issue.id, issue]));
     out(`Candidates in active states: ${issues.length}`);
     const slots = planConfig.agent.maxConcurrentAgents;
     const overridden = hasLimitOverride(runtime.settings) ? ', set on the dashboard' : '';
-    if (repositoryOrder.length >= 2) out(`Repository order: ${repositoryOrder.join(', ')}${orderOverride === null ? '' : ' (set on the dashboard)'}`);
+    if (repositories.line !== null) out(repositories.line);
     out(`Dispatch plan (up next in start order, ${slots} free slot${slots === 1 ? '' : 's'}${overridden}):`);
     for (const hold of holds) out(`  model ${hold.model} on hold until ${hold.until.toISOString()}`);
     for (const hold of runtime.operatorHolds) out(`  model ${hold.model} paused by the operator`);

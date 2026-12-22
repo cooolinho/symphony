@@ -4,7 +4,10 @@ import type { AgentRunner } from '../agent/types.ts';
 import type { HistoryEntry } from '../history/history.ts';
 import type { Logger } from '../log.ts';
 import { filesOutside } from '../orchestrator/changed-files.ts';
+import { issueRepositoryKey } from '../orchestrator/eligibility.ts';
 import { blockedBucketColumns } from '../orchestrator/pipeline.ts';
+import { configuredRepositoryOrder, effectiveRepositories } from '../orchestrator/repository-order.ts';
+import { RuntimeStateStore } from '../orchestrator/runtime-state.ts';
 import { statusUpdatedAt } from '../orchestrator/recovery.ts';
 import { buildStageHistory, docsBaseHead, type PersistedResult } from '../orchestrator/stage-history.ts';
 import { DEFAULT_OPT_OUT_LABEL } from '../tracker/github-project/settings.ts';
@@ -52,6 +55,11 @@ export interface PollerDeps {
   now?: () => Date;
   /** Head of a repository's base branch for re-checks; default: the GitHub tracker's GraphQL client (none = no re-checks). */
   readBase?: BaseReader | null;
+  /**
+   * Symphony's runtime state file (`runtimeStateFile`), read-only: the repository list set on the dashboard (#690)
+   * limits the adapter's scope, and blocked issues of a paused repository get no diagnosis. Absent = the `.env` list.
+   */
+  runtimeStateFile?: string | null;
 }
 
 /** One line of `events.jsonl`: what the watchdog saw and did with one blocked issue. */
@@ -169,6 +177,7 @@ export class WatchdogPoller {
   #stopping = false;
   #abort = new AbortController();
   #tick: Promise<void> | null = null;
+  #runtimeState: RuntimeStateStore | null;
   #heartbeatTimer: NodeJS.Timeout | null = null;
   #heartbeatFailed = false;
   #startedAt: Date;
@@ -179,6 +188,23 @@ export class WatchdogPoller {
     this.#startedAt = this.#now();
     this.#priors = loadDecided(path.join(deps.stateDir, EVENTS_FILE));
     this.#readBase = deps.readBase === undefined ? githubBaseReader(deps.adapter) : deps.readBase;
+    this.#runtimeState = deps.runtimeStateFile ? new RuntimeStateStore(deps.runtimeStateFile, deps.logger) : null;
+  }
+
+  /**
+   * The effective repository list as the orchestrator sees it, read on every pass: null without a state file or for an
+   * empty `.env` list (then the adapter keeps its scope), else the names for the scope and the paused keys.
+   */
+  #repositories(config: ServiceConfig): { names: string[]; paused: Set<string> } | null {
+    if (this.#runtimeState === null) return null;
+    const configured = configuredRepositoryOrder(config.tracker, this.#deps.env);
+    if (configured.length === 0) return null;
+    const { overrides } = this.#runtimeState.repositoryOverrides(this.#runtimeState.load(this.#now()).repositories, configured);
+    const effective = effectiveRepositories(configured, overrides);
+    return {
+      names: effective.map((entry) => entry.name),
+      paused: new Set(effective.filter((entry) => entry.paused).map((entry) => entry.name.toLowerCase())),
+    };
   }
 
   #now(): Date {
@@ -238,11 +264,15 @@ export class WatchdogPoller {
   /** One pass over the blocked column; issues are handled one after the other. */
   async tick(): Promise<void> {
     const config = this.#deps.config();
+    const repositories = this.#repositories(config);
+    if (repositories !== null) this.#deps.adapter.setRepositoryScope?.(repositories.names);
     const issues = await this.#deps.adapter.fetchIssuesByStates(this.blockedColumns(config));
     this.#baseCache = new Map();
     try {
       for (const issue of issues) {
         if (this.#stopping) return;
+        // A repository paused on the dashboard starts no session, a diagnosis neither.
+        if (repositories !== null && repositories.paused.has(issueRepositoryKey(issue))) continue;
         try {
           await this.handle(issue, config);
         } catch (error) {

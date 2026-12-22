@@ -77,7 +77,7 @@ describe('repository order routes (#675, independent)', () => {
       assert.equal(put.status, 200);
       assert.match(put.headers['content-type'] ?? '', /application\/json/);
       const body = JSON.parse(put.body);
-      assert.deepEqual(Object.keys(body).sort(), ['changed', 'repositories', 'requested_at', 'source']);
+      assert.deepEqual(Object.keys(body).sort(), ['changed', 'customized', 'repositories', 'requested_at', 'source']);
       assert.equal(body.changed, true);
       assert.equal(body.source, 'dashboard');
       assert.deepEqual(rankedNames(body.repositories), [['owner/b', 1], ['owner/a', 2]]);
@@ -197,7 +197,7 @@ describe('repository order routes (#675, independent)', () => {
       const reset = await request(server.port, 'DELETE', route, json);
       assert.equal(reset.status, 200);
       const body = JSON.parse(reset.body);
-      assert.deepEqual(Object.keys(body).sort(), ['changed', 'repositories', 'requested_at', 'source']);
+      assert.deepEqual(Object.keys(body).sort(), ['changed', 'customized', 'repositories', 'requested_at', 'source']);
       assert.equal(body.changed, true);
       assert.equal(body.source, 'env');
       assert.deepEqual(rankedNames(body.repositories), [['owner/a', 1], ['owner/b', 2]]);

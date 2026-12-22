@@ -589,7 +589,12 @@ export function startHttpServer(options: {
           if (body === undefined) return;
           const result = method === 'PUT' ? await orchestrator.updateRepositoryOrder(body) : await orchestrator.resetRepositoryOrder();
           if (result.ok) {
-            sendJson(res, 200, { changed: result.changed, source: result.source, repositories: result.repositories, requested_at: new Date().toISOString() });
+            sendJson(res, 200, {
+              changed: result.changed,
+              source: result.source,
+              customized: result.customized,
+              repositories: result.repositories,
+              requested_at: new Date().toISOString() });
           } else if (result.reason === 'invalid') sendError(res, 400, 'invalid_settings', result.message);
           else sendError(res, 409, 'stopping', 'the orchestrator is shutting down');
         }));
@@ -674,6 +679,7 @@ export function startHttpServer(options: {
               });
             } else if (result.reason === 'not_found') sendError(res, 404, 'issue_not_found', result.message);
             else if (result.reason === 'model_held') sendError(res, 409, 'model_held', result.message);
+            else if (result.reason === 'repository_held') sendError(res, 409, 'repository_held', result.message);
             else if (result.reason === 'tracker_error') sendError(res, 502, 'tracker_error', result.message);
             else if (result.reason === 'spawn_failed') sendError(res, 500, 'spawn_failed', result.message);
             else sendError(res, 409, result.reason, result.message);

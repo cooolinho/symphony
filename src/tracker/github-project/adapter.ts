@@ -1,4 +1,5 @@
 import type { Logger } from '../../log.ts';
+import { GithubRestClient } from '../../repo-init/github-rest.ts';
 import { errorMessage } from '../../util/errors.ts';
 import { isHttpsUrl } from '../../util/text.ts';
 import { decodeMarker } from '../../workflow/results.ts';
@@ -19,6 +20,8 @@ import {
   type IssueComment,
   type MergeWatch,
   type PostedComment,
+  type RepositorySetupCheck,
+  type StandardLabelsResult,
   type RemoveLabelsResult,
   type SetStatusOptions,
   type StatusChange,
@@ -66,14 +69,15 @@ import {
   referenceStatesQuery,
   repositoryLabelsQuery,
 } from './queries.ts';
-import { KIND, type GithubProjectSettings } from './settings.ts';
+import { KIND, isRepositoryName, type GithubProjectSettings } from './settings.ts';
+import { checkRepositorySetup, createMissingLabels } from './repository-setup.ts';
 import { actionsJobOf, withJobLogs } from './job-logs.ts';
 import { preparedReport, publishRelease, releaseReport, type ReleaseRequest, type ReleaseResult } from './release.ts';
 import { publishStaging, stagingReport, type StagingRequest, type StagingResult } from './staging.ts';
 import { mergeMockupPullRequest, publishMockupImages, type MockupDeps, type MockupResult } from './mockups.ts';
 import { renderMockups, type RenderedMockup, type RenderRequest } from '../../mockups/render.ts';
 import { createMilestone, type MilestoneRef } from './milestones.ts';
-import { postCommitStatus } from './statuses.ts';
+import { postCommitStatus, restBase } from './statuses.ts';
 import { createGithubTools } from './tools.ts';
 
 /** Upper bound on board pages per poll (100 items each). */
@@ -182,6 +186,11 @@ export class GithubProjectAdapter implements TrackerAdapter {
     this.client = client;
     this.#logger = logger.child({ tracker: KIND });
     this.#fetch = fetchImpl;
+  }
+
+  /** Replaces `settings.repositories`, which `inRepositoryScope` reads on every fetch (#690). */
+  setRepositoryScope(repositories: readonly string[] | null): void {
+    this.settings.repositories = repositories === null ? null : new Set(repositories.map((name) => name.trim().toLowerCase()));
   }
 
   apiBudget(): TrackerApiBudget | null {
@@ -364,6 +373,80 @@ export class GithubProjectAdapter implements TrackerAdapter {
         outcome.issue.blocked_by.push({ id: found.id, identifier: `${reference.repository}#${reference.number}`, state: found.state });
       }
       applyDispatchRules(outcome.issue, outcome.gates, this.settings);
+    }
+  }
+
+  async checkRepository(name: string): Promise<RepositorySetupCheck> {
+    const repository = this.#repositoryName(name);
+    return checkRepositorySetup(
+      {
+        github: this.#restClient(),
+        board: async () => {
+          const meta = await this.meta();
+          return { title: meta.title.trim(), url: isHttpsUrl(meta.url) ? meta.url : null };
+        },
+        repositoryOnBoard: (candidate) => this.#repositoryOnBoard(candidate),
+      },
+      repository,
+    );
+  }
+
+  async createStandardLabels(name: string): Promise<StandardLabelsResult> {
+    return createMissingLabels(this.#restClient(), this.#repositoryName(name));
+  }
+
+  #restClient(): GithubRestClient {
+    return new GithubRestClient({
+      token: this.settings.token,
+      baseUrl: restBase(this.settings.endpoint),
+      timeoutMs: this.settings.requestTimeoutMs,
+      fetch: this.#fetch,
+    });
+  }
+
+  #repositoryName(name: string): string {
+    const trimmed = name.trim();
+    if (!isRepositoryName(trimmed)) throw new TrackerError('invalid_argument', `"${trimmed}" is not an owner/name repository`);
+    return trimmed;
+  }
+
+  /**
+   * Whether an issue of the repository is on the board (any column, no repository scope: the repository may be new);
+   * null when the page limit was reached without a hit.
+   */
+  async #repositoryOnBoard(repository: string): Promise<boolean | null> {
+    const meta = await this.meta();
+    const wanted = repository.toLowerCase();
+    const seenCursors = new Set<string>();
+    let after: string | null = null;
+    for (let page = 1; ; page++) {
+      const response = await this.client.request<Json>(PROJECT_ITEMS_QUERY, {
+        projectId: meta.projectId,
+        after,
+        statusField: this.settings.statusField,
+      });
+      assertNoGraphqlErrors(response.errors);
+      const items = obj(obj(obj(response.data)?.node)?.items);
+      const pageInfo = obj(items?.pageInfo);
+      if (items === null || pageInfo === null || !Array.isArray(items.nodes)) {
+        throw new TrackerError('tracker_response', 'project items missing from GitHub response');
+      }
+      for (const raw of items.nodes) {
+        const node = obj(raw);
+        if (node === null || node.isArchived === true) continue;
+        const content = obj(node.content);
+        if (content?.__typename !== 'Issue') continue;
+        const name = obj(content.repository)?.nameWithOwner;
+        if (typeof name === 'string' && name.toLowerCase() === wanted) return true;
+      }
+      if (pageInfo.hasNextPage !== true) return false;
+      const cursor = pageInfo.endCursor;
+      if (typeof cursor !== 'string' || cursor === '' || seenCursors.has(cursor)) {
+        throw new TrackerError('tracker_pagination', 'GitHub reported more project items but returned no new cursor');
+      }
+      if (page >= MAX_PAGES) return null;
+      seenCursors.add(cursor);
+      after = cursor;
     }
   }
 

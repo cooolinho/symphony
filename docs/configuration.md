@@ -379,16 +379,46 @@ that is not in the list come last. The order in force comes from the first of:
 1. the order set in the block *Repositories* on the Tasks page (↑, ↓, *Nach oben*) or with
    `PUT /api/v1/settings/repositories` (stored as `repository_order` in the runtime state file under
    `<logDir>/state/`, so it survives a restart),
-2. the order of `GITHUB_REPOSITORY`.
+2. the base order: `GITHUB_REPOSITORY`, then the repositories added on the dashboard.
 
-**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the override. A `PUT` must list every
-configured repository exactly once (case ignored); an unknown, a duplicate or a missing one is refused with `400`. A
+**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the order set on the dashboard; the base
+order applies again. A `PUT` must list every repository of the effective list exactly once (case ignored); an unknown,
+a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
-`dashboard` or `reset`, `old` and `new` order) and an info log line. When `GITHUB_REPOSITORY` changes, the state file
-gets a new name; on the first start the order is taken over from the previous file (the one that names the most of
-the configured repositories): a new repository comes last, a removed one drops out. With one repository there is no
-rank and the block is hidden.
+`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset removes only the order: added,
+removed and paused repositories stay. With one repository there is no rank and the block is hidden.
+
+#### Effective repository list
+
+The repositories an instance serves are the `GITHUB_REPOSITORY` list plus the changes stored in the runtime state
+file (`<logDir>/state/<repositories>.json`, the same file as the order). The orchestrator reads the file at start and
+the [watchdog](#watchdog) on every pass. Only the order can be changed at runtime so far (`PUT` and `DELETE`); no route
+or button writes the other fields yet, so they are set by editing the file while Symphony is stopped:
+
+| Field | Content |
+|---|---|
+| `repository_order` | The rank order (lowercased), see above. |
+| `repositories_added` | Repositories served in addition to `GITHUB_REPOSITORY` (spelling kept). |
+| `repositories_removed` | `GITHUB_REPOSITORY` entries that are not served (lowercased). |
+| `repositories_paused` | Repositories of the list whose issues start no new session (lowercased). |
+| `repositories_env` | The `GITHUB_REPOSITORY` list (lowercased) when the file was written; only for the take-over below. |
+
+Each field is written only while it holds something; a file without them (also one of an older version) is the
+`GITHUB_REPOSITORY` list unchanged. Invalid entries are skipped. The effective list is the `GITHUB_REPOSITORY` entries
+that are not removed, then the added ones, ranked by `repository_order`; removals that would empty the list are
+ignored. It sets the repository scope of the tracker (issues of a removed repository are invisible, those of an added
+one are fetched), the dispatch order, `health.repositories`, the brain folders created at start, `--dry-run` and the
+[watchdog](#watchdog). An issue of a paused repository stays visible and waits with `repository_hold` (continuations
+and retries too); a running agent is not stopped. With an empty `GITHUB_REPOSITORY` the instance serves every
+repository of the board: the stored fields are ignored, but kept in the file.
+
+When `GITHUB_REPOSITORY` changes, the state file gets a new name; on the first start the whole repository block
+(added, removed, paused, order) is taken over from the previous file, also with one repository: the file whose
+`repositories_env` (older files: `repository_order`) names the most of the configured repositories, on a tie the
+newest. Entries that no longer fit are dropped (a removal of a repository that is not configured, an addition that
+is configured now, a pause outside the list); in the order a new repository comes last. Holds, slots and paused issues
+are not taken over. Several instances in one log directory keep their own files.
 
 ### `claude`
 

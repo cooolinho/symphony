@@ -1343,18 +1343,26 @@ describe('repository order routes (#675)', () => {
     const server = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator, logger: Logger.silent() });
     try {
       const before = JSON.parse((await request(server.port, 'GET', '/api/v1/state')).body).repository_order;
-      assert.deepEqual(before, { source: 'env', repositories: [{ name: 'owner/a', rank: 1, open_issues: 0 }, { name: 'owner/b', rank: 2, open_issues: 0 }, { name: 'owner/c', rank: 3, open_issues: 0 }] });
+      assert.deepEqual(before, {
+        source: 'env',
+        customized: false,
+        repositories: [
+          { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 },
+          { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0 },
+          { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0 },
+        ],
+      });
 
       const put = await request(server.port, 'PUT', route, json, JSON.stringify({ order: ['owner/c', 'owner/a', 'owner/b'] }));
       assert.equal(put.status, 200);
       const body = JSON.parse(put.body);
-      assert.deepEqual(Object.keys(body), ['changed', 'source', 'repositories', 'requested_at']);
+      assert.deepEqual(Object.keys(body), ['changed', 'source', 'customized', 'repositories', 'requested_at']);
       assert.equal(body.changed, true);
       assert.equal(body.source, 'dashboard');
       assert.deepEqual(body.repositories.map((entry: { name: string }) => entry.name), ['owner/c', 'owner/a', 'owner/b']);
       const state = JSON.parse((await request(server.port, 'GET', '/api/v1/state')).body).repository_order;
       assert.equal(state.source, 'dashboard');
-      assert.deepEqual(state.repositories[0], { name: 'owner/c', rank: 1, open_issues: 0 });
+      assert.deepEqual(state.repositories[0], { name: 'owner/c', rank: 1, paused: false, source: 'env', open_issues: 0 });
 
       const same = await request(server.port, 'PUT', route, json, JSON.stringify({ order: ['owner/c', 'owner/a', 'owner/b'] }));
       assert.equal(same.status, 200);

@@ -22,6 +22,9 @@ interface SetupOptions {
   readBase?: BaseReader | null;
   clock?: { now: Date };
   watchdog?: Record<string, unknown>;
+  /** `tracker.provider.repositories` (the .env list) and the runtime state file of the instance (#690). */
+  repositories?: string;
+  runtimeStateFile?: string | null;
 }
 
 function setup(
@@ -36,7 +39,12 @@ function setup(
   fs.writeFileSync(prompt, promptText);
   const config = resolveConfig(
     {
-      tracker: { kind: 'github_project', active_states: ['Ready', 'In progress', 'Agent review'], terminal_states: ['Done'] },
+      tracker: {
+        kind: 'github_project',
+        active_states: ['Ready', 'In progress', 'Agent review'],
+        terminal_states: ['Done'],
+        ...(options.repositories !== undefined ? { provider: { repositories: options.repositories } } : {}),
+      },
       workspace: { root: path.join(dir, 'workspaces') },
       watchdog: { mode, prompt, settle_ms: 0, ...options.watchdog },
     },
@@ -62,7 +70,11 @@ function setup(
   const comments: IssueComment[] = [{ author: VIEWER, body: MISSING, createdAt: new Date('2026-11-12T11:00:00Z'), url: 'https://example.test/c1' }];
   const moves: string[] = [];
   const labels: string[] = [];
+  const scopes: Array<string[] | null> = [];
   const adapter = {
+    setRepositoryScope: (repositories: readonly string[] | null) => {
+      scopes.push(repositories === null ? null : [...repositories]);
+    },
     kind: 'fake',
     fetchIssuesByStates: async () => [issue],
     fetchIssuesByIds: async () => [issue],
@@ -118,8 +130,9 @@ function setup(
     fetch: (async () => new Response('{}', { status: 503 })) as typeof fetch,
     now: () => options.clock?.now ?? NOW,
     readBase: options.readBase ?? null,
+    ...(options.runtimeStateFile !== undefined ? { runtimeStateFile: options.runtimeStateFile } : {}),
   });
-  return { poller, issue, config, comments, moves, labels, prompts, sessions, dir };
+  return { poller, issue, config, comments, moves, labels, prompts, sessions, dir, scopes };
 }
 
 describe('WatchdogPoller', () => {
@@ -380,5 +393,39 @@ describe('WatchdogPoller', () => {
       assert.equal(event?.recheck, 1);
       assert.deepEqual(t.moves, ['In progress']);
     });
+  });
+});
+
+describe('WatchdogPoller: repository list set on the dashboard (#690)', () => {
+  const stateFile = (block: Record<string, unknown>) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'symphony-watchdog-state-'));
+    const file = path.join(dir, 'o_r+o_s.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, model_holds: [], ...block }));
+    return file;
+  };
+
+  it('scopes the adapter to the effective list and skips issues of a paused repository', async () => {
+    const t = setup('act', {}, undefined, undefined, { repositories: 'o/r,o/s', runtimeStateFile: stateFile({ repositories_removed: ['o/s'], repositories_paused: ['o/r'] }) });
+    await t.poller.tick();
+    assert.deepEqual(t.scopes, [['o/r']]);
+    assert.equal(t.sessions.length, 0, 'no diagnosis for a paused repository');
+    assert.deepEqual(t.moves, []);
+  });
+
+  it('diagnoses as before when the repository is not paused', async () => {
+    const t = setup('act', {}, undefined, undefined, { repositories: 'o/r,o/s', runtimeStateFile: stateFile({ repositories_removed: ['o/s'] }) });
+    await t.poller.tick();
+    assert.deepEqual(t.scopes, [['o/r']]);
+    assert.equal(t.sessions.length, 1);
+  });
+
+  it('without a runtime state file or with an empty .env list the scope is left alone', async () => {
+    const none = setup('act', {}, undefined, undefined, { repositories: 'o/r,o/s' });
+    await none.poller.tick();
+    assert.deepEqual(none.scopes, []);
+    const board = setup('act', {}, undefined, undefined, { runtimeStateFile: stateFile({ repositories_paused: ['o/r'] }) });
+    await board.poller.tick();
+    assert.deepEqual(board.scopes, []);
+    assert.equal(board.sessions.length, 1, 'an empty .env list ignores the stored pause');
   });
 });
