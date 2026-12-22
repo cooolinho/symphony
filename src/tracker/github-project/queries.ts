@@ -35,12 +35,13 @@ export const PROJECT_ITEMS_QUERY = /* GraphQL */ `
           nodes {
             id
             isArchived
+            updatedAt
             status: fieldValueByName(name: $statusField) {
               ... on ProjectV2ItemFieldSingleSelectValue { name optionId }
             }
             content {
               __typename
-              ... on Issue { repository { nameWithOwner } }
+              ... on Issue { updatedAt repository { nameWithOwner } }
             }
           }
         }
@@ -391,8 +392,8 @@ export const ISSUE_BY_NUMBER_QUERY = /* GraphQL */ `
 
 /** Merges only the head that was read (`expectedHeadOid`), so a later push is never merged unchecked. */
 export const MERGE_PULL_REQUEST_MUTATION = /* GraphQL */ `
-  mutation SymphonyMergePullRequest($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $method: PullRequestMergeMethod!, $headline: String) {
-    mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $method, commitHeadline: $headline }) {
+  mutation SymphonyMergePullRequest($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $method: PullRequestMergeMethod!, $headline: String, $body: String) {
+    mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $method, commitHeadline: $headline, commitBody: $body }) {
       pullRequest { number merged }
     }
   }
@@ -521,6 +522,50 @@ export const SET_ISSUE_MILESTONE_MUTATION = /* GraphQL */ `
   mutation SymphonySetIssueMilestone($issueId: ID!, $milestoneId: ID!) {
     updateIssue(input: { id: $issueId, milestoneId: $milestoneId }) {
       issue { number milestone { number title } }
+    }
+  }
+`;
+
+/**
+ * `publish_mockup_images`: the repository, the heads of the base branch and the images branch, and the pull requests of
+ * the images branch (newest first) with their commits, whose trailers name the image and its source hash.
+ */
+export const MOCKUP_REPOSITORY_QUERY = /* GraphQL */ `
+  query SymphonyMockupRepository($owner: String!, $name: String!, $branch: String!, $qualifiedBase: String!, $qualifiedBranch: String!) {
+    repository(owner: $owner, name: $name) {
+      id
+      defaultBranchRef { name }
+      base: ref(qualifiedName: $qualifiedBase) { target { oid } }
+      images: ref(qualifiedName: $qualifiedBranch) {
+        id
+        target { oid ... on Commit { history(first: 50) { nodes { oid message } } } }
+      }
+      pullRequests(headRefName: $branch, states: [OPEN, MERGED, CLOSED], first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
+        nodes {
+          id number url state createdAt baseRefName headRefOid isCrossRepository
+          labels(first: 50) { nodes { name } }
+          commits(last: 100) { nodes { commit { oid message } } }
+        }
+      }
+    }
+  }
+`;
+
+/** One commit on a branch through the API (signed by GitHub); fails when the branch head is no longer `expectedHeadOid`. */
+export const CREATE_COMMIT_ON_BRANCH_MUTATION = /* GraphQL */ `
+  mutation SymphonyCreateCommitOnBranch(
+    $repository: String!, $branch: String!, $expectedHeadOid: GitObjectID!, $headline: String!, $body: String,
+    $additions: [FileAddition!]
+  ) {
+    createCommitOnBranch(
+      input: {
+        branch: { repositoryNameWithOwner: $repository, branchName: $branch }
+        expectedHeadOid: $expectedHeadOid
+        message: { headline: $headline, body: $body }
+        fileChanges: { additions: $additions }
+      }
+    ) {
+      commit { oid }
     }
   }
 `;

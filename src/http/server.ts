@@ -6,7 +6,7 @@ import { computeAnalytics, filterEntries, isValidTimeZone, type Analytics, type 
 import { computeHistoryStats, readHistory, repositoryFileName } from '../history/history.ts';
 import type { Logger } from '../log.ts';
 import { ACTIVITY_DEFAULT_MINUTES, ACTIVITY_MAX_MINUTES } from '../orchestrator/activity.ts';
-import type { Orchestrator } from '../orchestrator/orchestrator.ts';
+import type { Orchestrator, RepositoriesResult } from '../orchestrator/orchestrator.ts';
 import { isFiveHourRange } from '../budget/five-hour-series.ts';
 import type { SystemSource } from '../system/metrics.ts';
 import { errorMessage } from '../util/errors.ts';
@@ -63,6 +63,46 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, heade
   const text = JSON.stringify(body, null, 2);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(text);
+}
+
+const REPOSITORIES_PATH = '/api/v1/settings/repositories';
+const REPOSITORY_ACTIONS: ReadonlySet<string> = new Set(['pause', 'resume', 'check', 'labels']);
+
+/**
+ * The answer of the repository routes (#692): 200 with the list after the action (plus `check` / `labels` when the
+ * action produced one); 400 `invalid_settings`, 404 `repository_not_found`, 422 `repository_no_access` (with the
+ * check), 502 `tracker_error`, 409 `stopping`.
+ */
+function sendRepositories(res: http.ServerResponse, result: RepositoriesResult): void {
+  if (result.ok) {
+    sendJson(res, 200, {
+      changed: result.changed,
+      source: result.source,
+      customized: result.customized,
+      repositories: result.repositories,
+      ...(result.check !== undefined ? { check: result.check } : {}),
+      ...(result.labels !== undefined ? { labels: result.labels } : {}),
+      requested_at: new Date().toISOString(),
+    });
+    return;
+  }
+  switch (result.reason) {
+    case 'invalid':
+      sendError(res, 400, 'invalid_settings', result.message);
+      return;
+    case 'not_found':
+      sendError(res, 404, 'repository_not_found', result.message);
+      return;
+    case 'no_access':
+      sendJson(res, 422, { error: { code: 'repository_no_access', message: result.message }, check: result.check });
+      return;
+    case 'tracker_error':
+      sendError(res, 502, 'tracker_error', result.message);
+      return;
+    case 'stopping':
+      sendError(res, 409, 'stopping', 'the orchestrator is shutting down');
+      return;
+  }
 }
 
 function sendError(res: http.ServerResponse, status: number, code: string, message: string, headers: Record<string, string> = {}): void {
@@ -161,9 +201,10 @@ const REDIRECTS: ReadonlyMap<string, string> = new Map([
  * `/pause` and `/resume` (operator pause of an issue), `POST /api/v1/models/<model>/hold` and `/release` (operator pause of a model family),
  * `POST /api/v1/brain/clashes/<id>/resolve`, `POST /api/v1/brain/candidates/<path>/approve`, `/reject` and `/revert` (the path URL-encoded; revert takes back an approve or a reject), and
  * `PUT` / `DELETE /api/v1/settings/agents` (agent slots set on the dashboard; JSON body, `Content-Type:
- * application/json` required), and `PUT` / `DELETE /api/v1/settings/repositories` (repository order set on the
- * dashboard: `{ "order": ["owner/a", ...] }`, a permutation of the configured repositories; DELETE returns to the order of
- * `GITHUB_REPOSITORY`; same body rules).
+ * application/json` required), and `POST` / `PUT` / `DELETE /api/v1/settings/repositories` (the repository list
+ * set on the dashboard: POST `{ "name": "owner/name" }` adds one after a setup check, PUT `{ "order": ["owner/a", ...] }`
+ * orders the effective list, DELETE returns to `GITHUB_REPOSITORY` with its pauses and order; same body rules), plus
+ * `DELETE …/repositories/<owner>/<name>` (remove) and `POST …/<owner>/<name>/pause`, `/resume`, `/check` and `/labels`.
  * `/logs` and `/agent` redirect with 301 to `/stats` and `/issue` (query kept).
  * `/api/v1/events` is a Server-Sent Events stream (`event: change` with `{ at }`, at most every 500 ms, `: ping` every 25 s);
  * the pages reload on it and keep polling as the fallback. Read-only except refresh and these control routes. On a loopback bind, requests whose Host is not a loopback name are
@@ -195,7 +236,7 @@ export function startHttpServer(options: {
   const events = new ChangeEvents(orchestrator);
 
   /**
-   * The guard of every control route (retry, force, pause, resume, model hold and release, agent settings, repository order, brain clash resolve and candidate approve, reject, revert): loopback bind, or
+   * The guard of every control route (retry, force, pause, resume, model hold and release, agent settings, repository list and order, brain clash resolve and candidate approve, reject, revert): loopback bind, or
    * `allowRemoteControl` plus an Origin header naming this host. Sends the 403 and returns false when refused.
    */
   const controlAllowed = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
@@ -578,20 +619,62 @@ export function startHttpServer(options: {
       });
       return;
     }
-    // Repository order set on the dashboard: PUT changes it, DELETE returns to the order of GITHUB_REPOSITORY.
-    if (pathname === '/api/v1/settings/repositories') {
-      allow(['PUT', 'DELETE'], () => {
+    // The repository list set on the dashboard (#690/#692): POST adds one, PUT orders the list, DELETE returns to
+    // GITHUB_REPOSITORY (list, pauses and order).
+    if (pathname === REPOSITORIES_PATH) {
+      allow(['POST', 'PUT', 'DELETE'], () => {
         if (!controlAllowed(req, res)) {
           req.resume();
           return;
         }
         respond(readJsonBody(req, res).then(async (body) => {
           if (body === undefined) return;
-          const result = method === 'PUT' ? await orchestrator.updateRepositoryOrder(body) : await orchestrator.resetRepositoryOrder();
-          if (result.ok) {
-            sendJson(res, 200, { changed: result.changed, source: result.source, repositories: result.repositories, requested_at: new Date().toISOString() });
-          } else if (result.reason === 'invalid') sendError(res, 400, 'invalid_settings', result.message);
-          else sendError(res, 409, 'stopping', 'the orchestrator is shutting down');
+          const result =
+            method === 'POST'
+              ? await orchestrator.addRepository(body)
+              : method === 'PUT'
+                ? await orchestrator.updateRepositoryOrder(body)
+                : await orchestrator.resetRepositories();
+          sendRepositories(res, result);
+        }));
+      });
+      return;
+    }
+    // One repository: DELETE …/<owner>/<name> removes it, POST …/<owner>/<name>/pause|resume|check|labels.
+    if (pathname.startsWith(`${REPOSITORIES_PATH}/`)) {
+      let rest: string;
+      try {
+        rest = decodeURIComponent(pathname.slice(REPOSITORIES_PATH.length + 1));
+      } catch {
+        sendError(res, 400, 'bad_request', 'malformed repository name');
+        return;
+      }
+      const parts = rest.split('/');
+      // Two parts: remove (internal action name only); three parts: one of pause|resume|check|labels.
+      const action = parts.length === 2 ? 'remove' : parts.length === 3 && REPOSITORY_ACTIONS.has(parts[2] as string) ? parts[2] : undefined;
+      if (action === undefined || parts[0] === '' || parts[1] === '') {
+        sendError(res, 404, 'not_found', `no route for ${pathname}`);
+        return;
+      }
+      const name = `${parts[0]}/${parts[1]}`;
+      allow([action === 'remove' ? 'DELETE' : 'POST'], () => {
+        if (!controlAllowed(req, res)) {
+          req.resume();
+          return;
+        }
+        respond(readJsonBody(req, res).then(async (body) => {
+          if (body === undefined) return;
+          const result =
+            action === 'remove'
+              ? await orchestrator.removeRepository(name)
+              : action === 'pause'
+                ? await orchestrator.pauseRepository(name)
+                : action === 'resume'
+                  ? await orchestrator.resumeRepository(name)
+                  : action === 'check'
+                    ? await orchestrator.checkRepository(name)
+                    : await orchestrator.createRepositoryLabels(name);
+          sendRepositories(res, result);
         }));
       });
       return;
@@ -674,6 +757,7 @@ export function startHttpServer(options: {
               });
             } else if (result.reason === 'not_found') sendError(res, 404, 'issue_not_found', result.message);
             else if (result.reason === 'model_held') sendError(res, 409, 'model_held', result.message);
+            else if (result.reason === 'repository_held') sendError(res, 409, 'repository_held', result.message);
             else if (result.reason === 'tracker_error') sendError(res, 502, 'tracker_error', result.message);
             else if (result.reason === 'spawn_failed') sendError(res, 500, 'spawn_failed', result.message);
             else sendError(res, 409, result.reason, result.message);

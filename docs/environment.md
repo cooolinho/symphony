@@ -27,7 +27,7 @@ How the values get in:
 | Variable | Default | Meaning |
 |---|---|---|
 | `GITHUB_PROJECT_NUMBER` | – | The board: its number (`10` from `https://github.com/users/<owner>/projects/10`) or the full URL `https://github.com/users/<owner>/projects/<n>` / `https://github.com/orgs/<org>/projects/<n>`. |
-| `GITHUB_REPOSITORY` | – | Repository whose issues Symphony works on: `owner/name`. Comma-separate several repositories that share the board; issues from other repositories on the board are ignored. The order is the repository rank in the [dispatch order](usage.md#dispatch-order) (first = best), changeable on the Tasks page. |
+| `GITHUB_REPOSITORY` | – | Repository whose issues Symphony works on: `owner/name`. Comma-separate several repositories that share the board; issues from other repositories on the board are ignored. The order is the repository rank in the [dispatch order](usage.md#dispatch-order) (first = best). It is the starting value: the block *Repositories* on the Tasks page adds, pauses, removes and reorders repositories at runtime without writing `.env` (see [Repositories on the Tasks page](usage.md#repositories-on-the-tasks-page)). |
 | `GITHUB_TOKEN` | – | Classic token with the scopes `repo` and `project`, or the gh login: `gh auth refresh -s project && gh auth token`. Symphony keeps it to itself: it is removed from the environment of agents and hooks. `GH_TOKEN` works as a fallback. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | – | Docker: from `claude setup-token` (on a machine with a browser). Natively optional: Claude Code otherwise uses its existing login. The entrypoint requires it or `ANTHROPIC_API_KEY`. |
 | `GIT_USER_NAME`, `GIT_USER_EMAIL` | – | Docker: git identity for the agents' commits (without it every commit fails). Natively Symphony uses your global git identity. |
@@ -38,7 +38,7 @@ How the values get in:
 |---|---|---|
 | `GITHUB_PROJECT_OWNER` | owner of the first repository | Board owner, e.g. an organization, if it is not the owner of the first repository (not needed with a board URL). |
 | `CLAUDE_MODEL` | Claude Code default | Default model of the developer: an alias (`fable`, `opus`, `sonnet`, `haiku`) or a full model id. A `Model: <model>` label on an issue overrides it for that issue (create the labels with `npm run repo-init`); see [model per issue](usage.md#choosing-the-model-per-issue). |
-| `CLAUDE_EFFORT` | Claude Code default | Default effort: `low`, `medium`, `high`, `xhigh` or `max`. An `Effort: <level>` label overrides it; see [effort per issue](usage.md#choosing-the-effort-per-issue). |
+| `CLAUDE_EFFORT` | `medium` | Default effort: `low`, `medium`, `high`, `xhigh` or `max`. An `Effort: <level>` label overrides it; see [effort per issue](usage.md#choosing-the-effort-per-issue). |
 | `ANTHROPIC_API_KEY` | – | Instead of the Claude login or OAuth token; billed per use. |
 
 ## Dashboard and logs
@@ -94,6 +94,7 @@ role spreads them over epics.
 | `SYMPHONY_RELEASE_CHECKS_WAIT_MS` | `240000` | How long one `publish_release` or `publish_staging` call waits for pending checks before it returns `pending` and the agent calls again. |
 | `SYMPHONY_STAGING_ENABLED` | `false` | `true`: the `/staging` role (`stager`) may merge `SYMPHONY_BASE_BRANCH` into the staging branch with `publish_staging`. In repositories that have the branch, `/release` only prepares the release from it. Needs `SYMPHONY_BASE_BRANCH`. See [Staging](adapters/github-project.md#staging). |
 | `SYMPHONY_STAGING_BRANCH` | `staging` | Name of that branch. |
+| `SYMPHONY_MOCKUPS_ENABLED` | `false` | `true`: `/concept` (role `analyst`) renders the concept's HTML mockups as PNG images with `publish_mockup_images` (headless Chromium, offline) and embeds them in the epics and issues; the images go to a pull request from `symphony/concept-images-<issue>`. Needs the image with a browser (`WITH_BROWSER=true`). See [Mockup images](adapters/github-project.md#mockup-images). |
 | `SYMPHONY_CHECKS_REPORT_STATUS` | `false` | The final gate before the merge (`checks.on_enter` "In review": the named checks `ci` and `prod-smoke`). `true` reports them as commit statuses `symphony/ci` and `symphony/prod-smoke`; `SYMPHONY_PUBLIC_URL` links them to the dashboard. |
 | `SYMPHONY_CI_TIMEOUT_MS` | `1200000` | Time limit of `ci`, including a wait for its lock; `ci` and `prod-smoke` together must stay below `claude.turn_timeout_ms` (1 h). |
 | `SYMPHONY_SMOKE_TIMEOUT_MS` | `1800000` | Time limit of `prod-smoke`. |

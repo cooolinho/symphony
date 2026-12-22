@@ -37,6 +37,15 @@ export interface RepositoryTree {
   truncated: boolean;
 }
 
+export interface GithubRepository {
+  /** GitHub's spelling of owner/name. */
+  fullName: string;
+  archived: boolean;
+  hasIssues: boolean;
+  /** Rights of the token account; null if GitHub does not send them. */
+  permissions: { pull: boolean; triage: boolean; push: boolean; maintain: boolean; admin: boolean } | null;
+}
+
 export interface GithubIssueRef {
   number: number;
   url: string;
@@ -45,11 +54,14 @@ export interface GithubIssueRef {
 /** A failed REST call; `status` is the HTTP status, or null for network errors and timeouts. */
 export class GithubRestError extends SymphonyError {
   readonly status: number | null;
+  /** The call failed because of GitHub's rate limit (HTTP 429, or 403 with no requests left), not because of missing access. */
+  readonly rateLimited: boolean;
 
-  constructor(message: string, status: number | null, options?: ErrorOptions) {
+  constructor(message: string, status: number | null, options?: ErrorOptions & { rateLimited?: boolean }) {
     super('github_rest_error', message, options);
     this.name = 'GithubRestError';
     this.status = status;
+    this.rateLimited = options?.rateLimited === true;
   }
 }
 
@@ -78,6 +90,29 @@ export class GithubRestClient {
   async listLabels(repository: string): Promise<GithubLabel[]> {
     const labels = await this.#paginate(`${this.#baseUrl}${repositoryPath(repository)}/labels?per_page=100`, 'labels');
     return labels.map(toLabel);
+  }
+
+  /** The repository itself: name, archived flag, issues switch and the rights of the token account. */
+  async getRepository(repository: string): Promise<GithubRepository> {
+    const body = await readJson(await this.#send('GET', `${this.#baseUrl}${repositoryPath(repository)}`));
+    const data = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+    if (typeof data.full_name !== 'string') throw new GithubRestError('GitHub returned a repository without a name', null);
+    const rights = typeof data.permissions === 'object' && data.permissions !== null ? (data.permissions as Record<string, unknown>) : null;
+    return {
+      fullName: data.full_name,
+      archived: data.archived === true,
+      hasIssues: data.has_issues !== false,
+      permissions:
+        rights === null
+          ? null
+          : {
+              pull: rights.pull === true,
+              triage: rights.triage === true,
+              push: rights.push === true,
+              maintain: rights.maintain === true,
+              admin: rights.admin === true,
+            },
+    };
   }
 
   async getDefaultBranch(repository: string): Promise<string> {
@@ -256,7 +291,7 @@ async function httpError(response: Response): Promise<GithubRestError> {
   }
   if (status === 401) return new GithubRestError('GitHub rejected the token (HTTP 401); check GITHUB_TOKEN', status);
   if (status === 429 || (status === 403 && response.headers.get('x-ratelimit-remaining') === '0')) {
-    return new GithubRestError(`GitHub rate limit reached (HTTP ${status}); try again later`, status);
+    return new GithubRestError(`GitHub rate limit reached (HTTP ${status}); try again later`, status, { rateLimited: true });
   }
   if (status === 403) {
     return new GithubRestError(

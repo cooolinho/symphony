@@ -92,6 +92,7 @@ function role(overrides: Partial<RoleConfig> & Pick<RoleConfig, 'name' | 'states
     waitForSubIssues: false,
     publishesReleases: false,
     publishesStaging: false,
+    publishesMockups: false,
     agents: null,
     brain: 'off',
     brainApprovedWrites: true,

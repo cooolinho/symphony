@@ -9,7 +9,8 @@
  *
  *   node scripts/demo.ts [port]      (SYMPHONY_DEMO_BUDGET=over: the current 5 h window is over the limit;
  *                                  SYMPHONY_DEMO_STATE=idle: no team runs or waits, empty state of Teams live;
- *                                  SYMPHONY_DEMO_REPOS=2: a second repository acme/api, for the Repositories block)
+ *                                  SYMPHONY_DEMO_REPOS=2: a second repository acme/api, for the Repositories block;
+ *                                  SYMPHONY_DEMO_REPOS=5: five repositories, for the dialog of the repository chip)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,13 +36,14 @@ const plugin = path.join(root, 'plugin');
 fs.mkdirSync(path.join(plugin, 'skills', 'refactoring'), { recursive: true });
 fs.writeFileSync(path.join(plugin, 'skills', 'refactoring', 'SKILL.md'), '# demo refactoring skill\n');
 
-// SYMPHONY_DEMO_REPOS=2: two repositories (acme/app, acme/api) with issues in both, for the Repositories block on /tasks.
-const twoRepos = process.env.SYMPHONY_DEMO_REPOS === '2';
+// SYMPHONY_DEMO_REPOS=2 (or 5): two (five) repositories (acme/app, acme/api) with issues in both, for the Repositories block on /tasks.
+const fiveRepos = process.env.SYMPHONY_DEMO_REPOS === '5';
+const twoRepos = process.env.SYMPHONY_DEMO_REPOS === '2' || fiveRepos;
 const front = baseFront(root, {
   claude: { plugins: [plugin] },
   tracker: {
     kind: 'github_project',
-    provider: { owner: 'acme', project_number: 1, token: 'demo-token', ...(twoRepos ? { repositories: ['acme/app', 'acme/api'] } : {}) },
+    provider: { owner: 'acme', project_number: 1, token: 'demo-token', ...(fiveRepos ? { repositories: ['acme/app', 'acme/api', 'acme/web', 'acme/docs', 'acme/infra'] } : twoRepos ? { repositories: ['acme/app', 'acme/api'] } : {}) },
     active_states: ['Ready', 'In progress', 'Agent review'],
     terminal_states: ['Done'],
     required_labels: ['symphony'],
@@ -101,6 +103,11 @@ const issues = [
 if (twoRepos) {
   for (const [id, title] of [['31', 'API: rate limit per token'], ['32', 'API: paginate the export endpoint']] as const) {
     issues.push(issue(id, 'Ready', title, { identifier: `acme/api#${id}`, url: `https://github.com/acme/api/issues/${id}`, native_ref: { repository: 'acme/api', number: Number(id), dispatch_note: null } }));
+  }
+}
+if (fiveRepos) {
+  for (const [id, title] of [['41', 'Web: dark mode toggle'], ['42', 'Web: fix the login redirect'], ['43', 'Web: lazy-load the charts']] as const) {
+    issues.push(issue(id, 'Ready', title, { identifier: `acme/web#${id}`, url: `https://github.com/acme/web/issues/${id}`, native_ref: { repository: 'acme/web', number: Number(id), dispatch_note: null } }));
   }
 }
 // SYMPHONY_DEMO_STATE=idle: only issues that cannot start, so no team runs or waits (empty state of Teams live).

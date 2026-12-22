@@ -156,6 +156,8 @@ export interface StageResultLine {
   profile: string | null;
   /** Issue complexity (`S` … `XL`); null when unknown. */
   complexity: string | null;
+  /** Issue type (`feature`, `bugfix`, `refactor`) from its "Type:" label; null or absent when unknown. */
+  type?: string | null;
   /** Findings of the result (review and security results); 0 for other kinds. */
   findings: number;
   /** Confirmed/refuted findings of a verified review or security result; null or absent when it carries none. */
@@ -239,11 +241,17 @@ export class HistoryLog {
   #logger: Logger;
   #totals = new Map<string, RepoTotals>();
   #failing = false;
+  #revision = 0;
 
   constructor(dir: string, pricing: PricingStore, logger: Logger) {
     this.dir = dir;
     this.#pricing = pricing;
     this.#logger = logger;
+  }
+
+  /** Number of lines this instance appended (or tried to append); changes whenever the logs change. */
+  get revision(): number {
+    return this.#revision;
   }
 
   fileFor(repo: string): string {
@@ -375,6 +383,7 @@ export class HistoryLog {
       target: line.target ?? undefined,
       profile: line.profile ?? undefined,
       complexity: line.complexity ?? undefined,
+      type: line.type ?? undefined,
       findings: line.findings || undefined,
       findings_confirmed: line.findingsConfirmed ?? undefined,
       findings_refuted: line.findingsRefuted ?? undefined,
@@ -430,6 +439,7 @@ export class HistoryLog {
   }
 
   #append(repo: string, at: Date, event: string, fields: Record<string, unknown>): void {
+    this.#revision += 1;
     let line = `ts=${at.toISOString()} event=${event} repo=${formatValue(repo)}`;
     for (const [key, value] of Object.entries(fields)) {
       if (value === undefined) continue;

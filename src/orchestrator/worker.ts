@@ -843,6 +843,7 @@ export async function runAgentAttempt(params: WorkerParams): Promise<WorkerOutco
       toolContext: () => ({
         issue,
         role: name,
+        workspacePath: activeWorkspace.path,
         ...(params.runId !== null ? { runId: params.runId } : {}),
         ...(subIssues !== null ? { maxSubIssues: subIssues } : {}),
         ...(role?.subIssueStatus != null ? { subIssueStatus: role.subIssueStatus } : {}),

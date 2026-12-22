@@ -28,7 +28,8 @@ describe('E3-2 repository chips', () => {
       assert.ok(!list.some((c) => c.textContent.startsWith('org/repo')), 'no single chip with a name');
       const sum = list.find((c) => c.textContent === `${n} Repositories`);
       assert.ok(sum, `summary chip for ${n}`);
-      assert.equal(sum.title, names(n).join(', '));
+      assert.ok(!sum.title, 'no tooltip with the names');
+      assert.equal(sum.tagName.toLowerCase(), 'button');
       assert.ok(!isLink(sum));
     }
   });

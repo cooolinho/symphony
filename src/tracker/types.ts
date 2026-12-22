@@ -72,6 +72,8 @@ export interface AgentToolContext {
   role?: string;
   /** Run id; absent outside a run. */
   runId?: string;
+  /** Absolute path of the session's workspace (the repository checkout); absent outside a run. */
+  workspacePath?: string;
 }
 
 /** A move the transition guard allowed for one tool call. */
@@ -108,6 +110,8 @@ export interface AgentToolSpec {
   publishesReleases?: boolean;
   /** The tool merges into the staging branch; only roles with `publishes_staging` get it. */
   publishesStaging?: boolean;
+  /** The tool renders HTML mockups and commits the images; only roles with `publishes_mockups` get it. */
+  publishesMockups?: boolean;
   /**
    * For tools that move the issue to another column: the target column named by `args`, or null when the call does
    * not change the column. Symphony's transition guard checks such calls before `execute` runs. May be asynchronous when
@@ -250,6 +254,26 @@ export interface AddLabelsResult {
   unknown: string[];
 }
 
+/** Outcome of one request of `addExistingLabels`. */
+export interface AddExistingLabelsResult {
+  issue: Issue;
+  /** Labels added to the issue, as the tracker spells them. */
+  added: string[];
+  /** Requested labels the repository does not have (never created). */
+  unknown: string[];
+  /** Why the request failed (lookup or write); null when it succeeded. */
+  error: string | null;
+}
+
+/** Options of `fetchIssuesByStates`. */
+export interface FetchIssuesOptions {
+  /**
+   * Columns nothing is started from (the backlog): the adapter may answer an unchanged issue there from a cache, so
+   * its `blocked_by` and `dispatchable` can be stale.
+   */
+  quietStates?: string[];
+}
+
 export interface RemoveLabelsResult {
   /** Existing labels detached from the issue (a label the issue did not carry is a no-op). */
   removed: string[];
@@ -288,19 +312,72 @@ export interface BoardLink {
   url: string;
 }
 
+/** Rights of the tracker token's account on a repository, highest first. */
+export type RepositoryPermission = 'admin' | 'maintain' | 'write' | 'triage' | 'read' | 'none';
+/** Why the account cannot work on a repository. */
+export type RepositoryAccessReason = 'not_found' | 'forbidden' | 'read_only' | 'archived' | 'issues_disabled';
+/** Findings that do not block a repository but need a look. */
+export type RepositorySetupHint = 'labels_missing' | 'board_empty' | 'board_unreachable';
+
+/** Result of the setup check of one repository. */
+export interface RepositorySetupCheck {
+  /** GitHub's spelling (full_name), else the input. */
+  repository: string;
+  /** When the check ran (ISO 8601). */
+  checked_at: string;
+  access: {
+    /** The account may read and comment on issues, set labels and push. */
+    ok: boolean;
+    permission: RepositoryPermission;
+    reason: RepositoryAccessReason | null;
+    /** What is missing, in English. */
+    message: string;
+  };
+  board: {
+    reachable: boolean;
+    title: string | null;
+    url: string | null;
+    /** An issue of the repository is on the board; null when unknown. */
+    has_issues: boolean | null;
+  };
+  /** Standard labels the repository lacks; null when the access is missing. */
+  labels: { missing: string[] } | null;
+  hints: RepositorySetupHint[];
+}
+
+/** Result of creating the missing standard labels. */
+export interface StandardLabelsResult {
+  /** Names of the labels created. */
+  created: string[];
+  /** One entry per label that could not be created, with the reason. */
+  failures: string[];
+}
+
 export interface TrackerAdapter {
   readonly kind: string;
-  fetchIssuesByStates(stateNames: string[]): Promise<Issue[]>;
+  fetchIssuesByStates(stateNames: string[], options?: FetchIssuesOptions): Promise<Issue[]>;
   fetchIssuesByIds(issueIds: string[]): Promise<Issue[]>;
   agentToolSpecs(): AgentToolSpec[];
   /** Extra non-secret variables for workspace hooks (e.g. which repository to clone). */
   hookEnvironment?(issue: Issue): Record<string, string>;
   /** Names of the board's status columns, for the preflight check of the configured columns. */
   statusOptions?(): Promise<string[]>;
+  /**
+   * Checks the setup of a repository (access, board, standard labels). Throws `invalid_argument` for an invalid name and
+   * the underlying error on network, server and rate-limit failures (these are not missing access).
+   */
+  checkRepository?(repository: string): Promise<RepositorySetupCheck>;
+  /** Creates the standard labels the repository lacks; existing labels stay untouched. Throws like `checkRepository`. */
+  createStandardLabels?(repository: string): Promise<StandardLabelsResult>;
   /** Name and URL of the board for the dashboard's board link; null when unknown or not https. */
   board?(): Promise<BoardLink | null>;
   /** Repository the issue belongs to (`owner/name`), used to group the run history. */
   issueRepository?(issue: Issue): string | null;
+  /**
+   * Replaces the repositories the adapter serves (#690): the effective list of the dashboard; null = every repository of
+   * the board. Both fetches apply it from the next call; absent = the tracker has no repository scope.
+   */
+  setRepositoryScope?(repositories: readonly string[] | null): void;
   /** Identifiers of the issue's open sub-issues, for roles with `wait_for_sub_issues`; absent = the tracker has none. */
   openSubIssues?(issue: Issue): string[];
   /**
@@ -349,6 +426,13 @@ export interface TrackerAdapter {
    */
   addLabels?(issue: Issue, names: string[], options?: { create?: boolean }): Promise<AddLabelsResult>;
   removeLabels?(issue: Issue, names: string[]): Promise<RemoveLabelsResult>;
+  /**
+   * Adds the labels of each request that exist in the issue's repository, with one label lookup per repository and at
+   * most one write per issue; never creates a label and never throws (failures are in `error`).
+   */
+  addExistingLabels?(requests: ReadonlyArray<{ issue: Issue; names: string[] }>): Promise<AddExistingLabelsResult[]>;
+  /** Backlog columns, read with the board so the `Labels:` line of an issue applies before it is started. */
+  backlogColumns?(): string[];
   /** Remaining budget of the tracker API from the last response; null while unknown, absent when the tracker has none. */
   apiBudget?(): TrackerApiBudget | null;
 }

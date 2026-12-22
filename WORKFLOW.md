@@ -58,6 +58,15 @@ tracker:
       checks:
         wait_ms: ${SYMPHONY_RELEASE_CHECKS_WAIT_MS:-240000}
         ignore: ${SYMPHONY_MERGE_IGNORE_CHECKS:-}
+    mockups:
+      # true: a role with publishes_mockups (roles.analyst, issue command /concept) may render the concept's HTML mockups
+      # as PNG images with the tool publish_mockup_images (headless Chromium, offline, only files of the concept folder)
+      # and commit them to symphony/concept-images-<issue> with a pull request into the base branch. Issues embed the
+      # images by commit SHA. Needs the image with a browser (WITH_BROWSER=true).
+      enabled: ${SYMPHONY_MOCKUPS_ENABLED:-false}
+      max_files: 20                          # HTML mockups rendered per call
+      timeout_ms: 20000                      # per mockup
+      budget_ms: 150000                      # per call, all mockups together (stays below the stall timeout)
   # Board columns: Backlog | Ready | Design | In progress | Testing | Documentation | Agent review | Security review | Blocked | In review | Done
   #   Ready              -> issue analyst (read-only) works out requirements, risks, refined acceptance criteria, type and
   #                         complexity before anything is implemented; later stages get the analysis in their prompt
@@ -178,11 +187,13 @@ agent:
 claude:
   # Default model, e.g. fable, opus or sonnet; unset = Claude Code default. Roles with their own model use theirs (below:
   # the developer uses this one up to complexity M). A "Model: <model>" label on an issue overrides it for that issue,
-  # e.g. "Model: sonnet" or "Model: claude-opus-5-5" (npm run repo-init creates them), in the roles that apply it.
+  # e.g. "Model: sonnet" or "Model: claude-opus-5-6" (npm run repo-init creates them), in the roles that apply it.
+  # "Model: opus-5-5" and "Model: sonnet-5-5" go back to 5.5.
   model: $CLAUDE_MODEL
-  # Default effort: low, medium, high, xhigh or max; unset = Claude Code default. An "Effort: <level>" label on an
+  # Default effort: low, medium, high, xhigh or max; unset = medium (what the developer ran with on 5.5; Claude Code starts
+  # 5.6 at medium too, so nothing changes silently). CLAUDE_EFFORT in .env overrides it. An "Effort: <level>" label on an
   # issue overrides it for that issue (a role's claude.effort sits in between), in the roles that apply it.
-  effort: $CLAUDE_EFFORT
+  effort: ${CLAUDE_EFFORT:-medium}
   permission_mode: auto                      # a classifier approves safe actions, blocks risky ones
   on_permission_request: deny                # what to answer when it asks: nobody is watching
   allowed_tools:
@@ -198,7 +209,7 @@ claude:
   # full test run fits into one call; override them in claude.env. A call with no agent event for longer than stall_timeout_ms counts as a stall.
   # env: {BASH_DEFAULT_TIMEOUT_MS: "900000"}
   # max_budget_usd: 5                        # optional cost cap per agent session
-  auto_compact_window: 200000                # tokens at which Claude Code compacts; auto = the model window (1M on the 5-5 models, so it never compacts); 100000-1000000
+  auto_compact_window: 200000                # tokens at which Claude Code compacts; auto = the model window (1M on the 5-5 and 5-6 models, so it never compacts); 100000-1000000
 
 roles:
   # agents: plugin subagents (.claude/agents) the role may start; unset = all (the default for custom workflows; every role
@@ -265,7 +276,7 @@ roles:
     agents: [laravel-architect, laravel-database-engineer, laravel-filament-developer, laravel-test-engineer, laravel-code-reviewer, spec-reviewer]   # no explorer (E2-5: 0 calls in 267 runs); at L/XL one read-only review before the first push: laravel-code-reviewer in Laravel workspaces, spec-reviewer elsewhere; none at S/M
     brain: read
     # claude.model (CLAUDE_MODEL), opus at complexity L and XL, which implement the architect's design; a Model: label
-    # on the issue wins, and an Effort: label sets the effort.
+    # on the issue wins, and an Effort: label sets the effort (claude.effort: CLAUDE_EFFORT, else medium).
     claude: { model_by_complexity: { L: opus, XL: opus } }
   # The test engineer is independent of the developer: it writes and runs tests for every acceptance criterion and may only
   # change files matching pipeline.test_paths (report_result refuses the result with invalid_result otherwise). `failed`
@@ -343,7 +354,7 @@ roles:
     max_turns: 2
     may_move_to: [In progress, In review, Blocked]
     agents: [explorer, laravel-architect, laravel-code-reviewer]
-    claude: { model: fable, max_budget_usd: 15 }
+    claude: { model: fable, effort: high, max_budget_usd: 15 }          # explicit: a Model: label may put it on opus/sonnet, which would start at medium
   autopilot:
     commands: [auto-code]                                   # served only for issues whose description starts with /auto-code
     states: [Ready, In progress]
@@ -355,13 +366,14 @@ roles:
     max_turns: 2
     may_move_to: [In progress, In review, Blocked]
     agents: [explorer, laravel-architect]
-    claude: { model: fable, max_budget_usd: 10 }
+    claude: { model: fable, effort: high, max_budget_usd: 10 }          # explicit, like the auditor
   analyst:
     commands: [concept]                                     # served only for issues whose description starts with /concept
     states: [Ready, In progress]
     read_only: true                                         # analysis only; the concept becomes epics and sub-issues
     run_checks: false
     max_sub_issues: ${SYMPHONY_ANALYST_MAX_SUB_ISSUES:-60}  # open epics and sub-issues under the concept issue at once (the whole tree)
+    publishes_mockups: true                                 # grants publish_mockup_images (with tracker.provider.mockups.enabled)
     max_turns: 3
     may_move_to: [In progress, In review, Blocked]
     agents: [explorer, laravel-architect]
@@ -386,7 +398,7 @@ roles:
     brain: write
     brain_approved_writes: false                            # never writes an approved note, never sets status approved
     agents: []                                              # works on the vault, no laravel-* personas
-    claude: { model: opus, max_budget_usd: 5, disallowed_tools: [mcp__tracker__open_pull_request] }
+    claude: { model: opus, effort: medium, max_budget_usd: 5, disallowed_tools: [mcp__tracker__open_pull_request] }
   releaser:
     commands: [release]                                     # served only for issues whose description starts with /release
     states: [Ready, In progress]

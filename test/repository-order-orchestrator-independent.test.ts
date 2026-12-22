@@ -305,7 +305,7 @@ describe('repository order on the orchestrator (#675, independent)', () => {
     assert.deepEqual(order(r), ['owner/a', 'owner/b']);
   });
 
-  it('criterion 5: RuntimeStateStore.previousRepositoryOrder picks the neighbour with the most configured repositories, ties by newest', () => {
+  it('criterion 5: RuntimeStateStore.previousRepositoryOverrides picks the neighbour with the most configured repositories, ties by newest', () => {
     const dir = tempDir();
     const write = (name: string, body: unknown, mtime: number) => {
       const file = path.join(dir, name);
@@ -314,25 +314,25 @@ describe('repository order on the orchestrator (#675, independent)', () => {
     };
     const own = path.join(dir, 'own.json');
     const store = new RuntimeStateStore(own, Logger.silent());
-    assert.equal(store.previousRepositoryOrder(['owner/a']), null, 'empty folder');
+    assert.equal(store.previousRepositoryOverrides(['owner/a']), null, 'empty folder');
 
     write('one.json', { version: 1, model_holds: [], repository_order: ['owner/b', 'owner/x'] }, 1_000);
-    assert.deepEqual(store.previousRepositoryOrder(['owner/a', 'owner/b']), ['owner/b', 'owner/x'], 'one shared repository is enough');
+    assert.deepEqual(store.previousRepositoryOverrides(['owner/a', 'owner/b'])?.order, ['owner/b', 'owner/x'], 'one shared repository is enough');
     write('two.json', { version: 1, model_holds: [], repository_order: ['owner/b', 'owner/a'] }, 500);
-    assert.deepEqual(store.previousRepositoryOrder(['owner/a', 'owner/b']), ['owner/b', 'owner/a'], 'most shared wins over newer');
+    assert.deepEqual(store.previousRepositoryOverrides(['owner/a', 'owner/b'])?.order, ['owner/b', 'owner/a'], 'most shared wins over newer');
     write('two-newer.json', { version: 1, model_holds: [], repository_order: ['owner/a', 'owner/b'] }, 2_000);
-    assert.deepEqual(store.previousRepositoryOrder(['owner/a', 'owner/b']), ['owner/a', 'owner/b'], 'tie: the newest file');
+    assert.deepEqual(store.previousRepositoryOverrides(['owner/a', 'owner/b'])?.order, ['owner/a', 'owner/b'], 'tie: the newest file');
 
     write('garbage.json', '{nope', 9_000);
     write('v2.json', { version: 2, model_holds: [], repository_order: ['owner/b', 'owner/a'] }, 9_000);
     write('no-order.json', { version: 1, model_holds: [] }, 9_000);
     write('bad-order.json', { version: 1, model_holds: [], repository_order: 'owner/b,owner/a' }, 9_000);
     write('unrelated.json', { version: 1, model_holds: [], repository_order: ['other/p', 'other/q'] }, 9_000);
-    assert.deepEqual(store.previousRepositoryOrder(['owner/a', 'owner/b']), ['owner/a', 'owner/b'], 'unusable neighbours are skipped');
+    assert.deepEqual(store.previousRepositoryOverrides(['owner/a', 'owner/b'])?.order, ['owner/a', 'owner/b'], 'unusable neighbours are skipped');
 
-    assert.equal(store.previousRepositoryOrder(['owner/zzz']), null, 'no shared repository');
+    assert.equal(store.previousRepositoryOverrides(['owner/zzz']), null, 'no shared repository');
     fs.writeFileSync(own, JSON.stringify({ version: 1, model_holds: [] }));
-    assert.equal(store.previousRepositoryOrder(['owner/a', 'owner/b']), null, 'the own file exists');
-    assert.equal(new RuntimeStateStore(null, Logger.silent()).previousRepositoryOrder(['owner/a', 'owner/b']), null, 'no file');
+    assert.equal(store.previousRepositoryOverrides(['owner/a', 'owner/b']), null, 'the own file exists');
+    assert.equal(new RuntimeStateStore(null, Logger.silent()).previousRepositoryOverrides(['owner/a', 'owner/b']), null, 'no file');
   });
 });

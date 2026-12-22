@@ -16,7 +16,7 @@ export interface AttachmentFile {
 }
 
 /** Adds `/<dir>/` to the repository's `info/exclude` (also in a worktree), so no stage commits the attachments. */
-async function excludeFromGit(workspacePath: string): Promise<void> {
+export async function excludeFromGit(workspacePath: string): Promise<void> {
   let exclude: string;
   try {
     exclude = path.resolve(workspacePath, (await git(workspacePath, ['rev-parse', '--git-path', 'info/exclude'])).trim());

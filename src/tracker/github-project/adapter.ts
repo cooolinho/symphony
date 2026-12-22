@@ -1,10 +1,12 @@
 import type { Logger } from '../../log.ts';
+import { GithubRestClient } from '../../repo-init/github-rest.ts';
 import { errorMessage } from '../../util/errors.ts';
 import { isHttpsUrl } from '../../util/text.ts';
 import { decodeMarker } from '../../workflow/results.ts';
 import { normalizeStateName } from '../../workflow/config.ts';
 import {
   TrackerError,
+  type AddExistingLabelsResult,
   type AddLabelsResult,
   type AgentToolSpec,
   type AutoMergeResult,
@@ -12,11 +14,14 @@ import {
   type BranchPullRequest,
   type PullRequestComment,
   type CheckStatus,
+  type FetchIssuesOptions,
   type Issue,
   type IssueAttachment,
   type IssueComment,
   type MergeWatch,
   type PostedComment,
+  type RepositorySetupCheck,
+  type StandardLabelsResult,
   type RemoveLabelsResult,
   type SetStatusOptions,
   type StatusChange,
@@ -64,12 +69,15 @@ import {
   referenceStatesQuery,
   repositoryLabelsQuery,
 } from './queries.ts';
-import { KIND, type GithubProjectSettings } from './settings.ts';
+import { KIND, isRepositoryName, type GithubProjectSettings } from './settings.ts';
+import { checkRepositorySetup, createMissingLabels } from './repository-setup.ts';
 import { actionsJobOf, withJobLogs } from './job-logs.ts';
 import { preparedReport, publishRelease, releaseReport, type ReleaseRequest, type ReleaseResult } from './release.ts';
 import { publishStaging, stagingReport, type StagingRequest, type StagingResult } from './staging.ts';
+import { mergeMockupPullRequest, publishMockupImages, type MockupDeps, type MockupResult } from './mockups.ts';
+import { renderMockups, type RenderedMockup, type RenderRequest } from '../../mockups/render.ts';
 import { createMilestone, type MilestoneRef } from './milestones.ts';
-import { postCommitStatus } from './statuses.ts';
+import { postCommitStatus, restBase } from './statuses.ts';
 import { createGithubTools } from './tools.ts';
 
 /** Upper bound on board pages per poll (100 items each). */
@@ -112,6 +120,11 @@ function uniqueNames(names: string[]): string[] {
     unique.push(name);
   }
   return unique;
+}
+
+/** A copy the caller may change without touching the cached issue. */
+function copyIssue(issue: Issue, state = issue.state): Issue {
+  return { ...issue, state, labels: [...issue.labels], blocked_by: issue.blocked_by.map((blocker) => ({ ...blocker })) };
 }
 
 function chunk<T>(items: T[], size: number): T[][] {
@@ -162,12 +175,22 @@ export class GithubProjectAdapter implements TrackerAdapter {
   #viewer: Promise<string> | null = null;
   /** Commit the entry checks ran on, per issue waiting for pull request checks; lost on restart (then not compared). */
   #awaitingChecked = new Map<string, string>();
+  /**
+   * Issues of the quiet columns (`fetchIssuesByStates` option `quietStates`) by project item id, with the stamp of the
+   * board pass (`updatedAt` of item and issue) they were read at: an unchanged one is not fetched again.
+   */
+  #quietCache = new Map<string, { stamp: string; issue: Issue }>();
 
   constructor(settings: GithubProjectSettings, client: GithubGraphqlClient, logger: Logger, fetchImpl: typeof fetch = fetch) {
     this.settings = settings;
     this.client = client;
     this.#logger = logger.child({ tracker: KIND });
     this.#fetch = fetchImpl;
+  }
+
+  /** Replaces `settings.repositories`, which `inRepositoryScope` reads on every fetch (#690). */
+  setRepositoryScope(repositories: readonly string[] | null): void {
+    this.settings.repositories = repositories === null ? null : new Set(repositories.map((name) => name.trim().toLowerCase()));
   }
 
   apiBudget(): TrackerApiBudget | null {
@@ -186,12 +209,19 @@ export class GithubProjectAdapter implements TrackerAdapter {
     return this.#meta;
   }
 
-  async fetchIssuesByStates(stateNames: string[]): Promise<Issue[]> {
+  async fetchIssuesByStates(stateNames: string[], options: FetchIssuesOptions = {}): Promise<Issue[]> {
     if (stateNames.length === 0) return [];
     const wanted = new Set(stateNames.map(normalizeStateName));
+    const quiet = new Set((options.quietStates ?? []).map(normalizeStateName).filter((state) => wanted.has(state)));
     const meta = await this.meta();
 
     const candidates: string[] = [];
+    /** Quiet items to fetch: their errors are logged and leave them out instead of failing the call. */
+    const quietCandidates: string[] = [];
+    /** Stamps of the quiet items to fetch, by item id. */
+    const quietStamps = new Map<string, string>();
+    /** Unchanged quiet items answered from the cache, with their column of this pass. */
+    const reused: Array<{ id: string; stamp: string; issue: Issue; state: string }> = [];
     const seenCursors = new Set<string>();
     let after: string | null = null;
     for (let page = 1; ; page++) {
@@ -215,7 +245,19 @@ export class GithubProjectAdapter implements TrackerAdapter {
         if (!inRepositoryScope(this.settings, typeof repository === 'string' ? repository : null)) continue;
         const status = obj(node.status)?.name;
         const state = typeof status === 'string' && status.trim() !== '' ? status : NO_STATUS;
-        if (wanted.has(normalizeStateName(state))) candidates.push(node.id);
+        if (!wanted.has(normalizeStateName(state))) continue;
+        if (quiet.has(normalizeStateName(state))) {
+          const stamp = typeof node.updatedAt === 'string' && typeof content.updatedAt === 'string' ? `${node.updatedAt}|${content.updatedAt}` : null;
+          const cached = stamp === null ? undefined : this.#quietCache.get(node.id);
+          if (stamp !== null && cached !== undefined && cached.stamp === stamp) {
+            reused.push({ id: node.id, stamp, issue: cached.issue, state });
+            continue;
+          }
+          if (stamp !== null) quietStamps.set(node.id, stamp);
+          quietCandidates.push(node.id);
+          continue;
+        }
+        candidates.push(node.id);
       }
 
       if (pageInfo.hasNextPage !== true) break;
@@ -230,21 +272,43 @@ export class GithubProjectAdapter implements TrackerAdapter {
       after = cursor;
     }
 
-    const outcomes: IssueOutcome[] = [];
-    for (const batch of chunk(candidates, DETAIL_BATCH)) {
-      const nodes = await this.#fetchItemNodes(batch, meta);
-      for (const [index, node] of nodes.entries()) {
-        const outcome = normalizeItemNode(node, meta, this.settings);
-        if (outcome.kind === 'issue') {
-          // The item may have moved between the board pass and the detail fetch.
-          if (wanted.has(normalizeStateName(outcome.issue.state))) outcomes.push(outcome);
-        } else if (outcome.kind === 'malformed') {
-          this.#logger.warn('omitting malformed project item', { item_id: batch[index], reason: outcome.reason });
+    const details = async (ids: string[]): Promise<IssueOutcome[]> => {
+      const found: IssueOutcome[] = [];
+      for (const batch of chunk(ids, DETAIL_BATCH)) {
+        const nodes = await this.#fetchItemNodes(batch, meta);
+        for (const [index, node] of nodes.entries()) {
+          const outcome = normalizeItemNode(node, meta, this.settings);
+          if (outcome.kind === 'issue') {
+            // The item may have moved between the board pass and the detail fetch.
+            if (wanted.has(normalizeStateName(outcome.issue.state))) found.push(outcome);
+          } else if (outcome.kind === 'malformed') {
+            this.#logger.warn('omitting malformed project item', { item_id: batch[index], reason: outcome.reason });
+          }
         }
       }
+      await this.#resolveTextBlockers(found);
+      return found;
+    };
+    const outcomes = await details(candidates);
+    let quietOutcomes: IssueOutcome[] = [];
+    if (quietCandidates.length > 0) {
+      try {
+        quietOutcomes = await details(quietCandidates);
+      } catch (error) {
+        // Nothing starts from a quiet column: its changed items are left out this time and fetched again next call.
+        this.#logger.warn('cannot read the changed items of the quiet columns; leaving them out this time', { items: quietCandidates.length, error: errorMessage(error) });
+      }
     }
-    await this.#resolveTextBlockers(outcomes);
-    return outcomes.map((outcome) => outcome.issue);
+    if (quiet.size > 0) {
+      const cache = new Map<string, { stamp: string; issue: Issue }>();
+      for (const entry of reused) cache.set(entry.id, { stamp: entry.stamp, issue: entry.issue });
+      for (const { issue } of quietOutcomes) {
+        const stamp = quietStamps.get(issue.id);
+        if (stamp !== undefined && quiet.has(normalizeStateName(issue.state))) cache.set(issue.id, { stamp, issue: copyIssue(issue) });
+      }
+      this.#quietCache = cache;
+    }
+    return [...outcomes.map((outcome) => outcome.issue), ...quietOutcomes.map((outcome) => outcome.issue), ...reused.map((entry) => copyIssue(entry.issue, entry.state))];
   }
 
   async fetchIssuesByIds(issueIds: string[]): Promise<Issue[]> {
@@ -309,6 +373,80 @@ export class GithubProjectAdapter implements TrackerAdapter {
         outcome.issue.blocked_by.push({ id: found.id, identifier: `${reference.repository}#${reference.number}`, state: found.state });
       }
       applyDispatchRules(outcome.issue, outcome.gates, this.settings);
+    }
+  }
+
+  async checkRepository(name: string): Promise<RepositorySetupCheck> {
+    const repository = this.#repositoryName(name);
+    return checkRepositorySetup(
+      {
+        github: this.#restClient(),
+        board: async () => {
+          const meta = await this.meta();
+          return { title: meta.title.trim(), url: isHttpsUrl(meta.url) ? meta.url : null };
+        },
+        repositoryOnBoard: (candidate) => this.#repositoryOnBoard(candidate),
+      },
+      repository,
+    );
+  }
+
+  async createStandardLabels(name: string): Promise<StandardLabelsResult> {
+    return createMissingLabels(this.#restClient(), this.#repositoryName(name));
+  }
+
+  #restClient(): GithubRestClient {
+    return new GithubRestClient({
+      token: this.settings.token,
+      baseUrl: restBase(this.settings.endpoint),
+      timeoutMs: this.settings.requestTimeoutMs,
+      fetch: this.#fetch,
+    });
+  }
+
+  #repositoryName(name: string): string {
+    const trimmed = name.trim();
+    if (!isRepositoryName(trimmed)) throw new TrackerError('invalid_argument', `"${trimmed}" is not an owner/name repository`);
+    return trimmed;
+  }
+
+  /**
+   * Whether an issue of the repository is on the board (any column, no repository scope: the repository may be new);
+   * null when the page limit was reached without a hit.
+   */
+  async #repositoryOnBoard(repository: string): Promise<boolean | null> {
+    const meta = await this.meta();
+    const wanted = repository.toLowerCase();
+    const seenCursors = new Set<string>();
+    let after: string | null = null;
+    for (let page = 1; ; page++) {
+      const response = await this.client.request<Json>(PROJECT_ITEMS_QUERY, {
+        projectId: meta.projectId,
+        after,
+        statusField: this.settings.statusField,
+      });
+      assertNoGraphqlErrors(response.errors);
+      const items = obj(obj(obj(response.data)?.node)?.items);
+      const pageInfo = obj(items?.pageInfo);
+      if (items === null || pageInfo === null || !Array.isArray(items.nodes)) {
+        throw new TrackerError('tracker_response', 'project items missing from GitHub response');
+      }
+      for (const raw of items.nodes) {
+        const node = obj(raw);
+        if (node === null || node.isArchived === true) continue;
+        const content = obj(node.content);
+        if (content?.__typename !== 'Issue') continue;
+        const name = obj(content.repository)?.nameWithOwner;
+        if (typeof name === 'string' && name.toLowerCase() === wanted) return true;
+      }
+      if (pageInfo.hasNextPage !== true) return false;
+      const cursor = pageInfo.endCursor;
+      if (typeof cursor !== 'string' || cursor === '' || seenCursors.has(cursor)) {
+        throw new TrackerError('tracker_pagination', 'GitHub reported more project items but returned no new cursor');
+      }
+      if (page >= MAX_PAGES) return null;
+      seenCursors.add(cursor);
+      after = cursor;
     }
   }
 
@@ -569,6 +707,37 @@ export class GithubProjectAdapter implements TrackerAdapter {
     return { ...result, ...(await this.#finish(issue, ref, 'staging', stagingReport(result, request, settings.branch), settings.doneState, true)) };
   }
 
+  /** Renders the mockups of `publish_mockup_images`; replaced in tests. */
+  mockupRenderer: (request: RenderRequest, limits: { maxFiles: number; timeoutMs: number; budgetMs: number }) => Promise<RenderedMockup[]> = (request, limits) =>
+    renderMockups(request, limits);
+
+  /**
+   * `publish_mockup_images` with the adapter's token and settings; throws without `tracker.provider.mockups`. Renders
+   * the HTML mockups below `conceptDir` and commits the images to the concept's image branch, or with `merge` merges
+   * that branch's pull request.
+   */
+  async publishMockupImages(
+    issue: Issue,
+    request: { workspacePath: string; conceptDir: string; paths: string[]; merge: boolean },
+    test?: Pick<MockupDeps, 'sleep' | 'now'>,
+  ): Promise<MockupResult> {
+    const settings = this.settings.mockups;
+    if (settings === null) {
+      throw new TrackerError('invalid_tracker_config', 'mockup images are off: set tracker.provider.mockups.enabled (SYMPHONY_MOCKUPS_ENABLED=true) to let /concept render HTML mockups');
+    }
+    const ref = this.#requireRef(issue, 'publish mockup images for');
+    const deps: MockupDeps = {
+      client: this.client,
+      settings,
+      baseBranch: this.settings.baseBranch,
+      autoMerge: this.settings.autoMerge,
+      render: (render) => this.mockupRenderer(render, { maxFiles: settings.maxFiles, timeoutMs: settings.timeoutMs, budgetMs: settings.budgetMs }),
+      ...test,
+    };
+    if (request.merge) return mergeMockupPullRequest(deps, { repository: ref.repository, issueNumber: ref.number, issueLabels: issue.labels });
+    return publishMockupImages(deps, { repository: ref.repository, issueNumber: ref.number, workspacePath: request.workspacePath, conceptDir: request.conceptDir, paths: request.paths });
+  }
+
   /** After a release or a staging package: the report, closing the issue and its column. Failures are only warnings. */
   async #finish(issue: Issue, ref: IssueRef, kind: 'release' | 'staging', report: string, column: string, close: boolean): Promise<{ issue_status: string; warnings?: string[] }> {
     const warnings: string[] = [];
@@ -739,6 +908,66 @@ export class GithubProjectAdapter implements TrackerAdapter {
     }
     if (ids.length > 0) await this.#changeLabels(ADD_LABELS_MUTATION, ref, ids);
     return result;
+  }
+
+  backlogColumns(): string[] {
+    return [this.settings.subIssueStatus];
+  }
+
+  async addExistingLabels(requests: ReadonlyArray<{ issue: Issue; names: string[] }>): Promise<AddExistingLabelsResult[]> {
+    const results: AddExistingLabelsResult[] = requests.map(({ issue }) => ({ issue, added: [], unknown: [], error: null }));
+    const groups = new Map<string, Array<{ index: number; ref: IssueRef; names: string[] }>>();
+    for (const [index, request] of requests.entries()) {
+      const ref = issueRefOf(request.issue);
+      const result = results[index]!;
+      if (ref === null) {
+        result.error = `issue ${request.issue.identifier} has no GitHub reference to label`;
+        continue;
+      }
+      const names = uniqueNames(request.names);
+      if (names.length === 0) continue;
+      const repository = ref.repository.toLowerCase();
+      const group = groups.get(repository) ?? [];
+      group.push({ index, ref, names });
+      groups.set(repository, group);
+    }
+    for (const group of groups.values()) {
+      const all = uniqueNames(group.flatMap((entry) => entry.names));
+      let found: Map<string, { id: string; name: string }>;
+      try {
+        const { labels } = await this.#lookupLabels(group[0]!.ref.repository, all);
+        found = new Map();
+        for (const [index, name] of all.entries()) {
+          const label = labels[index];
+          if (label !== null && label !== undefined) found.set(name.toLowerCase(), label);
+        }
+      } catch (error) {
+        for (const entry of group) results[entry.index]!.error = errorMessage(error);
+        continue;
+      }
+      for (const entry of group) {
+        const result = results[entry.index]!;
+        const ids: string[] = [];
+        const added: string[] = [];
+        for (const name of entry.names) {
+          const label = found.get(name.toLowerCase());
+          if (label === undefined) {
+            result.unknown.push(name);
+          } else {
+            ids.push(label.id);
+            added.push(label.name);
+          }
+        }
+        if (ids.length === 0) continue;
+        try {
+          await this.#changeLabels(ADD_LABELS_MUTATION, entry.ref, ids);
+          result.added = added;
+        } catch (error) {
+          result.error = errorMessage(error);
+        }
+      }
+    }
+    return results;
   }
 
   async removeLabels(issue: Issue, names: string[]): Promise<RemoveLabelsResult> {

@@ -324,7 +324,8 @@ To go back to the old behavior, remove `roles` and `checks`: then every issue ru
 | Cancel and clean up | Move the issue to `Done` |
 | Pause all new starts | Set `agent.max_concurrent_agents: 0` in the `WORKFLOW.md` (or `PUT /api/v1/settings/agents` with `0`); the slot controller on the Tasks page (`/tasks`) steps from 1 to 8. Running agents keep working. |
 | Change the number of agent slots | In the pill at the top right of the Tasks page (`/tasks`), use **−** / **+** for the total (1 to 8; a higher or lower value from the `WORKFLOW.md` or `curl` is shown as is). Column limits and the slots reserved per role are in the collapsible block *Spalten-Limits, Reservierungen und Modelle* below the head (**×** returns a column or a role to its `WORKFLOW.md` value, **Auf WORKFLOW.md zurücksetzen** removes every override). The change applies from the next tick without a restart and survives a restart; a reload of `WORKFLOW.md` does not overwrite it, and the dashboard shows the `WORKFLOW.md` value next to it. Lowering it below the running count stops no agent: nothing new starts until the count is below the limit ("3 running, limit 2: no new starts until 2 finish"). With `curl`: `PUT /api/v1/settings/agents` with `Content-Type: application/json`, see [Dashboard and API](#dashboard-and-api). The same rights as restart apply. See [Agent slots set on the dashboard](configuration.md#agent-slots-set-on-the-dashboard). |
-| Change the repository order | With several repositories, the block *Repositories* on the Tasks page (`/tasks`, shown from two repositories on) moves a repository with **↑**, **↓** or **Nach oben**; **Auf .env zurücksetzen** returns to the order of `GITHUB_REPOSITORY`. It applies from the next tick and stops no running agent. See [Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). |
+| Change the repository order | With several repositories, the block *Repositories* on the Tasks page (`/tasks`) moves a repository with **↑**, **↓** or **Nach oben**; **Auf .env zurücksetzen** returns to `GITHUB_REPOSITORY` (order, added, removed and paused repositories). It applies from the next tick and stops no running agent. See [Repository order set on the dashboard](configuration.md#repository-order-set-on-the-dashboard). |
+| Add, check, pause or remove a repository | In the block *Repositories* on the Tasks page (`/tasks`): the form *Repository hinzufügen* checks (**Prüfen**) and adds (**Hinzufügen**, or Enter) an `owner/name`; each row has **Prüfen**, **Pausieren** / **Fortsetzen** and **Entfernen**. `.env` is not written; see [Repositories on the Tasks page](#repositories-on-the-tasks-page). The same rights as restart apply. |
 | Change the prompt or settings | Edit `WORKFLOW.md`. This applies right away to new sessions, without a restart. |
 | Restart a waiting or paused worker right away | On the issue card (or the agent page) click **Retry now** or **Resume now**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/retry` (the identifier URL-encoded, e.g. `owner%2Frepository%2312`). This is the way out of a session limit when you have topped up credits and do not want to wait for the reset. On a non-loopback address (`SYMPHONY_HOST`) it only works with `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; with `curl` through the proxy, pass `-H 'Origin: https://<domain>'`, see [Dashboard and API](#dashboard-and-api). |
 | Start an issue now, even when every slot is taken | On the first card (place 1) of the *Als Nächstes* column of the Tasks page (or on the agent page) click **Jetzt starten**, or `curl -X POST http://127.0.0.1:4000/api/v1/<identifier>/force`. The issue starts at once in an extra slot, for one session; see [Retry now or Start now](#retry-now-or-start-now). The same rights as restart apply. |
@@ -712,9 +713,12 @@ read-only `list_milestones` ([GitHub adapter](adapters/github-project.md)).
 
 1. **Concept:** a Markdown file on the base branch (`SYMPHONY_BASE_BRANCH`, otherwise the default branch), because
    that is what the agent clones. It also reads relatively linked `.md` files one level deep. Goal, roles, functional
-   areas, flows, non-goals and open questions make a good concept.
+   areas, flows, non-goals and open questions make a good concept. **Mockups and screenshots** that the concept embeds
+   or names (PNG, JPG, WebP or GIF, committed to the repository next to the concept) are shown as images in the epics
+   and issues they belong to, see below.
 2. **Labels:** `npm run repo-init` → *Standard labels* creates `concept`, `epic`, the `Model: …` and `Effort: …` labels
-   and the categories. If a label is missing, the agent creates the issue without it and says so in the report.
+   and the categories. If a label is missing, the agent creates the issue without it and says so in the report; the
+   name stays in the issue's `Labels:` line, and Symphony adds the label once it exists (see below).
 3. **Issue:** description `/concept docs/index.md`, optionally `issue-models=auto|fable|opus|sonnet|haiku|off` (default
    `off`: no model labels, the model follows the issue's complexity, see
    [Model and effort per role](#model-and-effort-per-role)), optionally `issue-efforts=auto|off` (default `off`: no
@@ -729,10 +733,59 @@ Check with `npm run dry-run`: the issue shows up with `role=analyst` and `↳ co
 2. It cuts epics (2 to 10 issues, functionally self-contained) and issues (mergeable on their own, size S or M) and
    orders them by their dependencies. Every requirement of the concept ends up in an issue or under "Not created";
    gaps become questions, not invented issues.
-3. It posts the comment **`## Concept Plan`** **before** it creates anything: tree, labels, order and a coverage list.
-4. It creates epics and issues, blockers first. An epic is created when its first issue is due.
+3. It posts the comment **`## Concept Plan`** **before** it creates anything: tree, labels, order, a coverage list and,
+   if the concept has images, which image goes into which issue.
+4. It creates epics and issues, blockers first. An epic is created when its first issue is due. Issues with images get
+   a section "Mockups and screenshots" with the pictures embedded (see below).
 5. It posts **`## Concept Report`** with the tree including issue numbers, the reason for model and effort per issue,
    "Not created", open questions and notes. The concept issue moves to **In review**.
+
+**Mockups and screenshots in the issues.** The agent opens every image the concept (and the Markdown files it links)
+embeds or names, assigns it by what it shows, and embeds it as a picture in every epic or issue that implements it, so
+you see it when you open the issue. The link is built from the repository host, owner and name and the commit of the
+concept (`https://github.com/<owner>/<repo>/blob/<commit>/<path>?raw=true`, which also works in private repositories)
+and stays the same even if the file changes later. The issue also names the file's path, because the developer opens it
+from the checkout, and carries a criterion that ties the result to the mockup. Not embeddable are HTML mockups, PDFs,
+SVGs, Figma links and images on other sites: the issue names them as text and the report asks for a PNG export. A
+named file that is not on the base branch is an open question in the report. The agent never creates or converts
+images. An addendum embeds new images only in the issues it creates; it cannot change existing issues, so the report
+asks a human to add an image there.
+
+**HTML mockups as images.** With `SYMPHONY_MOCKUPS_ENABLED=true` the agent has the tool `publish_mockup_images`: an
+HTML mockup of the concept (`.html`, `.htm` below the concept's folder) without an image of the same name next to it is
+rendered to `<name>.png` (headless Chromium, 1440 px wide, the whole page) and embedded like a PNG, marked "rendered
+from `<file>.html`". A PNG next to the HTML file wins and nothing is rendered, except a PNG that Symphony rendered itself
+(its commit carries the `Symphony-Mockup-Path` trailer): that one is rendered again, so a changed mockup gets a new image.
+Rendering is offline: the page loads only files of the concept folder (no other host, no file outside the folder, no
+symbolic link out of it), and the renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each
+and 150 s in all by default ([settings](adapters/github-project.md#mockup-images)).
+
+Where the PNGs land: Symphony commits each image through the GitHub API next to its HTML file
+(`<concept folder>/<name>.png`) on the branch `symphony/concept-images-<issue>`, with a pull request into the base
+branch, never directly to it. The issues link the image by the SHA of its commit, so the picture shows at once and
+still does after the merge. The skill merges that pull request before its report when auto-merge allows it. Otherwise
+it stays open for you, and the PNG reaches the base branch, and so the checkout of the developers, with that merge. A
+mockup that cannot be rendered (time limit, page too tall, no browser in the image) stays text in the issue, and the
+report names it with the reason. The agent itself still writes nothing.
+
+**The `Labels:` line.** Every epic and issue ends with a line that names the labels the agent chose, e.g.
+``Labels: `concept`, `feature`, `Effort: high` ``. Every tick Symphony reads that line in the descriptions of the
+issues it reads anyway (the active columns, the merge-watch column and the backlog, `tracker.provider.sub_issue_status`)
+and adds the labels the issue lacks and the repository has, with one label lookup per repository and tick. It never
+creates a label and never removes one; `Type: …`, `Complexity: …`, `needs-human` and `awaiting-checks` in the line are
+ignored. Only the description counts: the line must start at the beginning of a line, outside a code block, every name
+in backticks (at most 50 characters, at most 20 names). A label the line names but the repository lacks shows as the
+hint "Labels fehlen im Repository: …" on the task card and the issue page (`missing_labels` in the API); create it
+(`npm run repo-init` → *Standard labels*) and the next tick adds it. Each added label is a `label_synced` event on the
+timeline and in the repository history. Before the first start of an issue its labels are synced, so a `Model: …` or
+`Effort: …` label of the line already applies to the first run; if the sync fails, the first start waits for up to
+three ticks and then runs without the labels. Later starts of an issue that already ran never wait. A failing sync is
+a warning in the issue's log (once per failure series), not a tracker error; if the changed backlog issues cannot be
+read, the tick goes on without them.
+
+To take a label off for good, remove it from the issue: once Symphony has seen a label of the line on the issue (or
+added it), it never adds it again, also after a restart (remembered in `<logDir>/labels/`, one file per repository).
+If you remove the label before Symphony saw it, also delete the name from the line.
 
 The two comment headings are always English, whatever the language of the concept, because later runs search for them.
 Concept issues started before the skill was translated may carry `## Konzept-Plan` and `## Konzept-Bericht`; the agent
@@ -967,12 +1020,12 @@ calls, tests and fixes, and by far the largest share of the cost. A strong revie
 |---|---|---|---|---|
 | issue-analyst | `sonnet` | `medium` | ignored | ignored |
 | architect | `opus`, `fable` at complexity L and XL | label, else `high` | ignored | applies |
-| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT` | applies | applies |
+| developer | `CLAUDE_MODEL`, `opus` at complexity L and XL | label, else `CLAUDE_EFFORT`, else `medium` | applies | applies |
 | test-engineer | `sonnet` | `high` | ignored | ignored |
 | docs | `haiku` | `medium` | ignored | ignored |
 | reviewer | `opus` | `high` | ignored | ignored |
 | security-auditor | `opus` | `high` | ignored | ignored |
-| auditor, autopilot, analyst, planner | `fable` | role or label | applies | applies |
+| auditor, autopilot, analyst, planner | `fable` | label, else `high` | applies | applies |
 
 - The complexity comes from the issue's `Complexity:` label, which the issue analyst sets when it is missing
   (`roles.<role>.claude.model_by_complexity`, see [Roles](configuration.md#roles)).
@@ -992,9 +1045,11 @@ from the label applies to that issue:
 |---|---|
 | `Model: fable`, `Model: claude-fable` | `fable`, always the latest Fable model |
 | `Model: claude-fable-5-1` | `claude-fable-5-1` |
-| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model |
-| `Model: claude-opus-5-5` | `claude-opus-5-5` |
+| `Model: opus`, `Model: claude-opus` | `opus`, always the latest Opus model (5.6) |
+| `Model: opus-5-6`, `Model: claude-opus-5-6` | `claude-opus-5-6` |
+| `Model: opus-5-5`, `Model: claude-opus-5-5` | `claude-opus-5-5` |
 | `Model: sonnet`, `Model: claude-sonnet` | `sonnet`, always the latest Sonnet model |
+| `Model: sonnet-5-6`, `Model: claude-sonnet-5-6` | `claude-sonnet-5-6` |
 | `Model: sonnet-5-5`, `Model: claude-sonnet-5-5` | `claude-sonnet-5-5` |
 | `Model: haiku` | `haiku`, always the latest Haiku model |
 
@@ -1020,7 +1075,7 @@ from the label applies to that issue:
 
 The effort controls how much Claude thinks and how thoroughly it works. It mainly affects cost, run time and quota:
 `low` or `medium` are enough for small tasks (typos, docs, a config value), `xhigh` or `max` give a tricky issue more
-room without changing the model. Every session uses the effort from `CLAUDE_EFFORT`, unless the issue has a label
+room without changing the model. Every session uses the effort from `CLAUDE_EFFORT` (unset: `medium`), unless the issue has a label
 `Effort: …`. Then the effort from the label applies to that issue:
 
 | Label | Effort for Claude Code |
@@ -1034,7 +1089,7 @@ room without changing the model. Every session uses the effort from `CLAUDE_EFFO
 - `repo-init` creates all five labels, together with the model labels.
 - Case does not matter. Other values (e.g. `Effort: hi`) are unknown.
 - Precedence: `Effort:` label over the role's `effort` (`roles.<role>.claude.effort`) over `CLAUDE_EFFORT` (that is,
-  `claude.effort` in the `WORKFLOW.md`). If none of these is set, Claude Code's default applies. A role with
+  `claude.effort` in the `WORKFLOW.md`). The shipped `WORKFLOW.md` ends at `medium` (`${CLAUDE_EFFORT:-medium}`); Claude Code's own default applies only if that line is changed. A role with
   `effort_label: ignore` keeps its own effort whatever the label says; in the shipped `WORKFLOW.md` these are the
   issue analyst, test engineer, docs agent, reviewer and security auditor (see
   [Model and effort per role](#model-and-effort-per-role)). The dry run then shows
@@ -1139,6 +1194,45 @@ Free slots go down this list; an issue that waits for something else (a model ho
 sub-issues, a slot reserved for another role) takes no slot, the next one gets it. A retry in its backoff holds no slot. This puts finishing work ahead
 of starting new work: while continuations run, new cards wait longer.
 
+### Repositories on the Tasks page
+
+The block *Repositories* on the Tasks page (`/tasks`, `/tasks#task-repos` opens it) manages the
+[effective repository list](configuration.md#effective-repository-list) of the running instance. It is always there;
+its summary reads *N · aus .env* or *N · im Dashboard geändert*. `.env` is never written: `GITHUB_REPOSITORY` is only the
+starting value.
+
+- **Rows:** one per repository in rank order: the rank, the name (the full name as tooltip, long names wrap), the
+  source (*aus .env* or *im Dashboard hinzugefügt*), *pausiert* for a paused repository and the state of the last
+  setup check: *nicht geprüft*, *geprüft · in Ordnung*, *geprüft · n Hinweise* (the hints below the row, e.g.
+  *Standard-Labels fehlen*) or *kein Zugriff* with the reason. From two repositories on, **↑**, **↓** and **Nach oben**
+  change the rank (see [Dispatch order](#dispatch-order)).
+- **Prüfen** checks the repository again (access, board, labels) and shows the result below the form.
+- **Pausieren** / **Fortsetzen:** a paused repository starts no new session; its issues wait with `repository_hold`,
+  running agents keep working.
+- **Entfernen** asks first (*Repository owner/name entfernen? Laufende Agenten laufen zu Ende, Workspaces und Logs
+  bleiben liegen.*). The repository drains: running agents finish, nothing new starts. The last repository cannot be
+  removed (the button is disabled).
+- **Repository hinzufügen:** type `owner/name`; **Prüfen** only checks, **Hinzufügen** (or Enter) checks and adds. The
+  result area shows access, board and the missing standard labels. Without access nothing is added; the result area reads
+  *Kein Zugriff* with the reason (a listed repository whose check fails shows *kein Zugriff* in its row). **Fehlende Labels anlegen** creates the missing labels once the repository is in
+  the list. Board columns and Laravel Boost are set up by `npm run repo-init`, not by the dashboard.
+- **Auf .env zurücksetzen** (only after a change on the dashboard) returns to `GITHUB_REPOSITORY`: order, added,
+  removed and paused repositories. When repositories drop out or pauses end it asks first and names them.
+
+Every action answers at once, is announced to screen readers (*Repositories: …*) and keeps the focus on the same
+button (after **Entfernen** on the input). An error shows for 8 seconds, then the block reloads. Without control
+rights (a non-loopback address without `SYMPHONY_ALLOW_REMOTE_CONTROL`) the block only shows the list, without buttons
+and form. Without `GITHUB_REPOSITORY` the instance serves every repository of the board; the block then reads
+*Diese Instanz bedient alle Repositories des Boards. Setze GITHUB_REPOSITORY, um Repositories hier zu verwalten.*
+The routes behind the buttons are in
+[Managing repositories at runtime](configuration.md#managing-repositories-at-runtime).
+
+![Repositories block with one repository at 1280 px](screenshots/693-tasks-repos-one-1280.png)
+![Several repositories, one paused, at 1280 px](screenshots/693-tasks-repos-several-1280.png)
+![Check result with hints at 1280 px](screenshots/693-tasks-repos-hints-1280.png)
+![No access when adding at 1280 px](screenshots/693-tasks-repos-noaccess-1280.png)
+![Several repositories at 390 px](screenshots/693-tasks-repos-several-390.png)
+
 ### Example: 3 slots with a developer and a reviewer slot
 
 With `max_concurrent_agents: 3`, `max_concurrent_agents_by_state: { "Agent review": 1 }` and
@@ -1164,6 +1258,7 @@ Every issue in the plan carries a reason (`reason.code` and a text; times in the
 | `column_limit` | `agent.max_concurrent_agents_by_state` of its column is reached | `Agent review limit 1/1` |
 | `reserved_for_role` | the free slots are kept for other roles by `agent.reserved_slots_by_role` | `the free slot is reserved for reviewer`, `the 2 free slots are reserved for developer, reviewer` |
 | `model_hold` | its model is on hold after a model limit | `model fable on hold until 2026-10-03 18:00 UTC` |
+| `repository_hold` | its repository is paused in the [effective repository list](configuration.md#effective-repository-list); also continuations and retries, it takes no slot | `repository owner/repo paused by the operator` |
 | `waiting_for_sub_issues` | its role has `wait_for_sub_issues` and sub-issues are open | `waiting for sub-issues owner/repo#7` |
 | `session_limit` | a session-limit retry, or new sessions held back by the dispatch gate | `session limit (five hour): retry after the reset at …`, `new sessions paused until …` |
 | `backoff` | a failure retry before its due time | `retry 2 after a failure at …` |
@@ -1178,8 +1273,16 @@ The dashboard only runs if `SYMPHONY_PORT` is set or you call `npm start -- --po
 from `SYMPHONY_HOST`, by default only on `127.0.0.1`. The header shows system status, workflow version, poll interval
 and last poll. *Repositories* are chips in the status row of the head: the repositories from
 `tracker.provider.repositories` (`GITHUB_REPOSITORY` in the shipped `WORKFLOW.md`) as links to GitHub (up to four
-individually, from five on one chip *N Repositories* with the names in its tooltip); without the setting it shows
-*alle Repositories*.
+individually; from five on one button chip *N Repositories*); without the setting it shows *alle Repositories*. The
+button opens the dialog *Repositories · N* (Esc, the close button or a click on the backdrop close it, the focus returns
+to the chip): one row per repository in rank order with the rank, the repository as a GitHub link and the number of open
+issues (*N offen*), below it the source of the order (*aus .env* or *im Dashboard festgelegt*) and the link
+*Reihenfolge ändern*, which opens the block *Repositories* on the Tasks page (`/tasks#task-repos`). The dialog never
+opens by itself and updates with the 2-second poll while it is open.
+
+![Head with the chip 5 Repositories](screenshots/681-overview-repos-chip-1920.png)
+![Dialog Repositories · 5 at 1920 px](screenshots/681-overview-repos-dialog-1920.png)
+![Dialog Repositories · 5 at 360 px](screenshots/681-overview-repos-dialog-360.png)
 
 The overview is a masonry grid of equally wide columns across the full page width: 1, 3, 4 and 6 columns at 390, 1440, 1920 and 2560 px. From 1220 px *Teams live* and *Agent-Aktivität* are two columns wide. The cards come in this order: *Teams live*, *Context-Budget*, *System*, *Kennzahlen · seit Start*, *Agent-Aktivität · letzte 30 min*, *Brain-Vitals*, *Brain-Zugriffe* (the last two only with a brain) and the stream *Agent activity*. There is no *Running* section and no alerts card: a running issue appears only as a row in *Teams live*, and alerts sit behind the bell (below).
 
@@ -1198,6 +1301,55 @@ With a brain (`brain.enabled`) the overview shows two more cards. *Brain-Vitals*
 The queue itself (what runs, what starts next, what waits, is paused or blocked) is not part of the overview. It lives on the tasks page (`/tasks`) in the columns *Läuft*, *Als Nächstes*, *Wartet*, *Pausiert*, *Blockiert* and *Kürzlich erledigt*; see [Dispatch order](#dispatch-order) for the order and the reasons. *Up next* is numbered in the order Symphony starts the issues (`#1` takes the next free slot); *Waiting* holds retries before their due time (backoff, session limits, model holds), *Paused* issues held after `agent.max_continuations` or at `agent.max_issue_cost_usd` ([cost budget](#cost-budget-per-issue)). Controls such as **Pause**, **Start now**, **Retry now** and **Resume now** (*Pausieren*, *Jetzt starten*, *Jetzt erneut*, *Fortsetzen*) are on the cards of the Tasks page and on the issue page. If the agent works on a Laravel project, the issue page shows the **Laravel Boost** integration: whether Boost was ready for the session and how many Boost calls (MCP tools and skills) the agent made.
 
 The panel **Agent-Aktivität · letzte 30 min** draws one bar per tool call of the last 30 minutes, positioned by time and coloured by role (height 20 px, or 8–42 px from `duration_ms` when the API delivers it), with the legend of all roles of the profile, a time axis (−30 min … jetzt), a text alternative (`aria-label`) and a reload every 30 s; more than 400 calls are thinned evenly to 400 bars, and without calls the strip reads *Keine Tool-Aufrufe in den letzten 30 Minuten*. The stream **Agent activity** below lists changes between polls, the agents' latest events and entries from the repository logs. Problems such as configuration or GitHub errors appear as alerts behind the bell. The **Logs** button opens the log entries in a sidebar with filters by repository, severity and text; from there (or by middle-clicking the button) a link leads to the full [logs page](#logs-and-statistics).
+
+### Duration forecast (Dauer-Prognose)
+
+For every released issue (an active column such as `Ready`, `In progress`, `Testing`, `Agent review`) Symphony
+estimates when it is likely done, and when everything open is done. Issues in `Backlog` (or any other column that is
+not active) get no forecast. The forecast has nothing to do with the [limit forecast](agent-claude.md#limit-forecast) of the token limits;
+`/api/v1/budget` does not change.
+
+**What is measured.** The lead time of finished issues of the same repository log
+([repository logs](#logs-and-statistics)): from the first `run_started` to the regular handoff, i.e. the last result
+that moved the issue to a column outside the active ones and not to a blocked column (usually `In review`), or the
+automatic merge (`auto_merge`, `merge_retried`). Only such handoffs count: an issue that was stopped, or whose last
+result sent it to `Blocked`, is no comparison. Waits for a human are left out of the time: `Blocked` (also after a
+missing result, `missing_result`), `In review` until the issue comes back, and an operator pause (`issue_paused` until
+`issue_resumed`). Waits for a slot, for checks and review rounds count, because they also happen to the next issue.
+Only handoffs of the last **90 days** count.
+
+**Comparison issues.** The forecast is the **median** of the comparison values, the range the **25th to 75th
+percentile** (linear interpolation). The fallback chain needs at least **5** values per tier: same complexity and type
+(the `Complexity:` and `Type:` labels; `stage_result` lines carry `complexity` and `type`), else the same complexity,
+else all finished issues. With fewer than 5 issues there is no forecast and the reason *zu wenig Vergleichsdaten*. Log
+lines from before the `type` field are read as issues without a type.
+
+**Running and waiting issues.** A running issue counts from the column it is in: usual time from entering that column
+to the handoff, minus the time it has already spent there (waits left out). The rest is never negative: an issue past
+its usual time is shown as *länger als üblich* without an end time. Waiting issues are placed on the agent slots
+(`agent.max_concurrent_agents`, including a dashboard override) in the order of the [dispatch plan](#dispatch-order):
+running sessions keep their slot until their rest is over, a retry starts no earlier than its due time, and an issue
+with open blockers (`Blocked by`) starts after its blockers end. The total (*Alles Offene fertig ca. …*) is the latest
+end of all issues with a time.
+
+**Reasons instead of a time.** Paused issues (*pausiert*), held models (*Modell pausiert*) and a dispatch pause after a
+session limit (*Dispatch pausiert*) get a reason, not a time; the total leaves them out and names them (*ohne 2
+pausierte Issues*). The same holds for *wartet auf Sub-Issues*, *nicht startbar* (missing label, not dispatchable), a
+blocker that is not open in an active column or has no time itself (*Blocker ohne Prognose*) and blockers that block
+each other (*Blocker im Kreis*); none of them stops the total of the others.
+
+**Where it shows.** The cards of the tasks page (*fertig ca. 14:30 (noch ≈ 1 h 20 min)*), the issue page (rows
+*Prognose* and *Grundlage*, e.g. *aus 12 Issues mit Complexity M und Typ feature, üblich 50 min – 2 h 10 min (ab
+Spalte In progress)*) and the overview subtitle (the total). The API carries the same values as `duration_forecast`:
+per issue in `issues[]` and `blocked[]` of `GET /api/v1/state` and in `GET /api/v1/<identifier>`
+(`{ eta, start_at, remaining_seconds, overdue, usual_seconds, range: { p25_seconds, p75_seconds }, basis: { tier,
+issues, complexity, type, from_state }, reason }`, `null` for an issue that is not open), and the total at the top of
+`GET /api/v1/state` (`{ generated_at, eta, remaining_seconds, issues, overdue, without }`, `without` counts the issues
+per reason). Symphony reads the log once per change of it (and once a day for the window); the 2-second poll only
+reruns the cheap slot simulation.
+
+**Limits.** It is an estimate from past issues of this installation, not a promise: human review time after the
+handoff, a changed team size or unusual issues are not in it.
 
 ### Agent detail view (execution trace)
 
@@ -1287,7 +1439,7 @@ Where the data comes from and where the limits are:
 | Endpoint | Content |
 |---|---|
 | `GET /` | Dashboard |
-| `GET /tasks` | Tasks page: the dispatcher queue in six columns (Läuft, Als Nächstes, Wartet, Pausiert, Blockiert, Kürzlich erledigt) with a reason chip per card, the glass pill with the slot controller (1 to 8) and the model-hold chips, and the actions Pausieren, Jetzt starten (place 1 only), Jetzt erneut (waiting for a retry), Fortsetzen (the existing control routes; no buttons without `controls.retry`); polls `/api/v1/state` every 2 s |
+| `GET /tasks` | Tasks page: the dispatcher queue in six columns (Läuft, Als Nächstes, Wartet, Pausiert, Blockiert, Kürzlich erledigt) with a reason chip per card, the glass pill with the slot controller (1 to 8) and the model-hold chips, and the actions Pausieren, Jetzt starten (place 1 only), Jetzt erneut (waiting for a retry), Fortsetzen (the existing control routes; no buttons without `controls.retry`), and the block *Repositories* (see [Repositories on the Tasks page](#repositories-on-the-tasks-page)); polls `/api/v1/state` every 2 s |
 | `GET /changes` | Feed of the recorded code changes (commits and merges) and brain writes. Title block with a segment Alle/Code/Brain (with counts) and a Repository select; filters in the URL: `?type=code\|brain`, `&repo=owner/name`, `&issue=<identifier>` (exact). The feed is grouped by day (Heute · …, Gestern · …) and made of cards: icon tile, time, role, issue, kind chip (Commit, Merge, Notiz neu, Notiz geändert, Befördert, Verworfen, Schreiben abgewiesen), title, a meta line (repo · branch · hash, or folder · status), the files with two-colour bars (first 8, then "+k weitere") or a diff box of at most 5 lines, and a status chip (PR checks, gemerged, Kandidat · wartet auf dich, approved, Konflikt offen/gelöst, verworfen). A rejected write has a red border. Candidates have the buttons Befördern, In Obsidian öffnen ↗ (only with `brain.obsidian_url`) and Verwerfen (same POST as on `/brain`, only with remote control allowed); the chip changes without a reload. "Ältere laden" loads the next page. Right: "Heute in Zahlen" (code commits, brain changes, merged PRs, open conflicts) and "Hotspots · 7 Tage" (files and notes, with the clashes of a note). Without `brain.enabled` the Brain segment, note cards and note hotspots are missing |
 | `GET /brain` | Brain page: title block (*Vault* path, number of commits, *In Obsidian öffnen ↗* only with `brain.obsidian_url`), the vitals (notes with a stacked status bar, links per note, orphans, broken links, writes / reads today with the share of the top folder), the candidate review oldest first (type as *Lesson*, *Repo-Wissen*, *Entscheidung*, *Agent-Notiz* or *Sonstiges*, the target folder, the first 200 characters), the graph around a repository index (folder colours, at most 24 nodes), the structure with seven entries and the write clashes with the week's balance. "Befördern", "In Obsidian bearbeiten ↗", "Verwerfen", "Rückgängig" and "Als gelöst markieren" show only when control is allowed (`controls.retry` of `/api/v1/state`); after a decision the card keeps a chip and "Rückgängig" until the page is reloaded. Reloads every 15 s. Without `brain.enabled` it shows only the title and a notice with a link to `docs/brain.md` |
 | `GET /api/v1/changes` | One page of the change feed as JSON: `?type=code\|brain&repo=owner/name&issue=<identifier>&limit=50&tz=<IANA zone>&before=<id>`. `before` is the `id` of the last entry of the previous page (not a timestamp: commits of one second would be ambiguous); `limit` is 1 to 199. Answers `{ generated_at, entries, next_before, counts: { all, code, brain }, stats }`: `next_before` is the id for the next page or `null`; `counts` count all matches of `repo` and `issue` whatever `type` is; `stats` (`today`: commits, merges, files, added, deleted, brain (brain writes without conflicts) of the calendar day in `tz`; `hotspots`: the 10 most often committed files of the last 7 days) is `null` when `before` is set |
@@ -1298,7 +1450,7 @@ Where the data comes from and where the limits are:
 | `GET /api/v1/history/analytics?from=&to=&repo=&model=&effort=&role=&complexity=&tz=` | server-side aggregated analytics for a time range (`from` inclusive, `to` exclusive, ISO timestamps, both optional): metrics with previous period, time series, models, efforts, roles (`by_role`: runs, tokens, cost, agent time and outcomes per role), stage results from the `stage_result` history lines (`by_profile`: results, issues, verdicts as `<kind>:<verdict>` counts, complexities, highest round and the runs and cost of the profile's issues; `verdicts_by_role`: the verdict distribution per role; `stage_results`: their number), repositories, issues (with the cost per role, i.e. the pipeline cost across all stages), results, run times, tools and integrations (`tools`), heatmap, top runs and most expensive issue pipelines (`top.pipelines`), anomalies. `tz` (IANA zone) determines buckets, weekdays and hours ; `budget`: `days` (per day: `peak_5h_tokens` = highest token use of a rolling 5-hour window ending that day, `limit_hits` = `rejected` rate-limit events of the account, `peak_5h_percent` = highest `unifiedWindows.five_hour.utilization` × 100 of the day's rate-limit events (else `utilization` × 100 for `rateLimitType: five_hour`; `rejected` counts as at least 100; can exceed 100; `null` without such an event; account-wide like `limit_hits`, the repository filter does not apply)), `compacts_by_role` and `avg_context_by_role` (percent) from the context fields of `run_finished`, roles without data are missing, `compact_windows_by_role` (newest logged `auto_compact_window` per role: tokens or `auto`; the stats card "Auto-Compacts je Rolle" shows it as the hint "Kein Run hat verdichtet – Auto-Compact-Fenster: …" when no role compacted); `budget_insights`: `limit_5h_tokens` (5-hour limit calibrated like the forecast, null without a hit), `limit_hits` (time, model and role of the rate-limit hits of the period) and `top_compact` (role and round with the most auto-compacts) and `peak_source` (`sdk` if at least one day has `peak_5h_percent`, else `tokens`); `roles_available`, `complexities_available`; `subagent_evaluation` (`note`, `rules`, `rows` per role × model: runs, `runs_with_subagent`, `delegation_rate`, `agents` calls per subagent type, `main_bash` total/avg/p50/p90, `subagent_token_share`, `finished_issues`, `cost_per_finished_issue` (all stages), `own_cost_per_finished_issue`, `returns` (review `changes_needed`, test `failed`, per issue), `findings` confirmed/refuted, null without verified review/security results) |
 | `GET /api/v1/history/entries?from=&to=&repo=&issue=&event=&result=&order=desc&limit=200` | Log entries of a time range, filtered and sorted (at most 1,000) |
 | `GET /api/v1/history/raw?repo=owner/name` | a repository's `.log` file as text |
-| `GET /api/v1/state` | Overall state as JSON (`health.brain_enabled` tells the shell whether the brain is on): issues in flight (`issues[]` with `status` running/retrying/paused/queued, the dashboard `section` running/next/waiting/paused, `position`, `reason`, the pipeline `stages[]` and `review_rounds`, the review rounds since the last reset, `null` without a record), the dispatch plan (`queue[]`, see below), blocked issues (`blocked[]` with the reason, `reason_code` `column`/`blocked`/`missing_label`, `blocked_by`, `labels`, `updated_at` and `review_rounds`), `pipeline_config` (board columns, roles, blocked columns), running agents (`running[]` with `role`, `context` (`{ tokens, window, percent, compacts }`, the context fill of the session, `percent` `null` for an unknown window) and `subagents`: `running[]` and the last ten `finished[]` subagents with `tool_use_id`, `subagent_type`, `description`, `status`, `started_at`, `ended_at` and `tokens`), queue (`retrying[]` with `kind` and, for session limits, `limit`), agent slots (`limits`, see below), totals, health (`health.max_concurrent_agents` is the effective total; `health.tracker_api` is the tracker API budget from the rate-limit headers of the last GitHub response, `{ remaining, limit, reset_at, observed_at }`, `null` while unknown or for other trackers; `health.repositories` lists the configured repositories as `owner/name`, deduplicated, in configuration order, `null` = every repository on the board; `health.watchdog` is the [Blocked watchdog](watchdog.md#status-on-the-dashboard)'s heartbeat, `{ running, mode, started_at, updated_at, last_tick_at, stopped_at }`, `null` when it is not set up or never ran), `controls.retry` (whether restarting is allowed); `tracker.board` is `{ title, url }` of the polled board for the header chip *Board ↗*, `null` while unknown (before the first successful load, after a failed load that is retried on the next tick), for a tracker without a URL or without `https` |
+| `GET /api/v1/state` | Overall state as JSON (`health.brain_enabled` tells the shell whether the brain is on): issues in flight (`issues[]` with `status` running/retrying/paused/queued, the dashboard `section` running/next/waiting/paused, `position`, `reason`, the pipeline `stages[]` and `review_rounds`, the review rounds since the last reset, `null` without a record), the dispatch plan (`queue[]`, see below), blocked issues (`blocked[]` with the reason, `reason_code` `column`/`blocked`/`missing_label`, `blocked_by`, `labels`, `updated_at` and `review_rounds`; `issues[]` and `blocked[]` carry `missing_labels`, the names of the issue's `Labels:` line its repository lacks, empty otherwise), `pipeline_config` (board columns, roles, blocked columns), running agents (`running[]` with `role`, `context` (`{ tokens, window, percent, compacts }`, the context fill of the session, `percent` `null` for an unknown window) and `subagents`: `running[]` and the last ten `finished[]` subagents with `tool_use_id`, `subagent_type`, `description`, `status`, `started_at`, `ended_at` and `tokens`), queue (`retrying[]` with `kind` and, for session limits, `limit`), agent slots (`limits`, see below), totals, health (`health.max_concurrent_agents` is the effective total; `health.tracker_api` is the tracker API budget from the rate-limit headers of the last GitHub response, `{ remaining, limit, reset_at, observed_at }`, `null` while unknown or for other trackers; `health.repositories` lists the configured repositories as `owner/name`, deduplicated, in configuration order, `null` = every repository on the board; `health.watchdog` is the [Blocked watchdog](watchdog.md#status-on-the-dashboard)'s heartbeat, `{ running, mode, started_at, updated_at, last_tick_at, stopped_at }`, `null` when it is not set up or never ran), `controls.retry` (whether restarting is allowed); `tracker.board` is `{ title, url }` of the polled board for the header chip *Board ↗*, `null` while unknown (before the first successful load, after a failed load that is retried on the next tick), for a tracker without a URL or without `https`; `duration_forecast` is the total [duration forecast](#duration-forecast-dauer-prognose) (`generated_at`, `eta`, `remaining_seconds`, `issues`, `overdue`, `without` per reason), and each entry of `issues[]` and `blocked[]` carries its own `duration_forecast` (`null` without one) |
 | `GET /api/v1/events` | Server-Sent Events: `event: change` with `{ "at": <iso> }` on every orchestrator change (at most one per 500 ms, a change inside the window follows after it), `: ping` every 25 s. The pages reload on it and slow their polling to 30 s while connected; without the stream they poll as before |
 | `GET /api/v1/system` | Host metrics as JSON: `current` (latest sample with `at`, `cpu_percent`, `memory`, `load`, `disks[]`, `gpu`), `history` (up to 360 samples, one hour, oldest first), `gpu` (`null` unless `system.gpu` is enabled) `cpu_count` (logical CPUs, the scale of the load; `null` without the collector), `host` (`hostname`, `container` from `SYMPHONY_CONTAINER` or `HOSTNAME`, `uptime_seconds` of the process) and `usage` (`workspaces_bytes`, `transcripts_bytes`, refreshed with `du -sk` every 10 minutes). Every entry of `disks[]` also carries `device` (st_dev). Unreadable values are `null`. |
 | `GET /api/v1/budget` | Budget per window (`five_hour`, `seven_day`) plus `generated_at`: `used_tokens`, `burn_rate_per_min`, `utilization_rate_per_min` (slope of the SDK utilisation per minute, `null` without one), `resets_at`, `forecast` (`eta` from that slope with an SDK utilisation, else from tokens; `limit_tokens` may be `null`), `alert`, `by_role` and the SDK utilisation `sdk` (`utilization`, `resets_at`, `event_at`, `status`), `percent` (may exceed 100) and `percent_source` (`sdk`, `calibrated`, `none`). The SDK value comes from the latest rate-limit event of any type; once its reset has passed it is unknown (`sdk: null`), not 0 %. Details: [agent-claude.md](agent-claude.md#limit-forecast). |
@@ -1313,7 +1465,7 @@ Where the data comes from and where the limits are:
 | `POST /api/v1/brain/candidates/<path>/reject` | Discards a candidate: `status: deprecated`, `updated`, the file stays; commit `reject: <path>` as `human`. Same answers as approve. Control route. |
 | `POST /api/v1/brain/candidates/<path>/revert` | Takes back the last approve (`<path>` is the new path; the candidate is back at its old path) or reject of the note with `git revert` (as `human`, a new commit); the note is a candidate again. Answers `{ path, previous_path, hash, sha }` with `path` the old path; `404 note_not_found`, `409 no_approve_commit`, `409 revert_conflict` (the note changed since; the revert is aborted). Control route. |
 | `GET /api/v1/activity?minutes=30` | Tool calls of the last `minutes` minutes (default 30, maximum 120) as `{ generated_at, minutes, since, events: [{ at, role, issue }] }`, oldest first. Covers claimed issues and finished issues still held in memory. The overview draws them as one bar per call, coloured by role. |
-| `GET /api/v1/<identifier>` | Details of an issue: title, role, board fields (`issue`: column, labels, priority, parent, sub-issues, `blocked_by`, `dispatch_note`, `branch_name`), the workflow `profile` (null without one), `rounds` (`current`: 1 plus the review, test and security rounds sent back, `max`: the review round limit; null in archives from before), `pull_request` (number from the newest recorded change of the issue that knows one, else null), the pipeline stations (`pipeline`: per stage `status` `done`/`active`/`pending`/`skipped`, the `verdict` and `round` of the role's newest result, and per session the `verdict` and `round` it reported; `skipped` marks a stage the workflow profile or a `skipped` result leaves out, or one behind the issue's current stage that a result's target jumped over without a session there, such as the developer of an issue [split into work packages](#work-packages-for-very-large-changes) while it waits; a stage the issue came back before lies ahead again and is `pending`), the stage results (`results[]`: role, run, kind, verdict, summary, round, target, `head_sha`, `created_at`, `changed_files` (the files of an implementation result, empty for other kinds); empty for roles without `result`, and until a result-driven session has loaded them), workspace, attempts, sessions (`sessions`, each with `model` and `effort`), tokens and cost per model (`usage_by_model`), latest events, last error, last entry check (`last_check`), the newest entry gate (`gate`: `target`, `sha`, `started_at`, `finished_at` (`null` while it runs) and `checks[]` with every check of the column: `name`, `status` `pending`/`running`/`passed`/`skipped`/`check_failed`/`check_timeout`/`check_error`, `started_at`, `duration_ms` (of a running check the time so far), `timeout_ms`, `cached` (reused from an earlier run on the same commit), `exit_code`, `output` (of a failed, timed out or broken check the end of its output as the agent receives it, at most 6,000 characters); a finished gate stays until the next gate or run starts; `null` without a gate and for archived issues), `controls.retry`. For an issue the orchestrator released, the archived details with `status: "finished"` and `archived` (`archived_at`, `released`); `404` only when nothing is known about the issue `sessions[].subagents` and `run_trace.subagents` list the subagents per run, also after it ended (`run_trace.subagent_stats` is the undocumented `subagent_stats` of Claude Code). |
+| `GET /api/v1/<identifier>` | Details of an issue: title, role, board fields (`issue`: column, labels, `missing_labels`, priority, parent, sub-issues, `blocked_by`, `dispatch_note`, `branch_name`), the workflow `profile` (null without one), `rounds` (`current`: 1 plus the review, test and security rounds sent back, `max`: the review round limit; null in archives from before), `pull_request` (number from the newest recorded change of the issue that knows one, else null), the pipeline stations (`pipeline`: per stage `status` `done`/`active`/`pending`/`skipped`, the `verdict` and `round` of the role's newest result, and per session the `verdict` and `round` it reported; `skipped` marks a stage the workflow profile or a `skipped` result leaves out, or one behind the issue's current stage that a result's target jumped over without a session there, such as the developer of an issue [split into work packages](#work-packages-for-very-large-changes) while it waits; a stage the issue came back before lies ahead again and is `pending`), the stage results (`results[]`: role, run, kind, verdict, summary, round, target, `head_sha`, `created_at`, `changed_files` (the files of an implementation result, empty for other kinds); empty for roles without `result`, and until a result-driven session has loaded them), workspace, attempts, sessions (`sessions`, each with `model` and `effort`), tokens and cost per model (`usage_by_model`), latest events, last error, last entry check (`last_check`), the newest entry gate (`gate`: `target`, `sha`, `started_at`, `finished_at` (`null` while it runs) and `checks[]` with every check of the column: `name`, `status` `pending`/`running`/`passed`/`skipped`/`check_failed`/`check_timeout`/`check_error`, `started_at`, `duration_ms` (of a running check the time so far), `timeout_ms`, `cached` (reused from an earlier run on the same commit), `exit_code`, `output` (of a failed, timed out or broken check the end of its output as the agent receives it, at most 6,000 characters); a finished gate stays until the next gate or run starts; `null` without a gate and for archived issues), `controls.retry`. For an issue the orchestrator released, the archived details with `status: "finished"` and `archived` (`archived_at`, `released`); `404` only when nothing is known about the issue `sessions[].subagents` and `run_trace.subagents` list the subagents per run, also after it ended (`run_trace.subagent_stats` is the undocumented `subagent_stats` of Claude Code). `duration_forecast` is the issue's [duration forecast](#duration-forecast-dauer-prognose) (`eta`, `start_at`, `remaining_seconds`, `overdue`, `usual_seconds`, `range`, `basis`, `reason`), `null` when the issue is not open. |
 | `GET /api/v1/<identifier>/timeline?after=<seq>` | Timeline of the issue (live or archived): lifecycle, phase changes and agent events with a running `seq`; `after` returns only newer ones |
 | `GET /api/v1/<identifier>/team` | Team view of the issue (live or archived): `seats` per agent role plus `you` (each with `status`, `verdict`, `duration_ms`, `model`, `round` of the newest result and `kind`, the result kind of the role, `human` for `you`), `active` session (null when none runs) with its last four tool calls, `turn` and `max_turns`, `model` and `effort`, `subagents`, score `blocks` per session (each with `subagents`, the persisted subagents of that run in the shape of `sessions[].subagents`; empty for an open run, whose live board is `subagents`, and in archives from before), `handoffs` between roles, `trace` (the last four tool calls of the newest session, also after it ended) and `compact_threshold` ([`budget.compact_threshold`](configuration.md#budget), the fallback mark), `compact_window` (global effective `auto_compact_window` in tokens or null) and `compact_windows` (per configured role). `tool_calls` counts only events still in the capped timeline |
 | `GET /api/v1/<identifier>/transcript?run=<run>&from=<offset>` | Transcript of a session (without `run` the latest; live or archived), prepared as prompts, model calls, tool results; from byte offset `from`, continue with `next_offset`. With `&format=raw` the JSONL file |
@@ -1325,8 +1477,13 @@ Where the data comes from and where the limits are:
 | `PUT /api/v1/settings/agents` | change the agent slots (dashboard override). Requires `Content-Type: application/json` (else `415`), body at most 16 KiB (else `413`), e.g. `{ "max_concurrent_agents": 3, "max_concurrent_agents_by_state": { "Agent review": 1 }, "reserved_slots_by_role": { "reviewer": 1 } }`. Fields left out keep their value; `null` removes an override (the total, one column or one role). Total: integer `0`–`50`; per column: integer `1`–`50`, only active columns; per role: integer `0`–`50`, only configured roles. A total or reservation that leaves fewer slots than reserved is refused (a total of `0` is always allowed). Response `200` with `changed` and `limits`. Errors: `400 invalid_settings` with a message, `400 bad_request` (invalid JSON), `409 stopping`, `403` as for retry |
 | `DELETE /api/v1/settings/agents` | remove the override: `WORKFLOW.md` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` with `changed` and `limits`; `403` as for retry |
 | `PUT /api/v1/settings/repositories` | change the repository order (dashboard override), e.g. `{ "order": ["owner/b", "owner/a"] }`: every configured repository exactly once, best first (case ignored). Requires `Content-Type: application/json` (else `415`), body at most 16 KiB (else `413`). Response `200` with `changed` (`false` when the order is the one in force), `source`, `repositories` and `requested_at`. Errors: `400 invalid_settings` (unknown, duplicate or missing repository, another field, fewer than two configured repositories), `400 bad_request` (invalid JSON), `409 stopping`, `403` as for retry |
-| `DELETE /api/v1/settings/repositories` | remove the override: the order of `GITHUB_REPOSITORY` applies again. Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` as for `PUT`; `403` as for retry |
-| `POST /api/v1/<identifier>/force` | start an issue in *Up next*, *Waiting* or *Paused* now, in an extra slot beyond the limits, for one session. Response `202` with `started`, `issue_identifier`, `previous` and `slots` (`running`, `forced`, `limit`). Errors: `404`, `409` (`running`, `blocked`, `not_eligible`, `model_held`, `invalid_workflow`, `stopping`), `502 tracker_error`, `403` as for retry; see [Retry now or Start now](#retry-now-or-start-now) |
+| `DELETE /api/v1/settings/repositories` | return to `GITHUB_REPOSITORY`: the order, the added, removed and paused repositories set on the dashboard go (agents of a repository that leaves the list run to their end). Requires `Content-Type: application/json` like `PUT`; no body needed. Response `200` as for `PUT`; `403` as for retry |
+| `POST /api/v1/settings/repositories` | add a repository, `{ "name": "owner/name" }` (exactly this field): the tracker checks access, board and labels first. Response `200` as for `PUT` plus `check` (the setup check: `access`, `board`, `labels.missing`, `hints` such as `labels_missing`, `board_empty`). Errors: `400 invalid_settings` (not `owner/name`, already in the list in any case, an instance without `GITHUB_REPOSITORY`, another field), `422 repository_no_access` (`{ error: { code, message }, check }`, nothing stored), `502 tracker_error` (GitHub unreachable, rate limit), `409 stopping`, `415` and `413` as for `PUT`, `403` as for retry |
+| `DELETE /api/v1/settings/repositories/<owner>/<name>` | remove a repository from the list; `owner%2Fname` works too. Errors: `404 repository_not_found`, `400 invalid_settings` (the last repository), `400 bad_request` (a path that does not decode), `409`, `403` |
+| `POST /api/v1/settings/repositories/<owner>/<name>/pause` and `/resume` | pause or resume a repository of the list (`changed: false` when it is already so). Errors as for remove |
+| `POST /api/v1/settings/repositories/<owner>/<name>/check` | run the setup check for any valid name (also one not in the list); stores only the check. Response with `check`; `400 invalid_settings` for a bad name, `502 tracker_error` |
+| `POST /api/v1/settings/repositories/<owner>/<name>/labels` | create the missing standard labels of a repository of the list (existing ones stay), then check again. Response with `labels` (`created`, `failures`) and `check`; `404 repository_not_found` outside the list, `502 tracker_error` |
+| `POST /api/v1/<identifier>/force` | start an issue in *Up next*, *Waiting* or *Paused* now, in an extra slot beyond the limits, for one session. Response `202` with `started`, `issue_identifier`, `previous` and `slots` (`running`, `forced`, `limit`). Errors: `404`, `409` (`running`, `blocked`, `not_eligible`, `model_held`, `repository_held`, `invalid_workflow`, `stopping`), `502 tracker_error`, `403` as for retry; see [Retry now or Start now](#retry-now-or-start-now) |
 | `POST /api/v1/<identifier>/retry` | restart a waiting (retry queue, including session limit) or paused worker right away. Response `202` with `queued`, `issue_identifier` and `previous` (`retrying` or `paused`). Errors: `404` (issue unknown), `409` (`running`: currently running; `not_waiting`: not waiting for anything; `stopping`: Symphony is shutting down), `403` (`control_disabled` on a non-loopback address without `SYMPHONY_ALLOW_REMOTE_CONTROL=true`; `forbidden_origin` for cross-origin requests and, on a non-loopback address, also without an `Origin` header) |
 
 `queue[]` lists the [dispatch plan](#dispatch-order) without running and blocked issues, in order: Up next, then
@@ -1354,9 +1511,17 @@ lead to but that never gets a slot under the reservations, e.g. the test enginee
 and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
 `repository_order` is the repository rank of the [dispatch order](#dispatch-order):
-`{ source, repositories: [{ name, rank }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or `dashboard` (set on
-the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. Without configured repositories the list is
-empty; the Tasks page shows the block from two repositories on.
+`{ source, customized, repositories: [{ name, rank, paused, source, open_issues, check }] }`, `source` `env` (the order of
+`GITHUB_REPOSITORY`) or `dashboard` (set on the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1.
+The list is the [effective repository list](configuration.md#effective-repository-list): `customized` is `true` when the
+stored state changes anything (an order, an added or removed repository, a pause), per entry `paused` is `true` for a
+paused repository (its issues wait with `repository_hold`) and `source` says where it comes from (`env` from
+`GITHUB_REPOSITORY`, `dashboard` added on the dashboard). `check` is the last [setup check](configuration.md#managing-repositories-at-runtime) of the repository (from adding, checking or creating labels; kept in memory) or `null`. `health.repositories` holds the effective names. `open_issues` counts
+the active issues of the repository: the rows of `issues` (running, waiting, retrying, paused) and of `blocked` (also
+issues in a Blocked column). Backlog and terminal columns do not count. The repository is matched by the name in the
+issue identifier, case-insensitively, and each issue counts once. `open_issues` is only in the state: the answer of
+the repository routes carries `{ name, rank, paused, source, check }` and `customized` beside `source` (no `open_issues`). Without configured repositories the list
+is empty; the Tasks page always shows the block (see [Repositories on the Tasks page](#repositories-on-the-tasks-page)).
 
 ```bash
 curl -s http://127.0.0.1:4000/api/v1/state
@@ -1370,6 +1535,10 @@ curl -s -X PUT -H 'Content-Type: application/json' -d '{"max_concurrent_agents":
 curl -s -X DELETE -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/agents
 curl -s -X PUT -H 'Content-Type: application/json' -d '{"order": ["owner/b", "owner/a"]}' http://127.0.0.1:4000/api/v1/settings/repositories
 curl -s -X DELETE -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/repositories
+curl -s -X POST -H 'Content-Type: application/json' -d '{"name": "owner/c"}' http://127.0.0.1:4000/api/v1/settings/repositories
+curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/repositories/owner/c/pause
+curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/repositories/owner/c/labels
+curl -s -X DELETE -H 'Content-Type: application/json' http://127.0.0.1:4000/api/v1/settings/repositories/owner/c
 ```
 
 The restart endpoint and the **Retry now** and **Resume now** buttons always work as long as the server listens on a
@@ -1406,12 +1575,14 @@ slots, so the regular slots keep filling from the queue.
 | Counters (continuations, session-limit hits) | reset | reset |
 | Blockers, open sub-issues (`wait_for_sub_issues`), required labels, active column | respected | respected: `409` |
 | Model on hold (limit or operator) | respected: waits | respected: `409 model_held`; release the model first |
+| Repository paused | respected: waits (`repository_hold`) | respected: `409 repository_held`; resume the repository first |
 | When it starts | at the next retry pass, if a slot is free | in the same request |
 
 `POST /api/v1/<identifier>/force` answers `202` with `started`, `issue_identifier`, `previous` (`queued`, `retrying`,
 `paused`) and `slots` (`running` including the forced sessions, `forced`, `limit`). Errors: `404 issue_not_found`
 (not in *Up next*, *Waiting* or *Paused*), `409` with `running` (already running), `blocked` (open blockers or
-sub-issues), `not_eligible` (missing required label, not in an active column), `model_held`, `invalid_workflow`
+sub-issues), `not_eligible` (missing required label, not in an active column), `model_held`, `repository_held` (the issue's
+repository is paused), `invalid_workflow`
 (dispatch validation fails) or `stopping` (Symphony is shutting down), `502 tracker_error` (the issue could not be
 refreshed), `403` as for retry. The running entry in `GET /api/v1/state` has `forced: true`, `counts.forced` counts
 them, and the issue's timeline and the repository log get a `worker_forced` line with the slot counts.
@@ -1451,8 +1622,10 @@ ts=2026-10-04T09:17:00.000Z event=model_usage repo=owner/repository issue=owner/
 | `worker_forced` | An issue was started with **Start now** or `POST /api/v1/<identifier>/force` in an extra slot (`previous` = `queued`, `retrying` or `paused`; `running`, `forced`, `limit` = the slot counts after the start). |
 | `stage_skipped` | A stage was passed without a session ([skipping stages](configuration.md#skipping-stages-without-a-session)): `issue`, `title`, `role`, `from` and `to` (the columns) and `reason`. The issue's timeline has the same event with the comment URL. |
 | `transition_recovered` | An [interrupted transition](results.md#interrupted-transitions) was completed without a session: `issue`, `title`, `role`, `from` and `to` (the columns) and `comment_url` (the result it completes). |
+| `label_synced` | Symphony added a label from the issue's [`Labels:` line](#concept-to-backlog-concept) (`issue`, `title`, `label`, `state`); the issue's timeline has the same event. |
 | `workspace_removed` | The workspace of an issue in `Done` was deleted. |
 | `repository_order_changed` | The repository order of the [dispatch order](#dispatch-order) was changed on the Tasks page or reset to `.env` (`source` = `dashboard` or `reset`, `old`, `new`). |
+| `repository_added`, `repository_removed`, `repository_paused`, `repository_resumed` | The repository was added, removed, paused or resumed [at runtime](configuration.md#managing-repositories-at-runtime) (`source` = `dashboard` or `reset`, `repositories` = the list after the change). |
 
 The **statistics page** (`/stats`, button *Logs* in the dashboard) evaluates these files. At the top is a global
 filter: **period** (today, yesterday, last 7/14/30/90 days, this/last month, all or a custom date range),
@@ -1534,7 +1707,8 @@ built-in default of $5 / $25 applies to all models. Claude Code's own estimate i
   `GITHUB_REPOSITORY=owner/repository1,owner/repository2`. Each issue is worked on in a clone of its
   own repository. The hook uses `$SYMPHONY_ISSUE_REPOSITORY` for this. The order of the list is the repository rank:
   issues of `repository1` get free slots before those of `repository2` (after the column with `column_first`, before
-  priority and age). Change it without a restart in the block *Repositories* on the Tasks page; see
+  priority and age). Change it, add, pause or remove repositories without a restart in the block *Repositories* on
+  the Tasks page; see [Repositories on the Tasks page](#repositories-on-the-tasks-page) and
   [Dispatch order](#dispatch-order).
 - **One board per repository:** Create a separate env file per board and start one instance per board with its own
   port:
@@ -1573,7 +1747,7 @@ The most common settings in the `WORKFLOW.md`. All options are described in
 | `workspace.cleanup_terminal` | delete workspaces on `Done` (default) or keep them |
 | `claude.max_budget_usd` | cost cap per session |
 | `claude.auto_compact_window` | tokens at which Claude Code compacts (`auto` or 100000–1000000), also per role |
-| `claude.effort` | thinking effort: `low` … `max`. Comes from `CLAUDE_EFFORT`; a label `Effort: …` on the issue takes precedence, see [Choosing the effort per issue](#choosing-the-effort-per-issue) |
+| `claude.effort` | thinking effort: `low` … `max`. Comes from `CLAUDE_EFFORT` (unset: `medium`); a label `Effort: …` on the issue takes precedence, see [Choosing the effort per issue](#choosing-the-effort-per-issue) |
 | `claude.allowed_tools` | actions that are always allowed, e.g. `"Bash(npm test:*)"` |
 | `claude.plugins`, `claude.skills` | plugin folders for all sessions (default: `./.claude`) and which skills are active (`all`) |
 | `laravel.*` | Laravel Boost: `boost: auto` or `off`, PHP and Composer command, environment for Boost (`env`, default `APP_ENV: local`) and agent (`agent_env`), tool restrictions (`allow_tinker`, `deny_tools`) |

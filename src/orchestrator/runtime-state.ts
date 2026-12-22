@@ -5,7 +5,14 @@ import type { Logger } from '../log.ts';
 import { errorMessage } from '../util/errors.ts';
 import { configuredRepositories } from '../tracker/github-project/settings.ts';
 import type { TrackerConfig } from '../workflow/config.ts';
-import { repositoryOrderOf } from './repository-order.ts';
+import {
+  adoptRepositoryOverrides,
+  NO_REPOSITORY_OVERRIDES,
+  repositoryOrderOf,
+  repositoryOverridesOf,
+  repositoryOverridesStored,
+  type RepositoryOverrides,
+} from './repository-order.ts';
 import { limitOverrideJson, limitOverrideOf, NO_LIMIT_OVERRIDE, type AgentLimitOverride } from './limits.ts';
 
 /** No session of `model` starts until `until`: the model hit its own usage limit. */
@@ -45,8 +52,11 @@ export interface RuntimeState {
   pausedIssues: OperatorPause[];
   /** Agent slots set on the dashboard; they take precedence over `WORKFLOW.md`. */
   settings: AgentLimitOverride;
-  /** Repository order set on the dashboard (lowercased, best first); null = the order of `GITHUB_REPOSITORY`. */
-  repositoryOrder: string[] | null;
+  /**
+   * Repository list set on the dashboard (#690): deviations from `GITHUB_REPOSITORY` (added, removed, paused, order).
+   * Kept as stored even when they do not apply (an empty `.env` list ignores them).
+   */
+  repositories: RepositoryOverrides;
 }
 
 interface ModelHoldJson {
@@ -71,6 +81,17 @@ interface RuntimeStateJson {
   };
   /** Written only while the dashboard overrides the order of `GITHUB_REPOSITORY`. */
   repository_order?: string[];
+  /** Repositories added on the dashboard (spelling kept); written only when not empty. */
+  repositories_added?: string[];
+  /** `.env` repositories removed on the dashboard (lowercased); written only when not empty. */
+  repositories_removed?: string[];
+  /** Repositories paused on the dashboard (lowercased); written only when not empty. */
+  repositories_paused?: string[];
+  /**
+   * The `.env` list (lowercased) when the file was written, only while one of the four repository fields is written:
+   * the overlap for the take-over after a change of `GITHUB_REPOSITORY`.
+   */
+  repositories_env?: string[];
 }
 
 const MAX_NAME_LENGTH = 100;
@@ -108,7 +129,7 @@ export class RuntimeStateStore {
 
   /** The stored state; holds that ended before `now` are dropped. */
   load(now: Date): RuntimeState {
-    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], settings: NO_LIMIT_OVERRIDE, repositoryOrder: null };
+    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], settings: NO_LIMIT_OVERRIDE, repositories: { ...NO_REPOSITORY_OVERRIDES } };
     if (this.file === null) return empty;
     let text: string;
     try {
@@ -138,18 +159,19 @@ export class RuntimeStateStore {
       operatorHolds: operatorHolds.filter((hold): hold is OperatorHold => hold !== null),
       pausedIssues: pausedIssues.filter((pause): pause is OperatorPause => pause !== null),
       settings: limitOverrideOf(parsed.settings),
-      repositoryOrder: repositoryOrderOf(parsed.repository_order),
+      repositories: repositoryOverridesOf(parsed),
     };
   }
 
   /**
-   * The repository order of a neighbour state file, for the first start after `GITHUB_REPOSITORY` changed: the file is
-   * named after the repositories, so a changed list starts a new one. Null when this instance's own file exists (or
-   * there is no file), else the stored `repository_order` of the other file in the state folder that names the most
-   * configured repositories (ties: the newest file). Only the order moves over; holds, slots and pauses do not.
+   * The repository block of a neighbour state file, for the first start after `GITHUB_REPOSITORY` changed: the file is
+   * named after the repositories, so a changed list starts a new one. Null when this instance's own file exists, there
+   * is no file or the `.env` list is empty; else the repository block (added, removed, paused, order) of the other file
+   * in the state folder whose `repositories_env` (old files: `repository_order`) names the most configured
+   * repositories (ties: the newest file). Only the repository block moves over; holds, slots and pauses do not.
    */
-  previousRepositoryOrder(configured: readonly string[]): string[] | null {
-    if (this.file === null || fs.existsSync(this.file)) return null;
+  previousRepositoryOverrides(configured: readonly string[]): RepositoryOverrides | null {
+    if (this.file === null || configured.length === 0 || fs.existsSync(this.file)) return null;
     const wanted = new Set(configured.map((name) => name.trim().toLowerCase()));
     const dir = path.dirname(this.file);
     let names: string[];
@@ -158,26 +180,43 @@ export class RuntimeStateStore {
     } catch {
       return null;
     }
-    let best: { order: string[]; shared: number; mtime: number } | null = null;
+    let best: { overrides: RepositoryOverrides; shared: number; mtime: number } | null = null;
     for (const name of names) {
       const file = path.join(dir, name);
       try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<RuntimeStateJson> | null;
         if (parsed === null || typeof parsed !== 'object' || parsed.version !== 1) continue;
-        const order = repositoryOrderOf(parsed.repository_order);
-        if (order === null) continue;
-        const shared = order.filter((entry) => wanted.has(entry)).length;
+        const overrides = repositoryOverridesOf(parsed);
+        if (!repositoryOverridesStored(overrides)) continue;
+        const env = repositoryOrderOf(parsed.repositories_env) ?? overrides.order ?? [];
+        const shared = env.filter((entry) => wanted.has(entry)).length;
         if (shared === 0) continue;
         const mtime = fs.statSync(file).mtimeMs;
-        if (best === null || shared > best.shared || (shared === best.shared && mtime > best.mtime)) best = { order, shared, mtime };
+        if (best === null || shared > best.shared || (shared === best.shared && mtime > best.mtime)) best = { overrides, shared, mtime };
       } catch {
         // An unreadable neighbour is skipped.
       }
     }
-    return best?.order ?? null;
+    return best?.overrides ?? null;
   }
 
-  save(state: RuntimeState): void {
+  /**
+   * The repository overrides that apply at start (shared by the orchestrator, `--dry-run` and the watchdog): the stored
+   * block when it holds anything (`adopted: false`, also for an empty `.env` list, which ignores it); for an empty
+   * `.env` list nothing; else the cleaned block of the previous state file (`adoptRepositoryOverrides`,
+   * `adopted: true`), or nothing.
+   */
+  repositoryOverrides(loaded: RepositoryOverrides, configured: readonly string[]): { overrides: RepositoryOverrides; adopted: boolean } {
+    if (repositoryOverridesStored(loaded)) return { overrides: loaded, adopted: false };
+    if (configured.length === 0) return { overrides: { ...NO_REPOSITORY_OVERRIDES }, adopted: false };
+    const previous = this.previousRepositoryOverrides(configured);
+    if (previous === null) return { overrides: { ...NO_REPOSITORY_OVERRIDES }, adopted: false };
+    const overrides = adoptRepositoryOverrides(configured, previous);
+    return { overrides, adopted: repositoryOverridesStored(overrides) };
+  }
+
+  /** Writes the state; `configured` is the `.env` list, stored as `repositories_env` beside a repository block. */
+  save(state: RuntimeState, configured: readonly string[] = []): void {
     if (this.file === null) return;
     const json: RuntimeStateJson = {
       version: 1,
@@ -198,7 +237,7 @@ export class RuntimeStateStore {
         since: pause.since.toISOString(),
       })),
       settings: limitOverrideJson(state.settings),
-      ...(state.repositoryOrder === null ? {} : { repository_order: [...state.repositoryOrder] }),
+      ...repositoryFields(state.repositories, configured),
     };
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
@@ -211,6 +250,20 @@ export class RuntimeStateStore {
       this.#failing = true;
     }
   }
+}
+
+function repositoryFields(
+  overrides: RepositoryOverrides,
+  configured: readonly string[],
+): Pick<RuntimeStateJson, 'repository_order' | 'repositories_added' | 'repositories_removed' | 'repositories_paused' | 'repositories_env'> {
+  const fields = {
+    ...(overrides.order === null ? {} : { repository_order: [...overrides.order] }),
+    ...(overrides.added.length === 0 ? {} : { repositories_added: [...overrides.added] }),
+    ...(overrides.removed.length === 0 ? {} : { repositories_removed: [...overrides.removed] }),
+    ...(overrides.paused.length === 0 ? {} : { repositories_paused: [...overrides.paused] }),
+  };
+  if (Object.keys(fields).length === 0 || configured.length === 0) return fields;
+  return { ...fields, repositories_env: [...new Set(configured.map((name) => name.trim().toLowerCase()))] };
 }
 
 function holdOf(value: unknown): ModelHold | null {

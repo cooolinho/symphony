@@ -15,7 +15,7 @@ const text = (n: { textContent: string }) => n.textContent;
 const ROUTE = '/api/v1/settings/repositories';
 const ORDER_SENTENCE = 'Reihenfolge: Spalte (nur column_first) → Repository-Rang → Priorität → ältestes Issue';
 
-const order = (names: string[], source: 'env' | 'dashboard' = 'env') => ({ source, repositories: names.map((name, i) => ({ name, rank: i + 1 })) });
+const order = (names: string[], source: 'env' | 'dashboard' = 'env') => ({ source, customized: source === 'dashboard', repositories: names.map((name, i) => ({ name, rank: i + 1, paused: false, source: 'env', check: null })) });
 const NAMES = ['owner/a', 'owner/b', 'owner/c'];
 
 interface Ctx {
@@ -73,11 +73,11 @@ describe('tasks page: Repositories control (#675)', () => {
     assert.equal(two.p.query('#task-repos li').length, 2);
   });
 
-  it('criterion 1: the control is absent with one repository, an empty list or no repository_order', async () => {
-    for (const repository_order of [order(['owner/a']), { source: 'env', repositories: [] }, undefined, null]) {
+  it('criterion 1 (#693): the block stays visible with one repository, an empty list or no repository_order, without rank buttons', async () => {
+    for (const repository_order of [order(['owner/a']), { source: 'env', customized: false, repositories: [] }, undefined, null]) {
       const { p } = await open({ repository_order });
-      assert.equal(isShown(p), false, JSON.stringify(repository_order));
-      assert.equal(p.query('#task-repos li').length, 0);
+      assert.equal(isShown(p), true, JSON.stringify(repository_order));
+      assert.equal(p.query('#task-repo-list li').length, repository_order && repository_order.repositories.length ? 1 : 0);
       assert.equal(buttonsOf(p).filter((b) => /↑|↓|Nach oben|zurücksetzen/.test(text(b))).length, 0);
       assert.equal(resetButton(p), undefined);
     }
@@ -90,16 +90,16 @@ describe('tasks page: Repositories control (#675)', () => {
     assert.equal(rowButton(p, 'owner/c', 'Nach oben') !== undefined, true);
   });
 
-  it('criterion 1: "Auf .env zurücksetzen" shows only with source = dashboard, and the hint names the source', async () => {
+  it('criterion 1: "Auf .env zurücksetzen" shows only for a list changed on the dashboard (customized), and the hint names the source', async () => {
     const env = await open({ repository_order: order(NAMES, 'env') });
     assert.equal(resetButton(env.p), undefined);
     assert.match(text(box(env.p)!), /aus \.env/);
-    assert.doesNotMatch(text(box(env.p)!), /im Dashboard festgelegt/);
+    assert.doesNotMatch(text(box(env.p)!), /im Dashboard geändert/);
     const dash = await open({ repository_order: order(NAMES, 'dashboard') });
     assert.ok(resetButton(dash.p));
     assert.equal(dash.p.query('#task-repos button').filter((b) => text(b).includes('Auf .env zurücksetzen')).length, 1);
-    assert.match(text(box(dash.p)!), /im Dashboard festgelegt/);
-    assert.doesNotMatch(text(box(dash.p)!), /aus \.env/);
+    assert.match(text(box(dash.p)!), /im Dashboard geändert/);
+    assert.doesNotMatch(text(dash.p.$('task-repo-source')), /aus \.env/, 'the summary names the dashboard; rows still name their own source');
   });
 
   it('criterion 1: a next state with another order and source redraws the control', async () => {
@@ -109,7 +109,8 @@ describe('tasks page: Repositories control (#675)', () => {
     assert.deepEqual(['owner/c', 'owner/a', 'owner/b'].map((n, i) => text(rows[i]!).includes(n)), [true, true, true]);
     assert.ok(resetButton(p));
     p.render(dashboardState({ repository_order: order(['owner/a']) }));
-    assert.equal(isShown(p), false);
+    assert.equal(isShown(p), true);
+    assert.equal(p.query('#task-repos button.task-repo-move').length, 0);
   });
 });
 
@@ -331,5 +332,20 @@ describe('tasks page: regression, the existing page is undisturbed (#675)', () =
     assert.equal(p.$('task-pill').contains(repos), false);
     assert.equal(p.$('task-slots').contains(repos), false);
     assert.equal(repos.contains(p.$('task-pill')), false);
+  });
+});
+
+describe('tasks page: anchor #task-repos (#681)', () => {
+  const render = (url: string) => {
+    const state = dashboardState({ repository_order: order(NAMES) });
+    const p = renderPage(TASKS_HTML, state, { url });
+    p.render(state);
+    return p.$('task-repos') as unknown as { hidden: boolean; open: boolean };
+  };
+  it('opens and shows the block with the hash, stays closed without it', () => {
+    const withHash = render('http://127.0.0.1/tasks#task-repos');
+    assert.equal(withHash.hidden, false);
+    assert.equal(withHash.open, true);
+    assert.ok(!render('http://127.0.0.1/tasks').open);
   });
 });

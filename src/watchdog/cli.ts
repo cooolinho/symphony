@@ -11,6 +11,7 @@ import { loadEnvFile } from '../util/env.ts';
 import { errorCode, errorMessage } from '../util/errors.ts';
 import { expandHome } from '../util/paths.ts';
 import { WorkflowStore } from '../workflow/store.ts';
+import { runtimeStateFile } from '../orchestrator/runtime-state.ts';
 import { WatchdogPoller } from './poller.ts';
 
 const USAGE = `Usage: symphony-watchdog [path/to/WORKFLOW.md] [options]
@@ -117,6 +118,7 @@ async function main(): Promise<number> {
     secretNames: factory.secretEnvironmentNames(config.tracker.provider),
     logDir,
     stateDir,
+    runtimeStateFile: runtimeStateFile(logDir, config.tracker, env),
   });
   process.on('exit', killAllAgentProcessGroups);
   const { watchdog } = config;

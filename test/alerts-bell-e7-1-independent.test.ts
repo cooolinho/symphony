@@ -124,8 +124,8 @@ describe('shell markup on every page', () => {
       assert.ok(m, 'bell button');
       assert.match(m[0], /aria-haspopup="dialog"/);
       assert.match(m[0], /aria-controls="alerts-modal"/);
-      assert.equal((html.match(/<dialog\b/g) || []).length, 1);
-      const dlg = html.match(/<dialog\b[^>]*>/)![0];
+      assert.equal((html.match(/<dialog\b/g) || []).length, name === "Übersicht" ? 2 : 1, "the overview adds the repository dialog (#681)");
+      const dlg = html.match(/<dialog\b[^>]*id="alerts-modal"[^>]*>/)![0];
       assert.match(dlg, /id="alerts-modal"/);
       const lab = dlg.match(/aria-labelledby="([^"]+)"/);
       assert.ok(lab, 'aria-labelledby');

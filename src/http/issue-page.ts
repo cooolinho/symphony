@@ -1421,6 +1421,11 @@ ${PIPELINE_JS}
       '-',
       ['Tokens', t && t.tokens ? fmtCompact(t.tokens.total_tokens) : 'N/A'],
       ['Cost', t ? fmtCost(t.cost) : 'N/A'],
+      // Duration forecast (docs/usage.md#duration-forecast-dauer-prognose), only for open issues.
+      ...(d && d.duration_forecast
+        ? ['-', ['Prognose', durationForecastText(d.duration_forecast, Date.now())]].concat(
+            d.duration_forecast.basis ? [['Grundlage', durationBasisText(d.duration_forecast)]] : [])
+        : []),
     ]);
 
     // Tokens
@@ -1705,6 +1710,7 @@ ${PIPELINE_JS}
       }
       extra.push(list);
     }
+    if (issue.missing_labels && issue.missing_labels.length) extra.push(el('div', 'Labels fehlen im Repository: ' + issue.missing_labels.join(', '), 'issue-note issue-missing-labels'));
     if (issue.dispatch_note) extra.push(el('div', '⚠ ' + issue.dispatch_note, 'issue-note'));
     patchChildren($('issue-extra'), extra);
   }

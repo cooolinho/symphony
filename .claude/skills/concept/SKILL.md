@@ -1,6 +1,6 @@
 ---
 name: concept
-description: Concept workflow. Reads a concept (Markdown file in the repository), analyses it and creates epics and sub-issues from it in the backlog, with dependencies (Blocked by) as well as model and effort labels. Only load when the prompt asks for it (issue command /concept), never on your own.
+description: Concept workflow. Reads a concept (Markdown file in the repository), analyses it and creates epics and sub-issues from it in the backlog, with dependencies (Blocked by) as well as model and effort labels. Mockups and screenshots of the concept that lie in the repository are embedded as images in the epics and issues they belong to; HTML mockups are rendered to PNG images first when the tool publish_mockup_images is there. Only load when the prompt asks for it (issue command /concept), never on your own.
 argument-hint: "<path to the concept, e.g. docs/index.md> [issue-models=auto|fable|opus|sonnet|haiku|off] [issue-efforts=auto|off] [milestone=auto|off|<title>]"
 ---
 
@@ -24,6 +24,9 @@ You **change nothing**: no Edit, no Write, no commit, no push, no change to bran
 read-only commands, `git fetch` and a local `git switch --detach`. **Forbidden**: `pint` without `--test`,
 `composer update|require|remove`, `npm install`, `npm audit fix`, `php artisan migrate|db:seed|tinker`,
 `git commit|push|reset|rebase` and anything that changes files in the repository.
+The one exception is `publish_mockup_images` (Phase 1): Symphony renders HTML mockups and commits the images through
+the GitHub API, on a branch of its own with a pull request; you call the tool and never write, copy or commit an image
+yourself.
 
 **Arguments** (`$ARGUMENTS`, any order):
 
@@ -96,6 +99,37 @@ no key. Keep such a title as it is: adding a key creates a second epic.
 3. Note with evidence (section or quote, not from memory): goal, target groups and roles, functional areas, data
    objects, flows, non-functional requirements, **non-goals**, open questions and assumptions of the concept.
 4. If the concept has no recognisable goal or is too thin for a plan, write what is missing and move to "Blocked".
+5. **Mockups and screenshots.** Collect every image the concept and its linked files use or mention
+   ([breakdown.md](breakdown.md#mockups-and-screenshots) has the rules): Markdown images (`![…](path)`), links to image
+   files, and file names that stand next to words like mockup, screenshot, wireframe, screen or figure. Resolve every
+   path relative to the file that names it. Then, for each image:
+   - It must exist on the base commit (`git cat-file -e HEAD:<path>`). A named file that is missing is an open question
+     in the report, never a guess.
+   - **Open it with the Read tool** and note what it shows: screen or page, viewport, state, role. Assign it by that, not
+     by its file name.
+   - Only PNG, JPG, JPEG, WebP and GIF files in the repository can be embedded. An HTML mockup, a PDF, an SVG, a Figma
+     link or an image on another site cannot be shown in an issue (and the developer cannot open it): do not embed it;
+     the issue names it as text and the report asks for a PNG export (Phase 7).
+   - **HTML mockups** (`.html`, `.htm`) are rendered to PNG when `publish_mockup_images` is among your tools:
+     - An image with the same name next to it (`checkout.html` and `checkout.png`, `.jpg`, `.jpeg` or `.webp`)
+       wins: embed that image like any other, it is not rendered.
+       Exception: a PNG that Symphony rendered itself, from an earlier, merged images pull request. Its last commit
+       (`git log -1 --format=%B -- <png path>`) has the line `Symphony-Mockup-Path: <png path>`. Hand that HTML file
+       to the tool as well. The tool renders it again: an unchanged mockup keeps its commit, a changed one gets a new
+       image.
+     - Otherwise call `publish_mockup_images(concept_dir: <folder of the concept>, paths: [<all HTML mockups>])` once
+       with all of them (paths relative to the repository root, below the concept folder). Per file it returns `path`
+       (the PNG next to the HTML file), `status`, `commit`, `local_path` and, on failure, `reason`. Status
+       `rendered` or `unchanged`: **open `local_path` with the Read tool** like any image, and use `commit`
+       instead of the concept's commit hash for its link (Phase 6). `existing`: the image next to it, on the
+       concept's commit. `failed`: the mockup stays text, as above, and the report names it with the `reason`. A
+       `reason` starting with `limit:` or `budget:`: call again with only those files.
+     - Without the tool, HTML mockups stay text, as above.
+     Rendered images count as images of the concept for everything below; note per image "rendered from
+     `<file>.html`" and its commit.
+   - Note the **full commit hash** (`git rev-parse HEAD`) and, from the URL of this issue, host, owner and repository:
+     the image links are built from them (Phase 6).
+   If the concept has no images, skip everything about mockups and screenshots in the later phases.
 
 ## Phase 2: State of the repository
 
@@ -115,6 +149,9 @@ Rules and sizes are in [breakdown.md](breakdown.md). The result:
 2. The issues per epic: mergeable on their own, size S or M. Split a requirement of size L.
 3. A **coverage list**: every section of the concept is assigned to an issue, to "present" or to "Not created"
    (non-goal, open question, decision for a human). A requirement without a place is an error in the plan.
+4. The **images**: every embeddable image from Phase 1 is assigned to the issues that implement what it shows, and to
+   its epic if it gives an overview of several of them. An image without a place is an error in the plan, like a
+   requirement; an image that stays unassigned goes into the report with a reason (non-goal, only illustration).
 
 The concept is the scope. You do not invent features on top of it; gaps in the concept become **questions** in the
 report.
@@ -127,7 +164,7 @@ report.
 2. **Labels** per issue ([breakdown.md](breakdown.md#labels)): `concept`, the category (`feature`, `design`, `quality`
    or `maintenance`), with `issue-efforts=auto` exactly one `Effort: …`, with `issue-models` other than `off` exactly
    one `Model: …`. Epics carry
-   `epic` and `concept`, nothing else.
+   `epic` and `concept`, nothing else. The same names go into the issue's `Labels:` line (Phase 6).
 3. Decide the **milestone** once per run (the `milestone` argument, see above) and keep it for every call. With a
    name, `list_milestones(state: all)` tells whether it exists (`existing`) or will be created (`new`).
 4. Give every epic and issue a stable key and a unique title that starts with that key in parentheses:
@@ -142,33 +179,55 @@ report.
 ## Phase 5: Record the plan
 
 Post exactly one comment `## Concept Plan` **before creating anything** ([templates.md](templates.md#plan)): concept
-path and state, the milestone, epics with their issues (key, title, category, size, labels, dependencies) and the coverage list. It is
-the basis for a continuation if this run aborts.
+path and state, the milestone, epics with their issues (key, title, category, size, labels, dependencies), the coverage list and,
+if the concept has images, the commit hash for the image links and the assignment of every image. It is the basis for a
+continuation if this run aborts: a continuation takes the commit hash and the assignment from the plan, so the links of
+all issues stay the same.
 
 ## Phase 6: Create
 
 Only with `create_sub_issue`, never with git, `gh` or the API. Templates for the texts: [templates.md](templates.md).
 
 1. Go through the issues in the order from Phase 4. Create an issue's epic as soon as its first issue is due:
-   `create_sub_issue(title, body, labels: ["epic", "concept"])`, without `parent`.
+   `create_sub_issue(title, body, labels: ["epic", "concept"])`, without `parent`. The body ends with the line
+   ``Labels: `epic`, `concept` `` ([templates.md](templates.md#epic)).
 2. The issue: `create_sub_issue(title, body, labels, parent: <number of the epic>, blocked_by: [<numbers of the blockers>])`.
-   The line `Blocked by #N` (literally, in English) additionally goes into the text, directly below the goal.
+   The line `Blocked by #N` (literally, in English) additionally goes into the text, directly below the goal. The
+   body ends with the `Labels:` line, which names exactly the labels of the `labels` argument
+   ([templates.md](templates.md#sub-issue)).
    With a milestone, pass `milestone: "<title>"` on **every** call, epics and issues alike (the tool creates the
    milestone on the first call and reuses it). If a call fails with `invalid_argument` because the milestone is closed,
    switch the milestone off for the rest of the run, repeat the call without it and note it in the report.
-3. Remember the `number` of every result: you need it as `parent` and for `blocked_by`. Watch for `unknown_labels`
-   (label missing in the repository, the issue was created without it), `unknown_blockers`, `warnings` (also an issue that kept a different milestone) and `remaining`. The `milestone` of the
+3. **Show the images.** Every epic and issue that has images in the plan gets the section "Mockups and screenshots"
+   with them embedded as images ([templates.md](templates.md)), in the same call, in its body. A link in the text or a
+   bare path is not enough: whoever opens the issue sees the picture. Build every link exactly as
+   `https://<host>/<owner>/<repo>/blob/<full commit hash>/<url-encoded path>?raw=true`, with a meaningful alt text; no
+   relative path (it does not resolve in an issue), no branch name (it moves), no `raw.githubusercontent.com` (it
+   fails in private repositories). An image that two issues need is embedded in both: every issue must stand on its own.
+   A rendered image takes the `commit` from `publish_mockup_images` as its hash and the PNG `path`, and the line below
+   it says "rendered from `<file>.html`" (in a German concept „gerendert aus `<datei>.html`“), so the developer opens
+   the HTML file.
+4. Remember the `number` of every result: you need it as `parent` and for `blocked_by`. Watch for `unknown_labels`
+   (label missing in the repository, the issue was created without it; the name stays in the `Labels:` line, and Symphony
+   adds the label to the issue once it exists in the repository), `unknown_blockers`, `warnings` (also an issue that kept a different milestone) and `remaining`. The `milestone` of the
    result says whether it was created.
-4. Stop at the first `limit_reached`: all further issues go into the report under "Not created". The limit counts
+5. Stop at the first `limit_reached`: all further issues go into the report under "Not created". The limit counts
    epics too; that is why you create an epic only when it gets its first issue.
-5. An error (`github_error`, `invalid_argument`) affects only this issue: read the message, correct the call once,
+6. An error (`github_error`, `invalid_argument`) affects only this issue: read the message, correct the call once,
    otherwise the issue belongs in the report.
 
 ## Phase 7: Report
 
 Post exactly one comment `## Concept Report` ([templates.md](templates.md#report)): the tree with numbers, per issue
 the milestone with its link, the labels with the reason, "Not created", open questions and notes (`limit_reached`, `unknown_labels`,
-`unknown_blockers`, `warnings`, closed or conflicting milestones, "no SemVer tag or milestone"). If a label such as `epic`, `concept`, `Model: …` or `Effort: …` is missing in the
+`unknown_blockers`, `warnings`, closed or conflicting milestones, "no SemVer tag or milestone"). If the concept has images: per issue the images it shows; unassigned images with a
+reason; mockups that could not be embedded (format, missing file, other site) with the request to put a PNG next to
+them; and, in an addendum, new images for issues that already exist: you cannot change those issues, so a human adds
+the image there. Rendered images are marked "rendered from `<file>.html`" (German: „gerendert aus `<datei>.html`“), an
+HTML mockup that could not be rendered is listed as `not rendered: <reason from the tool>`. If you rendered images, call
+`publish_mockup_images(merge: true)` before the report: it merges the pull request of the images once its checks pass,
+or leaves it open with a `note` (auto-merge off, default branch, opt-out label, checks pending or failed). The report
+names that pull request and its state. If a label such as `epic`, `concept`, `Model: …` or `Effort: …` is missing in the
 repository, say so, noting that `npm run repo-init` → *Standard labels* creates it.
 
 Then `set_status("In review")` and end the turn. The concept issue is now the root epic. Whoever wants to extend the

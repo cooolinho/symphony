@@ -7,6 +7,8 @@ import {
   applyRepositoryOrderUpdate,
   configuredRepositoryOrder,
   effectiveRepositoryOrder,
+  NO_REPOSITORY_OVERRIDES,
+  openIssueCounts,
   repositoryOrderJson,
   repositoryOrderOf,
   sameRepositoryOrder,
@@ -18,6 +20,8 @@ import { tempDir } from './helpers.ts';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const configured = ['owner/a', 'owner/b', 'owner/c'];
+/** Repository overrides with only an order (the state of #675). */
+const order = (list: string[] | null) => ({ ...NO_REPOSITORY_OVERRIDES, order: list });
 
 describe('effectiveRepositoryOrder (#675)', () => {
   it('is the .env order without an override', () => {
@@ -73,15 +77,23 @@ describe('repository order helpers (#675)', () => {
   });
 
   it('repositoryOrderJson gives source and rank from 1', () => {
-    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], null), {
+    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], order(null)), {
       source: 'env',
-      repositories: [{ name: 'owner/a', rank: 1 }, { name: 'owner/b', rank: 2 }],
+      customized: false,
+      repositories: [
+        { name: 'owner/a', rank: 1, paused: false, source: 'env' },
+        { name: 'owner/b', rank: 2, paused: false, source: 'env' },
+      ],
     });
-    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], ['owner/b', 'owner/a']), {
+    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], order(['owner/b', 'owner/a'])), {
       source: 'dashboard',
-      repositories: [{ name: 'owner/b', rank: 1 }, { name: 'owner/a', rank: 2 }],
+      customized: true,
+      repositories: [
+        { name: 'owner/b', rank: 1, paused: false, source: 'env' },
+        { name: 'owner/a', rank: 2, paused: false, source: 'env' },
+      ],
     });
-    assert.deepEqual(repositoryOrderJson([], null), { source: 'env', repositories: [] });
+    assert.deepEqual(repositoryOrderJson([], order(null)), { source: 'env', customized: false, repositories: [] });
   });
 
   it('sameRepositoryOrder ignores case, not the order', () => {
@@ -110,30 +122,56 @@ describe('RuntimeStateStore repository order (#675)', () => {
     const dir = tempDir();
     const s = store(dir, 'owner_a+owner_b.json');
     const base = s.load(new Date());
-    assert.equal(base.repositoryOrder, null);
-    s.save({ ...base, repositoryOrder: ['owner/b', 'owner/a'] });
+    assert.equal(base.repositories.order, null);
+    s.save({ ...base, repositories: order(['owner/b', 'owner/a']) });
     const json = JSON.parse(fs.readFileSync(s.file!, 'utf8'));
     assert.equal(json.version, 1);
     assert.deepEqual(json.repository_order, ['owner/b', 'owner/a']);
-    assert.deepEqual(s.load(new Date()).repositoryOrder, ['owner/b', 'owner/a']);
-    s.save({ ...base, repositoryOrder: null });
+    assert.deepEqual(s.load(new Date()).repositories.order, ['owner/b', 'owner/a']);
+    s.save({ ...base, repositories: order(null) });
     assert.equal('repository_order' in JSON.parse(fs.readFileSync(s.file!, 'utf8')), false);
   });
 
-  it('previousRepositoryOrder: null with an own file or without overlap, else the file with most shared repositories', () => {
+  it('previousRepositoryOverrides: null with an own file or without overlap, else the file with most shared repositories', () => {
     const dir = tempDir();
     write(dir, 'owner_a+owner_b.json', { version: 1, model_holds: [], repository_order: ['owner/b', 'owner/a'] }, new Date('2026-01-01'));
     write(dir, 'owner_a+owner_x.json', { version: 1, model_holds: [], repository_order: ['owner/x', 'owner/a'] }, new Date('2026-06-01'));
     write(dir, 'owner_y+owner_z.json', { version: 1, model_holds: [], repository_order: ['owner/z', 'owner/y'] });
     write(dir, 'broken.json', { version: 2, repository_order: ['owner/c', 'owner/b', 'owner/a'] });
     const fresh = store(dir, 'owner_a+owner_b+owner_c.json');
-    assert.deepEqual(fresh.previousRepositoryOrder(['owner/a', 'owner/b', 'owner/c']), ['owner/b', 'owner/a']);
+    assert.deepEqual(fresh.previousRepositoryOverrides(['owner/a', 'owner/b', 'owner/c'])?.order, ['owner/b', 'owner/a']);
     // Ties: the newest file wins.
-    assert.deepEqual(store(dir, 'owner_a.json').previousRepositoryOrder(['owner/a']), ['owner/x', 'owner/a']);
-    assert.equal(store(dir, 'owner_q+owner_r.json').previousRepositoryOrder(['owner/q', 'owner/r']), null);
+    assert.deepEqual(store(dir, 'owner_a.json').previousRepositoryOverrides(['owner/a'])?.order, ['owner/x', 'owner/a']);
+    assert.equal(store(dir, 'owner_q+owner_r.json').previousRepositoryOverrides(['owner/q', 'owner/r']), null);
     write(dir, 'owner_a+owner_b+owner_c.json', { version: 1, model_holds: [] });
-    assert.equal(fresh.previousRepositoryOrder(['owner/a', 'owner/b', 'owner/c']), null, 'an own file wins');
-    assert.equal(new RuntimeStateStore(null, Logger.silent()).previousRepositoryOrder(['owner/a']), null);
+    assert.equal(fresh.previousRepositoryOverrides(['owner/a', 'owner/b', 'owner/c']), null, 'an own file wins');
+    assert.equal(new RuntimeStateStore(null, Logger.silent()).previousRepositoryOverrides(['owner/a']), null);
+  });
+});
+
+describe('open issues per repository (#681)', () => {
+  const row = (issue_id: string, issue_identifier: string) => ({ issue_id, issue_identifier });
+  it('openIssueCounts counts a duplicate issue_id once, folds case and skips identifiers without #', () => {
+    const counts = openIssueCounts([row('1', 'Owner/A#1'), row('1', 'Owner/A#1'), row('2', 'owner/a#2'), row('3', 'owner/b#3'), row('4', 'no-hash')]);
+    assert.deepEqual([...counts], [['owner/a', 2], ['owner/b', 1]]);
+  });
+
+  it('repositoryOrderJson adds open_issues only with a count map (0 when missing)', () => {
+    assert.deepEqual(repositoryOrderJson(['Owner/A', 'owner/b'], order(null)).repositories, [
+      { name: 'Owner/A', rank: 1, paused: false, source: 'env' },
+      { name: 'owner/b', rank: 2, paused: false, source: 'env' },
+    ]);
+    const counts = new Map([['owner/a', 3]]);
+    assert.deepEqual(repositoryOrderJson(['Owner/A', 'owner/b'], order(null), counts).repositories, [
+      { name: 'Owner/A', rank: 1, paused: false, source: 'env', open_issues: 3 },
+      { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0 },
+    ]);
+  });
+
+  it('documents the dialog and open_issues', () => {
+    const usage = fs.readFileSync(path.join(root, 'docs/usage.md'), 'utf8');
+    assert.match(usage, /open_issues/);
+    assert.match(usage, /Repositories · N/);
   });
 });
 

@@ -379,16 +379,75 @@ that is not in the list come last. The order in force comes from the first of:
 1. the order set in the block *Repositories* on the Tasks page (↑, ↓, *Nach oben*) or with
    `PUT /api/v1/settings/repositories` (stored as `repository_order` in the runtime state file under
    `<logDir>/state/`, so it survives a restart),
-2. the order of `GITHUB_REPOSITORY`.
+2. the base order: `GITHUB_REPOSITORY`, then the repositories added on the dashboard.
 
-**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the override. A `PUT` must list every
-configured repository exactly once (case ignored); an unknown, a duplicate or a missing one is refused with `400`. A
+**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) returns to `GITHUB_REPOSITORY`: the order set on
+the dashboard goes, and so do the added, removed and paused repositories (see
+[Managing repositories at runtime](#managing-repositories-at-runtime)). A `PUT` must list every repository of the effective list exactly once (case ignored); an unknown,
+a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
-`dashboard` or `reset`, `old` and `new` order) and an info log line. When `GITHUB_REPOSITORY` changes, the state file
-gets a new name; on the first start the order is taken over from the previous file (the one that names the most of
-the configured repositories): a new repository comes last, a removed one drops out. With one repository there is no
-rank and the block is hidden.
+`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset writes it only when a dashboard
+order was set. With one repository there is no rank and the block shows no arrows.
+
+#### Effective repository list
+
+The repositories an instance serves are the `GITHUB_REPOSITORY` list plus the changes stored in the runtime state
+file (`<logDir>/state/<repositories>.json`, the same file as the order). The orchestrator reads the file at start and
+the [watchdog](#watchdog) on every pass. The API changes every field at runtime (see
+[Managing repositories at runtime](#managing-repositories-at-runtime)); `.env` is never written:
+
+| Field | Content |
+|---|---|
+| `repository_order` | The rank order (lowercased), see above. |
+| `repositories_added` | Repositories served in addition to `GITHUB_REPOSITORY` (spelling kept). |
+| `repositories_removed` | `GITHUB_REPOSITORY` entries that are not served (lowercased). |
+| `repositories_paused` | Repositories of the list whose issues start no new session (lowercased). |
+| `repositories_env` | The `GITHUB_REPOSITORY` list (lowercased) when the file was written; only for the take-over below. |
+
+Each field is written only while it holds something; a file without them (also one of an older version) is the
+`GITHUB_REPOSITORY` list unchanged. Invalid entries are skipped. The effective list is the `GITHUB_REPOSITORY` entries
+that are not removed, then the added ones, ranked by `repository_order`; removals that would empty the list are
+ignored. It sets the repository scope of the tracker (issues of a removed repository are invisible, those of an added
+one are fetched), the dispatch order, `health.repositories`, the brain folders created at start, `--dry-run` and the
+[watchdog](#watchdog). An issue of a paused repository stays visible and waits with `repository_hold` (continuations
+and retries too); a running agent is not stopped. With an empty `GITHUB_REPOSITORY` the instance serves every
+repository of the board: the stored fields are ignored, but kept in the file.
+
+When `GITHUB_REPOSITORY` changes, the state file gets a new name; on the first start the whole repository block
+(added, removed, paused, order) is taken over from the previous file, also with one repository: the file whose
+`repositories_env` (older files: `repository_order`) names the most of the configured repositories, on a tie the
+newest. Entries that no longer fit are dropped (a removal of a repository that is not configured, an addition that
+is configured now, a pause outside the list); in the order a new repository comes last. Holds, slots and paused issues
+are not taken over. Several instances in one log directory keep their own files.
+
+#### Managing repositories at runtime
+
+The repository list of a running instance changes without a restart and without touching `.env` (#692). The block
+*Repositories* on the Tasks page uses these routes; see [Repositories on the Tasks page](usage.md#repositories-on-the-tasks-page). All routes
+are [control routes](usage.md#dashboard-and-api) (the same guard as retry: loopback bind, or `server.allow_remote_control` with a
+matching `Origin`), need `Content-Type: application/json` and answer with the list after the action:
+
+| Action | Route | Effect |
+|---|---|---|
+| Add | `POST /api/v1/settings/repositories` with `{ "name": "owner/name" }` | Checks access, board and standard labels first. Without access (not found, forbidden, read only, archived, issues off) nothing is stored (`422 repository_no_access`); missing labels and an empty board are only hints in `check.hints`. Stored with GitHub's spelling, last under a dashboard order; served from the next tick (requested at once); the brain folder `Repos/<repo>/` is created. |
+| Remove | `DELETE /api/v1/settings/repositories/<owner>/<name>` | Leaves the list; the last repository cannot be removed (the instance would serve the whole board). |
+| Pause / resume | `POST …/<owner>/<name>/pause`, `/resume` | A paused repository starts no new session (tick, retry, continuation, *Start now*); its issues wait with `repository_hold`, running agents keep running. A change on the board does not lift the pause: it belongs to the repository. Resume requests a tick at once. |
+| Check | `POST …/<owner>/<name>/check` | The setup check for any valid name, also one not in the list; changes nothing but the stored check. |
+| Labels | `POST …/<owner>/<name>/labels` | Creates the standard labels the repository lacks (existing ones stay untouched) and checks again; only for repositories of the list. |
+| Reset | `DELETE /api/v1/settings/repositories` | Back to `GITHUB_REPOSITORY`: list, pauses and order. |
+
+**Running agents of a repository that leaves the list** (removed, or added on the dashboard and dropped by a reset)
+run to their end: the repository drains. It stays in the tracker scope, so the agent is not stopped as "no longer
+visible", but none of its issues is served: they leave the board view, a due retry or continuation releases its claim
+instead of starting, *Start now* answers `not_eligible` ("repository <name> was removed from this instance"), and its
+waiting retries and paused issues are released at once. The drain ends at the start of the first tick without a
+running agent or a claim of the repository; adding it again ends it at once. Workspaces and repository logs stay.
+
+The last check of each listed repository is kept in memory (not in the state file) and shown as `check` on every row
+of `repository_order` (`null` before a check). Every change writes a line to the [repository log](#repository-logs)
+of the repository (`repository_added`, `repository_removed`, `repository_paused`, `repository_resumed`; a reset one
+per difference) and an info log line such as `repository owner/b removed on the dashboard`.
 
 ### `claude`
 
@@ -396,7 +455,7 @@ rank and the block is hidden.
 |---|---|---|
 | `model` | Claude Code default | Default model: alias (`fable`, `opus`, `sonnet`, `haiku`) or full model id. A role's `claude.model` and a `Model: <model>` issue label override it, see [Model per issue](#model-per-issue). |
 | `fallback_model` | none | Used when the primary model is overloaded. Left out for a session whose model is the same (the Agent SDK refuses that combination). |
-| `effort` | Claude Code default | `low`, `medium`, `high`, `xhigh`, `max`. The shipped `WORKFLOW.md` reads it from `CLAUDE_EFFORT`. A role's `claude.effort` and an `Effort: <level>` issue label override it, see [Effort per issue](#effort-per-issue). |
+| `effort` | `medium` | `low`, `medium`, `high`, `xhigh`, `max`. The shipped `WORKFLOW.md` reads it from `CLAUDE_EFFORT`, else `medium` (`${CLAUDE_EFFORT:-medium}`). A role's `claude.effort` and an `Effort: <level>` issue label override it, see [Effort per issue](#effort-per-issue). |
 | `permission_mode` | `auto` | `auto` (a classifier approves or blocks each action), `default`, `acceptEdits`, `dontAsk`, `plan`, `bypassPermissions`. See [agent-claude.md](agent-claude.md). |
 | `on_permission_request` | `deny` | Answer when Claude Code asks for approval: `deny` or `approve`. |
 | `allowed_tools` / `disallowed_tools` | `[]` | Claude Code permission rules, e.g. `"Bash(git push:*)"`. Tracker tools are always allowed; `AskUserQuestion` is always disallowed. |
@@ -406,7 +465,7 @@ rank and the block is hidden.
 | `sandbox` | none | Passed to Claude Code's sandbox settings (`enabled`, `network`, `filesystem`, …). |
 | `append_system_prompt` | none | Extra text appended to Claude Code's system prompt. |
 | `max_budget_usd` | none | Cost cap per agent session; the turn fails when it is exceeded. |
-| `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
+| `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 and 5-6 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
 | `persist_session` | `true` | Keep transcripts in `~/.claude/projects` so a session can be inspected with `claude --resume <id>`. |
 | `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a full test run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
 | `executable` | bundled CLI | Path to another Claude Code executable. |
@@ -465,8 +524,8 @@ resolved once and kept for the whole run (an issue no role serves runs as `defau
 - **Checks:** `run_checks: false` skips the [`checks.on_enter`](#transition-guard) scripts for the role's status changes.
 - **Tools:** a role with `max_sub_issues` gets the tracker tool that creates sub-issues; other roles do not see it.
   `sub_issue_status` picks the column those sub-issues land in.
-  A role with `publishes_releases` gets `publish_release`, one with `publishes_staging` gets `publish_staging`; other
-  roles do not see them.
+  A role with `publishes_releases` gets `publish_release`, one with `publishes_staging` gets `publish_staging`, one with
+  `publishes_mockups` gets `publish_mockup_images`; other roles do not see them.
 - **Waves:** `wait_for_sub_issues: true` holds the role's issues back while any of their sub-issues is open (see
   [Waves](#waves-wait_for_sub_issues)).
 - **Subagents:** `agents` lists the plugin subagents the role may start; the others are denied for its sessions (see
@@ -522,6 +581,7 @@ roles:
 | `wait_for_sub_issues` | `false` | `true` dispatches the role's issues only while none of their sub-issues is open. See [Waves](#waves-wait_for_sub_issues). |
 | `publishes_releases` | `false` | `true` gives the role the GitHub tool `publish_release` ([github-project.md](adapters/github-project.md#releases)), which merges into the default branch and tags a release. Only with [`tracker.provider.release.enabled`](adapters/github-project.md#releases); needs `commands` and `read_only: false`. The shipped `releaser` (`/release`) sets it. |
 | `publishes_staging` | `false` | `true` gives the role the GitHub tool `publish_staging` ([github-project.md](adapters/github-project.md#staging)), which merges a snapshot of the base branch into the staging branch. Only with [`tracker.provider.staging.enabled`](adapters/github-project.md#staging); needs `commands`, and may be `read_only: true`. The shipped `stager` (`/staging`) sets it. |
+| `publishes_mockups` | `false` | `true` gives the role the GitHub tool `publish_mockup_images` ([github-project.md](adapters/github-project.md#mockup-images)), which renders HTML mockups to PNG images and commits them through a pull request of their own. Only with [`tracker.provider.mockups.enabled`](adapters/github-project.md#mockup-images); needs `commands`, and may be `read_only: true` (the agent writes nothing, Symphony commits through the API). The shipped `analyst` (`/concept`) sets it. |
 | `brain_approved_writes` | `true` | Boolean, only with `brain: write`. `false` makes `brain_write` and `brain_append` reject an approved note and any `status: approved` (reason `approved_readonly` / `approved_status`); `true` adds no gate (approved notes stay read-only for agents by the general rule). The shipped `brain-gardener` sets `false`. See [brain.md](brain.md#gardener). |
 | `brain` | `off` | String, one of `off`, `read`, `write`. Brain tools of the role's sessions: `off` none, `read` only `brain_search`, `brain_read`, `brain_list`, `brain_vitals`, `write` also `brain_write` and `brain_append`. Only has an effect with [`brain.enabled`](#brain); without it no role gets brain tools. Roles are never given the vault as a directory. The shipped `WORKFLOW.md` sets `write` for `issue-analyst`, `architect`, `reviewer` and `brain-gardener`, `read` for `developer`, `test-engineer` and `security-auditor`; `docs` and the command roles stay `off`. An existing `WORKFLOW.md` without the field gives no role brain tools anymore. Roles with `read` or `write` get the prompt section `roles/brain.md`. See [brain.md](brain.md#role-switch). |
 | `agents` | all (the shipped roles list theirs explicitly) | Plugin subagents (`agents/<name>.md` in [`claude.plugins`](#claude), names without the plugin prefix, e.g. `[laravel-code-reviewer]`) the role may start; `[]` allows none. See [Subagents per role](#subagents-per-role). |
@@ -1188,8 +1248,8 @@ logs `Claude Code is not using the requested permission mode` with the model.
 ### Effort per issue
 
 An issue label `Effort: <level>` picks the effort for that issue's sessions; issues without one use the effort of their
-[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT` in the shipped `WORKFLOW.md`; empty
-= Claude Code default). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
+[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT`, else `medium` in the shipped `WORKFLOW.md`,
+`${CLAUDE_EFFORT:-medium}`). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
 skips the label (the dry run shows `effort label on issue ignored by role policy`, the `run_dispatched` trace event
 `effort_label_ignored`). The prefix is matched
 case-insensitively and the space after the colon is optional. The value is lowercased and must be one of `low`,
@@ -1340,7 +1400,7 @@ one poll at a time. For example, with an analyst in `Ready` and `pipeline.analys
 |---|---|---|
 | `port` | none | Starts the dashboard and JSON API. `0` picks a free port. `--port` overrides it. Restart to change it. |
 | `host` | `127.0.0.1` | Bind address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_HOST`. On a loopback address (`127.0.0.1`, `::1`, `localhost`), requests with another `Host` header are rejected. Any other address (e.g. `0.0.0.0` in a container) logs a warning at startup: Symphony has no login of its own, so put a reverse proxy with authentication (BasicAuth, forward auth) in front. Restart to change it. |
-| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`; the repository order with `PUT` / `DELETE /api/v1/settings/repositories`) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
+| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`; the repository list and order with `POST` / `PUT` / `DELETE /api/v1/settings/repositories` and the routes below it, see [Managing repositories at runtime](#managing-repositories-at-runtime)) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
 | `public_url` | none | The dashboard's address as people reach it (`https://symphony.example.com`); the shipped `WORKFLOW.md` reads it from `SYMPHONY_PUBLIC_URL`. Links in [commit statuses](#named-checks) point to its agent page. |
 
 ### `system`
@@ -1629,7 +1689,9 @@ workflow directory, else `$XDG_STATE_HOME/symphony` or `~/.local/state/symphony`
 | `run_started` | `repo`, `issue`, `run`, `title`, `state`, `attempt`, `model` (requested: from a `Model: …` label, else the role's model, else `claude.model`), `effort` (requested: from an `Effort: …` label, else the role's effort, else `claude.effort`; `default` when none), `role` (`default` without roles), `laravel` and `boost` (only for workspaces with [`laravel`](#laravel) apps: `<app dir>:<laravel/framework version from composer.lock, or unknown>` and the Boost status `ready`, `failed`, `skipped` or `absent`, e.g. `laravel=laravel/:v13.1.0 boost=ready`; several apps give comma-separated entries, each status prefixed by its directory) |
 | `run_finished` | `repo`, `issue`, `run`, `session` (Claude session id), `title`, `outcome` (`handed_off`, `continuing`, `failed`, `session_limit` (the run ended with a session limit; see `agent-claude.md`), `stopped`, `stalled`, `shutdown`), `role` (the [role](#roles) that served the run; `default` without roles; logs from before it was written have none and count as `unknown` in the analytics) and `next_role` (only when the run handed off to another role), `state`, `reason`, `attempt`, `turns`, `model` (most tokens), `models`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`, `cost_usd`, `claude_estimate_usd`, `agent_seconds`, `context_peak_percent` (highest context fill of the session in percent; `null` without a known window; older lines have none) and `context_compacts` (automatic compactions), `auto_compact_window` (the auto-compact window in effect for the run: tokens or `auto`; older lines have none), `head_sha` and `branch` (final commit of a git workspace; omitted otherwise), `mcp_tool_calls` (`<server>:<n>,…` per MCP server; omitted when no MCP tool was used), `tool_calls` (`<tool>:<n>,…` per tool, built-in and `mcp__<server>__<tool>`; omitted without tool calls), `subagent_tool_calls` (same format; the part of `tool_calls` made inside subagents, i.e. from messages with `agent_id` or `parent_tool_use_id`, including `SubagentHandback`; `tool_calls` stays the total and the main-thread calls are the difference; omitted when none ran in a subagent; older lines have none), `skill_calls` (`<skill>:<n>,…` per skill the Skill tool loaded; the count follows the last colon, so `symphony:handoff:1` is the skill `symphony:handoff`), `agent_calls` (`<subagent>:<n>,…` per subagent the Agent tool started, by `subagent_type`, `general-purpose` when unset; omitted without such calls), `integrations` (`<id>:<status>,…` of the workspace integrations, e.g. `laravel-boost:ready`; status `ready`, `unavailable`, `absent` or `off`), `integration_tools` and `integration_skills` (calls attributed to an integration: `<id>/<tool or skill>:<n>,…`, e.g. `laravel-boost/search-docs:3`), `started_at`, `mcp_unavailable` (comma-separated MCP servers Symphony added that did not connect; only when there are any), running totals `repo_runs`, `repo_tokens`, `repo_cost_usd`, `repo_agent_seconds` Optional `subagents`: the run's subagents as one JSON array (quoted), oldest first, at most the last 10; omitted when the run started none. Per element: `type` (`subagent_type`), `description`, `status` (`ok` or `error`; a subagent still running when the run ended is logged as `error`), `reason` (only when set), `started_at`, `ended_at`, `duration_ms`, `context_tokens` (context of its latest request), `tokens` (billed: input + output + cache read + cache write), `tool_uses` and `models` (array); unknown figures are omitted. Optional `subagent_stats=<name>:<n>,…`: the numeric entries of `subagent_stats` in the result of Claude Code, which is **undocumented** (seen in 2.1.288) and may change; an extra signal, never the only source. Older lines have neither field. |
 | `model_usage` | `repo`, `issue`, `run`, `model`, `price` (matched entry), token counts, `cost_usd` |
-| `stage_result` | `repo`, `issue`, `run`, `role`, `kind` (result kind, e.g. `review`), `verdict`, `round` (review and test loops; omitted otherwise), `target` (column the result handed the issue to), `profile` (workflow profile; omitted without one), `complexity` (`S` … `XL` from the issue's `Complexity:` label; omitted without one), `findings` (number of findings of a review or security result; omitted when 0), `findings_confirmed` and `findings_refuted` (verified findings and refuted candidates, see [Verified findings at L/XL](results.md#verified-findings-at-lxl); omitted without verification data), `panel_candidates` (candidates with panel votes of a security result), `panel_confirmed` and `panel_refuted` (votes per lens, `reachability:<n>,impact:<n>,defenses:<n>`) and `panel_single_refuted` (candidates refuted by exactly one lens); the four are written together for security results with panel votes, see [Security panel at L/XL](results.md#security-panel-at-lxl), and omitted without votes. `categories` (blocker and major findings per finding category, `<category>:<n>,...`; omitted without categories, see [brain.md](brain.md#review-lessons)). Written when `report_result` has posted the result comment; the analytics group these lines by profile and role |
+| `stage_result` | `repo`, `issue`, `run`, `role`, `kind` (result kind, e.g. `review`), `verdict`, `round` (review and test loops; omitted otherwise), `target` (column the result handed the issue to), `profile` (workflow profile; omitted without one), `complexity` (`S` … `XL` from the issue's `Complexity:` label; omitted without one), `type` (issue type from its `Type:` label, e.g. `feature`; omitted without one, older lines have none; used by the [duration forecast](usage.md#duration-forecast-dauer-prognose)), `findings` (number of findings of a review or security result; omitted when 0), `findings_confirmed` and `findings_refuted` (verified findings and refuted candidates, see [Verified findings at L/XL](results.md#verified-findings-at-lxl); omitted without verification data), `panel_candidates` (candidates with panel votes of a security result), `panel_confirmed` and `panel_refuted` (votes per lens, `reachability:<n>,impact:<n>,defenses:<n>`) and `panel_single_refuted` (candidates refuted by exactly one lens); the four are written together for security results with panel votes, see [Security panel at L/XL](results.md#security-panel-at-lxl), and omitted without votes. `categories` (blocker and major findings per finding category, `<category>:<n>,...`; omitted without categories, see [brain.md](brain.md#review-lessons)). Written when `report_result` has posted the result comment; the analytics group these lines by profile and role |
+| `missing_result` | `repo`, `issue`, `title`, `role`, `from` (column), `to` (column the issue was moved to because the role ended without a result, `on_missing_result`). Read by the [duration forecast](usage.md#duration-forecast-dauer-prognose) as a wait for a human |
+| `auto_merge` | `repo`, `issue`, `title`, `merged` (`true`/`false`), `status` (column after the merge attempt), `reason`. Written when entering a column ran `auto_merge` without waiting for checks (a wait for checks ends with `merge_retried`); the duration forecast takes a merge into a non-active column as the handoff |
 | `session_limit_wait` | `repo`, `issue`, `title`, `state`, `window`, `resets_at`, `retry_at` (reset + 60 s), `hits`, `max_retries`, `source` (`event` or `message`); written when the session-limit retries are used up and the worker waits for the reset |
 | `issue_paused` | `repo`, `issue`, `title`, `state`, `source` (`continuations` with `continuations` and `max_continuations`, `operator` with `previous`, or `budget` with `cost_usd` and `max_issue_cost_usd`) |
 | `issue_resumed` | `repo`, `issue`, `title`, `source` (the source of the lifted pause); written when an operator resumes a paused issue (`POST /api/v1/<identifier>/resume`) |
@@ -1637,6 +1699,7 @@ workflow directory, else `$XDG_STATE_HOME/symphony` or `~/.local/state/symphony`
 | `worker_restarted` | `repo`, `issue`, `title`, `previous` (`retrying` or `paused`); written when an operator restarts a waiting or paused worker through the dashboard or `POST /api/v1/<identifier>/retry` |
 | `workspace_removed` | `repo`, `issue`, `state` |
 | `repository_order_changed` | `repo`, `source` (`dashboard` or `reset`), `old` and `new` (the order as `owner/a, owner/b`); written to every configured repository when the [repository order](#repository-order-set-on-the-dashboard) changes |
+| `repository_added`, `repository_removed`, `repository_paused`, `repository_resumed` | `repo`, `source` (`dashboard` or `reset`), `repositories` (the effective list after the change as `owner/a, owner/b`); written to the repository the [runtime change](#managing-repositories-at-runtime) is about |
 | `checks_finished` | `repo`, `issue`, `run`, `role`, `target`, `sha` (workspace commit; omitted outside git), `ok`, `result` (`passed`, `skipped`, `check_failed`, `check_timeout`, `check_error`), `exit_code` (`null` when the script did not exit normally), `timed_out` (only when `true`), `duration_ms`, `steps` (JSON list of `{name, duration_s, result}` from the `steps:` block of `checks/laravel.sh`; omitted without one), `load` (JSON object `{1m, 5m, 15m, cpus}` (each a number or `null` when unknown) from the `host load at end` line; omitted without one) |
 | `transition_denied` | `repo`, `issue`, `run`, `role`, `target`, `reason` (the message the agent received) |
 

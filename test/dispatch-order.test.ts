@@ -24,6 +24,7 @@ function input(overrides: Partial<PlanInput>, agent: Record<string, unknown>): P
     gate: null,
     waitingForSubIssues: () => [],
     repositoryOrder: [],
+    pausedRepositories: new Set(),
     ...overrides,
   };
 }

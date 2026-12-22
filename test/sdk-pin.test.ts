@@ -43,8 +43,8 @@ describe('Agent SDK pin (E4-5)', () => {
     assert.ok(!/[\^~<>=*xX|\s]/.test(pin));
   });
 
-  it('is at least 0.3.335', () => {
-    assert.ok(Number(pin.split('.')[2]) >= 335, `pin ${pin} must be at least 0.3.335`);
+  it('is at least 0.3.354', () => {
+    assert.ok(Number(pin.split('.')[2]) >= 354, `pin ${pin} must be at least 0.3.354`);
   });
 
   it('is the same in the lockfile root entry and the locked package', () => {
@@ -100,9 +100,9 @@ describe('installed Agent SDK (E4-5)', () => {
     assert.equal(installedPkg?.version, pin);
   });
 
-  it('bundles a Claude Code 2.1.x at least 2.1.335 whose patch level follows the SDK', { skip: installedPkg === null }, () => {
+  it('bundles a Claude Code 2.1.x at least 2.1.354 whose patch level follows the SDK', { skip: installedPkg === null }, () => {
     assert.match(installedPkg?.claudeCodeVersion ?? '', /^2\.1\.\d+$/);
-    assert.ok(Number((installedPkg?.claudeCodeVersion ?? '').split('.')[2]) >= 335);
+    assert.ok(Number((installedPkg?.claudeCodeVersion ?? '').split('.')[2]) >= 354);
   });
 
   const binary = path.join(path.dirname(installed), `claude-agent-sdk-${process.platform}-${process.arch}`, 'claude');
