@@ -124,35 +124,51 @@ export async function publishMockupImages(deps: MockupDeps, request: MockupReque
     const repositoryId = str(repository.id);
     const baseHead = str(obj(obj(repository.base)?.target)?.oid);
     if (repositoryId === null || baseHead === null) throw new Error(`the repository has no branch \`${base}\``);
-    const pulls = nodes(repository.pullRequests);
-    const commits = mockupCommits(obj(obj(repository.images)?.target), pulls);
+    const pulls = ownPullRequests(repository, base);
+    const images = obj(repository.images);
+    const imagesId = str(images?.id);
+    let head = str(obj(images?.target)?.oid);
+    const commits = mockupCommits(obj(images?.target), pulls);
     const open = pulls.find((pr) => pr.state === 'OPEN') ?? null;
 
     // Unchanged sources: the newest commit of the image already holds them.
     const toCommit: typeof pending = [];
+    const unchanged = new Map<MockupFile, MockupCommit>();
     for (const entry of pending) {
       const latest = commits.find((commit) => commit.path === entry.file.path);
       if (latest !== undefined && latest.source === entry.file.source) {
         Object.assign(entry.result, { status: 'unchanged', commit: latest.oid });
-        done.add(entry.result);
-        if (latest.pullRequest !== null) pullRequest ??= describePullRequest(latest.pullRequest);
+        unchanged.set(entry.result, latest);
       } else {
         toCommit.push(entry);
       }
     }
-    // Unchanged images whose commits are only on the branch: an earlier call could not open the pull request.
-    const unopened = pending.some(({ file, result }) => result.status === 'unchanged' && commits.find((commit) => commit.path === file.path)?.pullRequest === null);
-    if (toCommit.length === 0 && (open !== null || !unopened)) return finish();
+    // The branch starts again from the base branch: it is gone, or it still holds a merged or closed pull request.
+    const fresh = toCommit.length > 0 && (imagesId === null || head === null || (open === null && pulls[0] !== undefined && head === str(pulls[0].headRefOid)));
+    if (fresh) {
+      // An unchanged image of a pull request closed without merge would miss the new one: commit it again.
+      for (const entry of pending) {
+        if (unchanged.get(entry.result)?.pullRequest?.state === 'CLOSED') {
+          unchanged.delete(entry.result);
+          Object.assign(entry.result, { status: 'rendered', commit: null });
+          toCommit.push(entry);
+        }
+      }
+    }
+    for (const [result, latest] of unchanged) {
+      done.add(result);
+      if (latest.pullRequest !== null) pullRequest ??= describePullRequest(latest.pullRequest);
+    }
+    // Unchanged images whose commits are only on the branch, in no pull request: an earlier call could not open it.
+    const unopened = open === null && [...unchanged.values()].some((commit) => commit.pullRequest === null);
+    if (toCommit.length === 0 && !unopened) return finish();
 
-    const images = obj(repository.images);
-    const imagesId = str(images?.id);
-    let head = str(obj(images?.target)?.oid);
     if (toCommit.length === 0) {
       // Nothing to commit; only the pull request below is missing.
     } else if (imagesId === null || head === null) {
       await write(CREATE_REF_MUTATION, { repositoryId, name: `refs/heads/${branch}`, oid: baseHead }, `create \`${branch}\``);
       head = baseHead;
-    } else if (open === null && pulls[0] !== undefined && head === str(pulls[0].headRefOid)) {
+    } else if (fresh) {
       // The branch of a merged or closed pull request: start the next one from the base branch.
       await write(UPDATE_REF_MUTATION, { refId: imagesId, oid: baseHead, force: true }, `move \`${branch}\``);
       head = baseHead;
@@ -231,7 +247,7 @@ export async function mergeMockupPullRequest(deps: MockupDeps, request: MergeMoc
   try {
     base ??= await defaultBranch(deps.client, request.repository, branch);
     const repository = await readRepository(deps.client, request.repository, base, branch);
-    const pulls = nodes(repository.pullRequests);
+    const pulls = ownPullRequests(repository, base);
     const open = pulls.find((pr) => pr.state === 'OPEN');
     const result = (pullRequest: MockupPullRequest | null, warnings: string[] = []): MockupResult => ({
       files: [],
@@ -246,6 +262,10 @@ export async function mergeMockupPullRequest(deps: MockupDeps, request: MergeMoc
     const number = open.number as number;
     const url = str(open.url);
     const stays = (note: string): MockupResult => result({ number, url, state: 'open', note });
+    const branchHead = str(obj(obj(repository.images)?.target)?.oid);
+    if (branchHead === null || str(open.headRefOid) !== branchHead) {
+      return stays(`open: its head is not the head of \`${branch}\`, a human merges it`);
+    }
     const autoMerge = deps.autoMerge;
     if (autoMerge === null) return stays('open: auto_merge is off, a human merges it');
     if (base === str(obj(repository.defaultBranchRef)?.name)) return stays(`open: \`${base}\` is the default branch, a human merges it`);
@@ -271,7 +291,7 @@ export async function mergeMockupPullRequest(deps: MockupDeps, request: MergeMoc
         if (pr === null || evaluateRollup(pr.commits, request.repository, ignore).state !== 'none' || Number.isNaN(opened) || now() - opened >= CHECKS_GRACE_MS) break;
         await gate.pause(`open: no check has run yet for pull request #${number}`);
       }
-      await gate.mergeWhenGreen(number, `Mockup images for concept #${request.issueNumber} (#${number})`);
+      await gate.mergeWhenGreen(number, `Mockup images for concept #${request.issueNumber} (#${number})`, mergeBody(open, request.issueNumber));
       return result({ number, url, state: 'merged', note: `merged into \`${base}\`` });
     } catch (error) {
       if (error instanceof Stop) return stays(`open: ${error.reason}`);
@@ -307,8 +327,18 @@ async function readRepository(client: GithubGraphqlClient, repository: string, b
 }
 
 /**
+ * The pull requests of the images branch that Symphony opened: from this repository (not a fork with a branch of the
+ * same name, which anyone can open) and into the base branch. Newest first.
+ */
+function ownPullRequests(repository: Json, base: string): Json[] {
+  return nodes(repository.pullRequests).filter((pr) => pr.isCrossRepository === false && pr.baseRefName === base);
+}
+
+/**
  * The mockup commits, newest first: the branch's history (it holds commits whose pull request could not be opened), then
  * the commits of the branch's pull requests (newest first, commits from the end; merged ones outlive the branch).
+ * A commit of the history belongs to the pull request that lists it or whose head the branch still is, whatever its
+ * state; null only when no pull request holds it.
  */
 function mockupCommits(head: Json | null, pulls: Json[]): MockupCommit[] {
   const found: MockupCommit[] = [];
@@ -317,12 +347,33 @@ function mockupCommits(head: Json | null, pulls: Json[]): MockupCommit[] {
     const trailers = parseMockupTrailers(String(commit?.message ?? ''));
     if (oid !== null && trailers !== null) found.push({ oid, ...trailers, pullRequest });
   };
-  const open = pulls.find((pr) => pr.state === 'OPEN') ?? null;
-  for (const commit of nodes(obj(head?.history))) add(commit, open);
+  const holder = new Map<string, Json>();
+  for (const pullRequest of [...pulls].reverse()) {
+    for (const node of nodes(pullRequest.commits)) {
+      const oid = str(obj(node.commit)?.oid);
+      if (oid !== null) holder.set(oid, pullRequest);
+    }
+  }
+  const headOid = str(head?.oid);
+  const atHead = headOid === null ? null : (pulls.find((pr) => str(pr.headRefOid) === headOid) ?? null);
+  for (const commit of nodes(obj(head?.history))) add(commit, holder.get(String(commit.oid)) ?? atHead);
   for (const pullRequest of pulls) {
     for (const node of nodes(pullRequest.commits).reverse()) add(obj(node.commit), pullRequest);
   }
   return found;
+}
+
+/**
+ * The message body of the merge: one `Symphony-Mockup-Path` line per image, so a squash merge keeps them whatever
+ * the repository's default message, and a later call sees that Symphony rendered the image (and renders it again).
+ */
+function mergeBody(pr: Json, issueNumber: number): string {
+  const paths = new Set<string>();
+  for (const node of nodes(pr.commits)) {
+    const trailers = parseMockupTrailers(String(obj(node.commit)?.message ?? ''));
+    if (trailers !== null) paths.add(trailers.path);
+  }
+  return [`Rendered by Symphony from the HTML mockups of concept #${issueNumber}.`, '', ...[...paths].sort().map((p) => `${MOCKUP_PATH_TRAILER}: ${p}`)].join('\n');
 }
 
 function describePullRequest(pr: Json): MockupPullRequest {

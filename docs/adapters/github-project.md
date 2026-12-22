@@ -441,7 +441,11 @@ A [role](../configuration.md#roles) with `publishes_mockups` (the shipped `analy
    the image path and a hash of everything the page loaded (`Symphony-Mockup-Path`, `Symphony-Mockup-Source`): a
    second call with unchanged sources commits nothing and returns the same commit (`unchanged`).
 4. **Pull request.** The branch has one pull request `Mockup images for concept #<issue>` into the base branch (without
-   `Closes`). After it is merged, the next changed mockup starts the branch again from the base branch.
+   `Closes`). After it is merged, the next changed mockup starts the branch again from the base branch. Once a pull
+   request is merged or closed, a call with unchanged mockups opens no new one. When a changed mockup starts a new
+   pull request after one was closed without merge, the unchanged images of the closed one are committed again, so the
+   new pull request holds all of them. Only pull requests from this repository into the base branch count: one from a
+   fork with a branch of the same name is never used, never merged, and its commits are never embedded.
 
 **Why a pull request, and why the commit SHA.** The issues need a link that works at once, keeps working, and needs
 nobody to act first. The skill embeds each image as `blob/<commit>/<path>?raw=true` with the SHA of its own commit.
@@ -455,7 +459,10 @@ of the developers.
 the [auto-merge](#auto-merge) method once its checks pass (waiting at most `checks.wait_ms` per call; a pull request
 without any check after two minutes counts as green). It stays open, with the reason in `pull_request.note`, when
 `auto_merge` is off, when the base branch is the default branch, when the pull request or the concept issue has the
-opt-out label, or when the checks fail or are still running. A human merges it then; the links work either way.
+opt-out label, when its head is not the head of `symphony/concept-images-<issue>`, or when the checks fail or are
+still running. A human merges it then; the links work either way. The merge message lists one
+`Symphony-Mockup-Path` line per image, whatever the squash message setting of the repository, so a later run knows
+that Symphony rendered the PNG.
 
 The image needs a browser (`WITH_BROWSER=true`, the default); without one every mockup returns `no_browser` and stays
 text in the issues.

@@ -391,8 +391,8 @@ export const ISSUE_BY_NUMBER_QUERY = /* GraphQL */ `
 
 /** Merges only the head that was read (`expectedHeadOid`), so a later push is never merged unchecked. */
 export const MERGE_PULL_REQUEST_MUTATION = /* GraphQL */ `
-  mutation SymphonyMergePullRequest($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $method: PullRequestMergeMethod!, $headline: String) {
-    mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $method, commitHeadline: $headline }) {
+  mutation SymphonyMergePullRequest($pullRequestId: ID!, $expectedHeadOid: GitObjectID!, $method: PullRequestMergeMethod!, $headline: String, $body: String) {
+    mergePullRequest(input: { pullRequestId: $pullRequestId, expectedHeadOid: $expectedHeadOid, mergeMethod: $method, commitHeadline: $headline, commitBody: $body }) {
       pullRequest { number merged }
     }
   }
@@ -541,7 +541,7 @@ export const MOCKUP_REPOSITORY_QUERY = /* GraphQL */ `
       }
       pullRequests(headRefName: $branch, states: [OPEN, MERGED, CLOSED], first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
         nodes {
-          id number url state createdAt baseRefName headRefOid
+          id number url state createdAt baseRefName headRefOid isCrossRepository
           labels(first: 50) { nodes { name } }
           commits(last: 100) { nodes { commit { oid message } } }
         }

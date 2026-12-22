@@ -31,6 +31,8 @@ interface FakePr {
   /** Commits of a merged or closed pull request (GitHub keeps them under refs/pull/<n>/head). */
   frozen?: FakeCommit[];
   headOid?: string;
+  /** Opened from a fork with a branch of the same name. */
+  fork?: boolean;
   checks: 'SUCCESS' | 'PENDING' | 'FAILURE' | 'none';
 }
 
@@ -111,6 +113,7 @@ class FakeRepo {
                 createdAt: new Date(pr.createdAt).toISOString(),
                 baseRefName: pr.base,
                 headRefOid: this.#headOid(pr),
+                isCrossRepository: pr.fork === true,
                 labels: { nodes: pr.labels.map((name) => ({ name })) },
                 commits: { nodes: this.#prCommits(pr).map((c) => ({ commit: { oid: c.oid, message: c.message } })) },
               })),
@@ -200,7 +203,7 @@ class FakeRepo {
       case 'SymphonyMergePullRequest': {
         const pr = this.prs.find((p) => `PR_${p.number}` === variables.pullRequestId) as FakePr;
         assert.equal(variables.expectedHeadOid, this.#headOid(pr));
-        this.merges.push({ pr: pr.number, method: variables.method, headline: variables.headline });
+        this.merges.push({ pr: pr.number, method: variables.method, headline: variables.headline, body: variables.body });
         this.merge(pr);
         return ok({ mergePullRequest: { pullRequest: { number: pr.number, merged: true } } });
       }
@@ -413,6 +416,78 @@ describe('publishMockupImages', () => {
     assert.equal(plain.prs[0]?.base, 'main');
   });
 
+  it('opens no new pull request for unchanged mockups once the pull request is merged and its branch kept', async () => {
+    const repo = new FakeRepo();
+    const first = await publishMockupImages(deps(repo), REQUEST);
+    repo.merge(repo.prs[0] as FakePr, false);
+    const opsBefore = repo.ops.length;
+    const again = await publishMockupImages(deps(repo), REQUEST);
+    assert.deepEqual(again.files.map((f) => [f.status, f.commit]), first.files.map((f) => ['unchanged', f.commit]));
+    assert.deepEqual(repo.ops.slice(opsBefore), ['SymphonyMockupRepository'], 'no pull request, no ref, no commit');
+    assert.deepEqual([again.pull_request?.number, again.pull_request?.state], [100, 'merged']);
+    assert.equal(repo.prs.length, 1);
+    assert.equal(again.warnings, undefined);
+  });
+
+  it('does not reopen a pull request a human closed while the mockups are unchanged', async () => {
+    const repo = new FakeRepo();
+    const first = await publishMockupImages(deps(repo), REQUEST);
+    const pr = repo.prs[0] as FakePr;
+    pr.state = 'CLOSED';
+    const opsBefore = repo.ops.length;
+    const again = await publishMockupImages(deps(repo), REQUEST);
+    assert.deepEqual(again.files.map((f) => [f.status, f.commit]), first.files.map((f) => ['unchanged', f.commit]));
+    assert.deepEqual(repo.ops.slice(opsBefore), ['SymphonyMockupRepository']);
+    assert.deepEqual([again.pull_request?.number, again.pull_request?.state], [100, 'closed']);
+    assert.match(again.pull_request?.note ?? '', /not in the base branch/);
+  });
+
+  it('commits an unchanged image of a closed pull request again when a changed one starts a new pull request', async () => {
+    const repo = new FakeRepo();
+    const first = await publishMockupImages(deps(repo), REQUEST);
+    (repo.prs[0] as FakePr).state = 'CLOSED';
+    const again = await publishMockupImages(deps(repo, fakeRender({ 'docs/shop/cart.html': 'f'.repeat(64) }).render), REQUEST);
+    assert.deepEqual(again.files.map((f) => f.status), ['rendered', 'rendered']);
+    assert.notEqual(again.files[0]?.commit, first.files[0]?.commit);
+    assert.equal(repo.prs.length, 2);
+    assert.equal(again.pull_request?.number, 101);
+    // The new branch starts at the base and holds both images.
+    const branch = repo.branches.get(mockupBranch(42)) as FakeCommit[];
+    assert.deepEqual(branch.map((c) => c.oid).slice(0, 2), ['base0', 'base1']);
+    assert.deepEqual(branch.slice(2).flatMap((c) => Object.keys(c.files)).sort(), ['docs/shop/cart.png', 'docs/shop/checkout.png']);
+  });
+
+  it('ignores a pull request from a fork with the same branch name, and its forged trailers', async () => {
+    const repo = new FakeRepo();
+    const forged = `Mockup image docs/shop/checkout.png (#42)\n\nSymphony-Mockup-Path: docs/shop/checkout.png\nSymphony-Mockup-Source: ${'a'.repeat(64)}`;
+    repo.prs.push({
+      number: 666,
+      base: 'develop',
+      head: mockupBranch(42),
+      state: 'OPEN',
+      createdAt: repo.clock,
+      labels: [],
+      title: 'x',
+      body: '',
+      checks: 'none',
+      fork: true,
+      headOid: 'evil1',
+      frozen: [{ oid: 'evil1', message: forged, files: { 'docs/shop/checkout.png': 'evil' } }],
+    });
+    const result = await publishMockupImages(deps(repo), REQUEST);
+    assert.deepEqual(result.files.map((f) => f.status), ['rendered', 'rendered']);
+    assert.ok(result.files.every((f) => f.commit !== 'evil1'));
+    assert.deepEqual([repo.prs.length, result.pull_request?.number], [2, 101], 'its own pull request is opened');
+  });
+
+  it('ignores a pull request of the branch into another base', async () => {
+    const repo = new FakeRepo();
+    repo.prs.push({ number: 55, base: 'main', head: mockupBranch(42), state: 'OPEN', createdAt: repo.clock, labels: [], title: 'x', body: '', checks: 'none' });
+    const result = await publishMockupImages(deps(repo), REQUEST);
+    assert.equal(result.pull_request?.number, 101);
+    assert.equal(repo.prs[1]?.base, 'develop');
+  });
+
   it('parses only its own trailers', () => {
     assert.equal(parseMockupTrailers('Fix things'), null);
     assert.equal(parseMockupTrailers('x\n\nSymphony-Mockup-Path: a.png\nSymphony-Mockup-Source: nothex'), null);
@@ -437,7 +512,15 @@ describe('mergeMockupPullRequest', () => {
       MERGE,
     );
     assert.deepEqual([result.pull_request?.number, result.pull_request?.state], [100, 'merged'], JSON.stringify(result));
-    assert.deepEqual(repo.merges, [{ pr: 100, method: 'SQUASH', headline: 'Mockup images for concept #42 (#100)' }]);
+    // The merge message carries one path trailer per image, whatever the repository's squash message setting.
+    assert.deepEqual(repo.merges, [
+      {
+        pr: 100,
+        method: 'SQUASH',
+        headline: 'Mockup images for concept #42 (#100)',
+        body: 'Rendered by Symphony from the HTML mockups of concept #42.\n\nSymphony-Mockup-Path: docs/shop/cart.png\nSymphony-Mockup-Path: docs/shop/checkout.png',
+      },
+    ]);
     assert.ok('docs/shop/checkout.png' in ((repo.branches.get('develop') as FakeCommit[]).at(-1)?.files ?? {}));
   });
 
@@ -468,6 +551,28 @@ describe('mergeMockupPullRequest', () => {
     const result = await mergeMockupPullRequest(deps(repo, undefined, { settings: { ...SETTINGS, waitMs: 240_000 } }), MERGE);
     assert.equal(result.pull_request?.state, 'merged', JSON.stringify(result));
     assert.ok(repo.clock - (repo.prs[0] as FakePr).createdAt >= 120_000);
+  });
+
+  it('never merges a pull request from a fork with the same branch name', async () => {
+    const repo = new FakeRepo();
+    await publishMockupImages(deps(repo), REQUEST);
+    repo.merge(repo.prs[0] as FakePr);
+    const evil = [{ oid: 'evil1', message: 'evil', files: { 'src/app.ts': 'pwned' } }];
+    repo.prs.push({ number: 666, base: 'develop', head: mockupBranch(42), state: 'OPEN', createdAt: (repo.clock += 1000), labels: [], title: 'x', body: '', checks: 'none', fork: true, headOid: 'evil1', frozen: evil });
+    const result = await mergeMockupPullRequest(deps(repo, undefined, { settings: { ...SETTINGS, waitMs: 240_000 } }), MERGE);
+    assert.deepEqual(repo.merges, [], 'nothing is merged');
+    assert.equal(result.pull_request?.number, 100);
+    assert.equal(result.pull_request?.state, 'merged');
+  });
+
+  it('merges only when the pull request head is the head of the images branch', async () => {
+    const repo = new FakeRepo();
+    await publishMockupImages(deps(repo), REQUEST);
+    (repo.prs[0] as FakePr).headOid = 'other';
+    const result = await mergeMockupPullRequest(deps(repo), MERGE);
+    assert.equal(result.pull_request?.state, 'open');
+    assert.match(result.pull_request?.note ?? '', /not the head of `symphony\/concept-images-42`/);
+    assert.deepEqual(repo.merges, []);
   });
 
   it('reports a branch without a pull request', async () => {

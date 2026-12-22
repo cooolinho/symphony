@@ -113,6 +113,10 @@ no key. Keep such a title as it is: adding a key creates a second epic.
    - **HTML mockups** (`.html`, `.htm`) are rendered to PNG when `publish_mockup_images` is among your tools:
      - An image with the same name next to it (`checkout.html` and `checkout.png`, `.jpg`, `.jpeg` or `.webp`)
        wins: embed that image like any other, it is not rendered.
+       Exception: a PNG that Symphony rendered itself, from an earlier, merged images pull request. Its last commit
+       (`git log -1 --format=%B -- <png path>`) has the line `Symphony-Mockup-Path: <png path>`. Hand that HTML file
+       to the tool as well. The tool renders it again: an unchanged mockup keeps its commit, a changed one gets a new
+       image.
      - Otherwise call `publish_mockup_images(concept_dir: <folder of the concept>, paths: [<all HTML mockups>])` once
        with all of them (paths relative to the repository root, below the concept folder). Per file it returns `path`
        (the PNG next to the HTML file), `status`, `commit`, `local_path` and, on failure, `reason`. Status

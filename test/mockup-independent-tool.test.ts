@@ -16,6 +16,10 @@ import { makeIssue, tempDir } from './helpers.ts';
 // Independent tests of the `publish_mockup_images` tool against a GitHub stub; the renderer is the real headless Chromium.
 if (process.env.PLAYWRIGHT_BROWSERS_PATH === undefined && fs.existsSync('/opt/ms-playwright')) process.env.PLAYWRIGHT_BROWSERS_PATH = '/opt/ms-playwright';
 
+// The image without a browser (WITH_BROWSER=false, the CI runner) has no Playwright: the suites that render skip there.
+const playwright = await import(["play", "wright"].join("")).catch(() => null);
+const browserSkip = playwright === null ? "Playwright is not installed" : false;
+
 type Json = Record<string, unknown>;
 
 interface FileResult {
@@ -130,6 +134,7 @@ class Hub {
                 createdAt: pr.createdAt,
                 baseRefName: pr.base,
                 headRefOid: pr.frozen !== null ? (pr.frozen.at(-1)?.oid ?? this.baseOid) : this.headOf(pr.head),
+                isCrossRepository: false,
                 labels: { nodes: [] },
                 commits: { nodes: this.commitsOf(pr).map((c) => ({ commit: { oid: c.oid, message: c.message } })) },
               })),
@@ -293,7 +298,7 @@ describe('publish_mockup_images: an HTML mockup with an image next to it', () =>
   });
 });
 
-describe('publish_mockup_images: an HTML mockup without an image', () => {
+describe('publish_mockup_images: an HTML mockup without an image', { skip: browserSkip }, () => {
   it('renders a PNG and commits it through the API next to the HTML file', async () => {
     const ws = workspace({ [`${DIR}/checkout.html`]: page('Checkout') });
     const hub = new Hub();
@@ -335,7 +340,7 @@ describe('publish_mockup_images: an HTML mockup without an image', () => {
   });
 });
 
-describe('publish_mockup_images: where the image lives', () => {
+describe('publish_mockup_images: where the image lives', { skip: browserSkip }, () => {
   it('commits to symphony/concept-images-<n> and opens a pull request into the base branch without Closes', async () => {
     const ws = workspace({ [`${DIR}/checkout.html`]: page('Checkout'), [`${DIR}/cart.html`]: page('Cart') });
     const hub = new Hub();
@@ -533,7 +538,7 @@ describe('publish_mockup_images: availability, arguments and settings', () => {
   });
 });
 
-describe('publish_mockup_images: a second call', () => {
+describe('publish_mockup_images: a second call', { skip: browserSkip }, () => {
   it('commits nothing for unchanged HTML and returns the same commit and path', async () => {
     const ws = workspace({ [`${DIR}/checkout.html`]: page('Checkout') });
     const hub = new Hub();
@@ -588,7 +593,7 @@ describe('publish_mockup_images: a second call', () => {
   });
 });
 
-describe('publish_mockup_images: one file after the other', () => {
+describe('publish_mockup_images: one file after the other', { skip: browserSkip }, () => {
   it('returns path, commit and status for every file; a bad path and a failing commit do not stop the others', async () => {
     const ws = workspace({
       [`${DIR}/ok.html`]: page('Ok'),
@@ -679,7 +684,7 @@ function descendants(root: number): number[] {
 
 const cmdlineOf = (pid: number): string => fs.readFileSync(`/proc/${pid}/cmdline`, 'latin1').replaceAll('\0', ' ').trim();
 
-describe('publish_mockup_images: the renderer process', () => {
+describe('publish_mockup_images: the renderer process', { skip: browserSkip }, () => {
   it('gets no Symphony variable and no token in its environment', { timeout: 90_000 }, async () => {
     const secrets = { SYMPHONY_TEST_MARKER: 'marker-5d1c9a', GITHUB_TOKEN: 'ghp_fake_token_5d1c9a', GH_TOKEN: 'gho_fake_5d1c9a', ANTHROPIC_API_KEY: 'sk-ant-fake-5d1c9a', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-fake-5d1c9a' };
     const saved = Object.fromEntries(Object.keys(secrets).map((key) => [key, process.env[key]]));
@@ -747,7 +752,7 @@ describe('publish_mockup_images: the renderer process', () => {
   });
 });
 
-describe('publish_mockup_images: the analyst stays read-only', () => {
+describe('publish_mockup_images: the analyst stays read-only', { skip: browserSkip }, () => {
   const files = () => ({ [`${DIR}/checkout.html`]: page('Checkout'), [`${DIR}/done.html`]: page('Done'), [`${DIR}/done.png`]: Buffer.concat([PNG_MAGIC, Buffer.from('x')]), 'README.md': '# Shop\n' });
   const args = { concept_dir: DIR, paths: [`${DIR}/checkout.html`, `${DIR}/done.html`] };
 

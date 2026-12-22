@@ -11,6 +11,10 @@ import zlib from 'node:zlib';
 // Independent tests of the mockup render child (src/mockups/render-child.ts), driven only through its
 // command line and JSON line on stdout.
 
+// The image without a browser (WITH_BROWSER=false, the CI runner) has no Playwright: the child cannot render there.
+const playwright = await import(["play", "wright"].join("")).catch(() => null);
+const browserSkip = playwright === null ? "Playwright is not installed" : false;
+
 const WORKSPACE = path.resolve(import.meta.dirname, '..');
 const CHILD = path.join(WORKSPACE, 'src', 'mockups', 'render-child.ts');
 const MARKER = 'symphony-marker-7f3a91c2';
@@ -162,7 +166,7 @@ function snapshot(dir: string): Record<string, string> {
 
 // --- tests ----------------------------------------------------------------------------------------------
 
-describe('mockup render child: result', () => {
+describe('mockup render child: result', { skip: browserSkip }, () => {
   it('renders a fixed example at 1440 px width with the content height and a PNG matching the JSON', async () => {
     const root = tmp('mockup-fixed-');
     write(path.join(root, 'mockup.html'), PAGE('<div style="height:600px;background:#123456"></div><div style="height:400px;background:#abcdef"></div>'));
@@ -220,7 +224,7 @@ describe('mockup render child: result', () => {
   });
 });
 
-describe('mockup render child: no network, no files outside the concept folder', () => {
+describe('mockup render child: no network, no files outside the concept folder', { skip: browserSkip }, () => {
   it('does not fetch anything over the network and still renders the page', async () => {
     const server = await countingServer();
     try {
@@ -307,7 +311,7 @@ describe('mockup render child: no network, no files outside the concept folder',
   });
 });
 
-describe('mockup render child: limits and failures', () => {
+describe('mockup render child: limits and failures', { skip: browserSkip }, () => {
   it('reports reason timeout and writes no output file when the page never finishes', async () => {
     const root = tmp('mockup-timeout-');
     write(path.join(root, 'm.html'), PAGE('<script>while(true){}</script>'));
@@ -347,7 +351,7 @@ describe('mockup render child: limits and failures', () => {
   });
 });
 
-describe('mockup render child: environment and read-only', () => {
+describe('mockup render child: environment and read-only', { skip: browserSkip }, () => {
   it('page JavaScript runs without Node access and cannot send anything out', async () => {
     const server = await countingServer();
     try {
