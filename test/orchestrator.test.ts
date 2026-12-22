@@ -3965,7 +3965,7 @@ describe('repository order set on the dashboard (#675)', () => {
     const s = setup({ front: front(), env: env('owner/a,owner/b,owner/c') });
     assert.deepEqual(snapshot(s).repository_order, {
       source: 'env',
-      repositories: [{ name: 'owner/a', rank: 1 }, { name: 'owner/b', rank: 2 }, { name: 'owner/c', rank: 3 }],
+      repositories: [{ name: 'owner/a', rank: 1, open_issues: 0 }, { name: 'owner/b', rank: 2, open_issues: 0 }, { name: 'owner/c', rank: 3, open_issues: 0 }],
     });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/c', 'OWNER/A', 'owner/b'] });
     assert.deepEqual(result, {
@@ -4003,7 +4003,7 @@ describe('repository order set on the dashboard (#675)', () => {
 
   it('refuses an order with a single repository', async () => {
     const s = setup({ front: front(), env: env('owner/a') });
-    assert.deepEqual(snapshot(s).repository_order, { source: 'env', repositories: [{ name: 'owner/a', rank: 1 }] });
+    assert.deepEqual(snapshot(s).repository_order, { source: 'env', repositories: [{ name: 'owner/a', rank: 1, open_issues: 0 }] });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/a'] });
     assert.match(result.ok === false && result.reason === 'invalid' ? result.message : '', /at least two/);
   });
@@ -4046,6 +4046,30 @@ describe('repository order set on the dashboard (#675)', () => {
     const reset = readHistory(history.dir, 'owner/a').entries.filter((e) => e.event === 'repository_order_changed').at(-1);
     assert.deepEqual(reset?.fields, { repo: 'owner/a', source: 'reset', old: 'owner/b, owner/a', new: 'owner/a, owner/b' });
     assert.ok(lines.some((line) => line.includes('repository order reset to .env: owner/b, owner/a -> owner/a, owner/b')));
+  });
+
+  it('counts open_issues per repository: running, waiting, case ignored; Backlog, Done and unconfigured repositories do not count (#681)', async () => {
+    const s = setup({
+      runner: hanging(),
+      front: front({ max_concurrent_agents: 1 }),
+      env: env('owner/a,owner/b,owner/c'),
+      issues: [
+        repoIssue('a', 1),
+        makeIssue({ id: 'a-2', identifier: 'OWNER/A#2', created_at: new Date(Date.UTC(2026, 0, 2)) }),
+        repoIssue('b', 3),
+        makeIssue({ ...repoIssue('b', 4), state: 'Backlog' }),
+        makeIssue({ ...repoIssue('b', 5), state: 'Done' }),
+        makeIssue({ id: 'x-9', identifier: 'owner/x#9' }),
+      ],
+    });
+    await s.orchestrator.tickNow();
+    await until(() => snapshot(s).running.length === 1, 3_000, 'one running');
+    const open = Object.fromEntries(snapshot(s).repository_order.repositories.map((r) => [r.name, r.open_issues]));
+    assert.deepEqual(open, { 'owner/a': 2, 'owner/b': 1, 'owner/c': 0 });
+    const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/b', 'owner/a', 'owner/c'] });
+    assert.ok(result.ok);
+    assert.ok(result.repositories.every((r) => !('open_issues' in r)), 'the PUT answer has no open_issues');
+    await s.orchestrator.shutdown(1_000);
   });
 
   it('reorders the queue with the next plan and keeps running agents', async () => {

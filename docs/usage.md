@@ -1178,8 +1178,16 @@ The dashboard only runs if `SYMPHONY_PORT` is set or you call `npm start -- --po
 from `SYMPHONY_HOST`, by default only on `127.0.0.1`. The header shows system status, workflow version, poll interval
 and last poll. *Repositories* are chips in the status row of the head: the repositories from
 `tracker.provider.repositories` (`GITHUB_REPOSITORY` in the shipped `WORKFLOW.md`) as links to GitHub (up to four
-individually, from five on one chip *N Repositories* with the names in its tooltip); without the setting it shows
-*alle Repositories*.
+individually; from five on one button chip *N Repositories*); without the setting it shows *alle Repositories*. The
+button opens the dialog *Repositories · N* (Esc, the close button or a click on the backdrop close it, the focus returns
+to the chip): one row per repository in rank order with the rank, the repository as a GitHub link and the number of open
+issues (*N offen*), below it the source of the order (*aus .env* or *im Dashboard festgelegt*) and the link
+*Reihenfolge ändern*, which opens the block *Repositories* on the Tasks page (`/tasks#task-repos`). The dialog never
+opens by itself and updates with the 2-second poll while it is open.
+
+![Head with the chip 5 Repositories](screenshots/681-overview-repos-chip-1920.png)
+![Dialog Repositories · 5 at 1920 px](screenshots/681-overview-repos-dialog-1920.png)
+![Dialog Repositories · 5 at 360 px](screenshots/681-overview-repos-dialog-360.png)
 
 The overview is a masonry grid of equally wide columns across the full page width: 1, 3, 4 and 6 columns at 390, 1440, 1920 and 2560 px. From 1220 px *Teams live* and *Agent-Aktivität* are two columns wide. The cards come in this order: *Teams live*, *Context-Budget*, *System*, *Kennzahlen · seit Start*, *Agent-Aktivität · letzte 30 min*, *Brain-Vitals*, *Brain-Zugriffe* (the last two only with a brain) and the stream *Agent activity*. There is no *Running* section and no alerts card: a running issue appears only as a row in *Teams live*, and alerts sit behind the bell (below).
 
@@ -1354,8 +1362,8 @@ lead to but that never gets a slot under the reservations, e.g. the test enginee
 and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
 `repository_order` is the repository rank of the [dispatch order](#dispatch-order):
-`{ source, repositories: [{ name, rank }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or `dashboard` (set on
-the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. Without configured repositories the list is
+`{ source, repositories: [{ name, rank, open_issues }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or `dashboard` (set on
+the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. `open_issues` is the number of active issues of the repository (running, waiting, paused, blocked, also in a Blocked column; not Backlog or terminal columns), counted from `issues` and `blocked` with the repository name compared case-insensitively. It is only in the state; the answer of `PUT`/`DELETE /api/v1/settings/repositories` carries `{ name, rank }` only. Without configured repositories the list is
 empty; the Tasks page shows the block from two repositories on.
 
 ```bash

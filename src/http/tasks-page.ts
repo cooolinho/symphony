@@ -477,6 +477,7 @@ export const TASKS_JS = `
 
   // ---- Repository-Reihenfolge (PUT/DELETE /api/v1/settings/repositories); jede Aktion schickt die komplette Liste.
   let taskRepoBusy = false;
+  let taskRepoHashDone = false;
   let taskRepoError = '';
   // The button to focus again once the list was redrawn after a move: { repo, move }.
   let taskRepoFocus = null;
@@ -534,6 +535,12 @@ export const TASKS_JS = `
     const repos = order && Array.isArray(order.repositories) ? order.repositories : [];
     const box = taskById('task-repos');
     box.hidden = repos.length < 2;
+    // Link "Reihenfolge ändern" of the overview (#681): open the block once and scroll to it.
+    if (!taskRepoHashDone && !box.hidden && location.hash === '#task-repos') {
+      taskRepoHashDone = true;
+      box.open = true;
+      if (box.scrollIntoView) box.scrollIntoView({ block: 'start' });
+    }
     const source = repos.length < 2 ? '' : order.source === 'dashboard' ? '· im Dashboard festgelegt' : '· aus .env';
     const sourceNode = taskById('task-repo-source');
     if (sourceNode.textContent !== source) sourceNode.textContent = source;
