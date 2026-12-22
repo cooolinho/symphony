@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-22
+
 ### Changed
 - `DELETE /api/v1/settings/repositories` („Auf .env zurücksetzen“) setzt jetzt alles auf `GITHUB_REPOSITORY` zurück: Reihenfolge, hinzugefügte, entfernte und pausierte Repositories; Agenten eines dabei wegfallenden Repositorys laufen zu Ende. `POST` auf diese Route fügt jetzt ein Repository hinzu (bisher `405`). Jede Zeile von `repository_order` hat das Feld `check` (#692)
 - Agent SDK 0.3.354 (Claude Code 2.1.354, #689): `opus` und `sonnet` laufen auf Opus 5.6 und Sonnet 5.6; der Rückweg auf 5.5 geht über `Model: opus-5-5` / `Model: sonnet-5-5`. Der Effort ist festgeschrieben, weil Claude Code 5.6 sonst bei `medium` startet: Standard `${CLAUDE_EFFORT:-medium}` (der Wert, mit dem `developer` und `brain-gardener` unter 5.5 liefen), `brain-gardener` `medium`, `auditor` und `autopilot` `high`. `model-costs.yml`: Cache Read von Sonnet 0.10 statt 0.20.
