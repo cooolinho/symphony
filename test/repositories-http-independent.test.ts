@@ -512,6 +512,24 @@ describe('repository routes (#692, independent)', () => {
     });
   });
 
+  it('paths: "remove" is not an action word; …/<owner>/<name>/remove answers 404 for DELETE and POST and removes nothing', async () => {
+    const rig = makeRig({ repos: 'owner/a,owner/b,owner/c' });
+    await withServer(rig, async (server) => {
+      const tails = ['/owner/a/remove', '/owner%2Fa/remove', '/owner/a/REMOVE', '/owner/a/delete'];
+      for (const tail of tails) {
+        for (const method of ['DELETE', 'POST'] as const) {
+          const res = await request(server.port, method, `${base}${tail}`, json, method === 'POST' ? '{}' : undefined);
+          assert.equal(res.status, 404, `${method} ${tail}`);
+          assert.equal(errorOf(res).code, 'not_found', `${method} ${tail}`);
+        }
+      }
+      assert.deepEqual(await stateNames(server.port), ['owner/a', 'owner/b', 'owner/c'], 'nothing was removed');
+      assert.equal((await stateOf(server.port)).repository_order.customized, false, 'no override was stored');
+      // The two-part form still removes.
+      assert.equal(namesOf(await del(server.port, `${base}/owner/a`)).join(), 'owner/b,owner/c');
+    });
+  });
+
   it('every route answers 409 stopping while the orchestrator shuts down and changes nothing', async () => {
     const rig = makeRig();
     const server = await startHttpServer({ host: '127.0.0.1', port: 0, orchestrator: rig.orchestrator, logger: Logger.silent() });
