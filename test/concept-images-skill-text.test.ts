@@ -27,7 +27,7 @@ const slug = (heading: string): string =>
     .replace(/\s/g, '-');
 
 const anchors = (text: string): Set<string> =>
-  new Set([...text.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => slug(m[1])));
+  new Set([...text.matchAll(/^#{1,6}\s+(.+)$/gm)].map((m) => slug(m[1] ?? "")));
 
 describe('concept skill: images are embedded in epics and issues (#606)', () => {
   const skill = read(SKILL);
@@ -76,7 +76,7 @@ describe('concept skill: images are embedded in epics and issues (#606)', () => 
   });
 
   it('the description of the skill mentions the embedded images', () => {
-    assert.match(skill.split('---')[1], /embedded as images/);
+    assert.match(skill.split("---")[1] ?? "", /embedded as images/);
   });
 });
 
@@ -254,7 +254,7 @@ describe('concept skill: merge with the milestone steps (#642) is consistent (#6
     for (const [name, text] of Object.entries(files)) {
       for (const m of text.matchAll(/\]\(((?:SKILL|breakdown|templates)\.md)?#([^)\s]+)\)/g)) {
         const target = m[1] ?? name;
-        assert.ok(anchorsOf[target].has(m[2]), `${name} links to ${target}#${m[2]}, which has no heading`);
+        assert.ok(anchorsOf[target]?.has(m[2] ?? ""), `${name} links to ${target}#${m[2]}, which has no heading`);
       }
     }
   });
