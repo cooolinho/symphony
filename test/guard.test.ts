@@ -768,6 +768,20 @@ describe('toolsForRole', () => {
     assert.deepEqual(of(null), ['get_issue']);
   });
 
+  it('offers publish_mockup_images only to a role with publishes_mockups', () => {
+    const all: AgentToolSpec[] = [tool('get_issue'), { ...tool('publish_staging'), publishesStaging: true }, { ...tool('publish_mockup_images'), publishesMockups: true }];
+    const extraRoles = {
+      concept: { commands: ['concept'], states: ['Todo'], read_only: true, publishes_mockups: true },
+      stager: { commands: ['staging'], states: ['Todo'], read_only: true, publishes_staging: true },
+    };
+    const known = setup({ extraRoles }).params.config.roles ?? [];
+    const of = (name: string | null) => toolsForRole(all, known.find((r) => r.name === name) ?? null, makeIssue({ id: '1' })).map((t) => t.name);
+    assert.deepEqual(of('concept'), ['get_issue', 'publish_mockup_images']);
+    assert.deepEqual(of('stager'), ['get_issue', 'publish_staging']);
+    assert.deepEqual(of('developer'), ['get_issue']);
+    assert.deepEqual(of(null), ['get_issue']);
+  });
+
   it('gives a role with result report_result instead of the status tools', () => {
     const setStatus: AgentToolSpec = { ...tool('set_status'), transitionTarget: (args) => String(args.status) };
     const report: AgentToolSpec = { ...tool('report_result'), transitionTarget: () => null };

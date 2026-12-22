@@ -94,6 +94,7 @@ role spreads them over epics.
 | `SYMPHONY_RELEASE_CHECKS_WAIT_MS` | `240000` | How long one `publish_release` or `publish_staging` call waits for pending checks before it returns `pending` and the agent calls again. |
 | `SYMPHONY_STAGING_ENABLED` | `false` | `true`: the `/staging` role (`stager`) may merge `SYMPHONY_BASE_BRANCH` into the staging branch with `publish_staging`. In repositories that have the branch, `/release` only prepares the release from it. Needs `SYMPHONY_BASE_BRANCH`. See [Staging](adapters/github-project.md#staging). |
 | `SYMPHONY_STAGING_BRANCH` | `staging` | Name of that branch. |
+| `SYMPHONY_MOCKUPS_ENABLED` | `false` | `true`: `/concept` (role `analyst`) renders the concept's HTML mockups as PNG images with `publish_mockup_images` (headless Chromium, offline) and embeds them in the epics and issues; the images go to a pull request from `symphony/concept-images-<issue>`. Needs the image with a browser (`WITH_BROWSER=true`). See [Mockup images](adapters/github-project.md#mockup-images). |
 | `SYMPHONY_CHECKS_REPORT_STATUS` | `false` | The final gate before the merge (`checks.on_enter` "In review": the named checks `ci` and `prod-smoke`). `true` reports them as commit statuses `symphony/ci` and `symphony/prod-smoke`; `SYMPHONY_PUBLIC_URL` links them to the dashboard. |
 | `SYMPHONY_CI_TIMEOUT_MS` | `1200000` | Time limit of `ci`, including a wait for its lock; `ci` and `prod-smoke` together must stay below `claude.turn_timeout_ms` (1 h). |
 | `SYMPHONY_SMOKE_TIMEOUT_MS` | `1800000` | Time limit of `prod-smoke`. |

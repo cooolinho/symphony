@@ -58,6 +58,15 @@ tracker:
       checks:
         wait_ms: ${SYMPHONY_RELEASE_CHECKS_WAIT_MS:-240000}
         ignore: ${SYMPHONY_MERGE_IGNORE_CHECKS:-}
+    mockups:
+      # true: a role with publishes_mockups (roles.analyst, issue command /concept) may render the concept's HTML mockups
+      # as PNG images with the tool publish_mockup_images (headless Chromium, offline, only files of the concept folder)
+      # and commit them to symphony/concept-images-<issue> with a pull request into the base branch. Issues embed the
+      # images by commit SHA. Needs the image with a browser (WITH_BROWSER=true).
+      enabled: ${SYMPHONY_MOCKUPS_ENABLED:-false}
+      max_files: 20                          # HTML mockups rendered per call
+      timeout_ms: 20000                      # per mockup
+      budget_ms: 150000                      # per call, all mockups together (stays below the stall timeout)
   # Board columns: Backlog | Ready | Design | In progress | Testing | Documentation | Agent review | Security review | Blocked | In review | Done
   #   Ready              -> issue analyst (read-only) works out requirements, risks, refined acceptance criteria, type and
   #                         complexity before anything is implemented; later stages get the analysis in their prompt
@@ -364,6 +373,7 @@ roles:
     read_only: true                                         # analysis only; the concept becomes epics and sub-issues
     run_checks: false
     max_sub_issues: ${SYMPHONY_ANALYST_MAX_SUB_ISSUES:-60}  # open epics and sub-issues under the concept issue at once (the whole tree)
+    publishes_mockups: true                                 # grants publish_mockup_images (with tracker.provider.mockups.enabled)
     max_turns: 3
     may_move_to: [In progress, In review, Blocked]
     agents: [explorer, laravel-architect]

@@ -1,6 +1,6 @@
 ---
 name: concept
-description: Concept workflow. Reads a concept (Markdown file in the repository), analyses it and creates epics and sub-issues from it in the backlog, with dependencies (Blocked by) as well as model and effort labels. Mockups and screenshots of the concept that lie in the repository are embedded as images in the epics and issues they belong to. Only load when the prompt asks for it (issue command /concept), never on your own.
+description: Concept workflow. Reads a concept (Markdown file in the repository), analyses it and creates epics and sub-issues from it in the backlog, with dependencies (Blocked by) as well as model and effort labels. Mockups and screenshots of the concept that lie in the repository are embedded as images in the epics and issues they belong to; HTML mockups are rendered to PNG images first when the tool publish_mockup_images is there. Only load when the prompt asks for it (issue command /concept), never on your own.
 argument-hint: "<path to the concept, e.g. docs/index.md> [issue-models=auto|fable|opus|sonnet|haiku|off] [issue-efforts=auto|off] [milestone=auto|off|<title>]"
 ---
 
@@ -24,6 +24,9 @@ You **change nothing**: no Edit, no Write, no commit, no push, no change to bran
 read-only commands, `git fetch` and a local `git switch --detach`. **Forbidden**: `pint` without `--test`,
 `composer update|require|remove`, `npm install`, `npm audit fix`, `php artisan migrate|db:seed|tinker`,
 `git commit|push|reset|rebase` and anything that changes files in the repository.
+The one exception is `publish_mockup_images` (Phase 1): Symphony renders HTML mockups and commits the images through
+the GitHub API, on a branch of its own with a pull request; you call the tool and never write, copy or commit an image
+yourself.
 
 **Arguments** (`$ARGUMENTS`, any order):
 
@@ -107,6 +110,23 @@ no key. Keep such a title as it is: adding a key creates a second epic.
    - Only PNG, JPG, JPEG, WebP and GIF files in the repository can be embedded. An HTML mockup, a PDF, an SVG, a Figma
      link or an image on another site cannot be shown in an issue (and the developer cannot open it): do not embed it;
      the issue names it as text and the report asks for a PNG export (Phase 7).
+   - **HTML mockups** (`.html`, `.htm`) are rendered to PNG when `publish_mockup_images` is among your tools:
+     - An image with the same name next to it (`checkout.html` and `checkout.png`, `.jpg`, `.jpeg` or `.webp`)
+       wins: embed that image like any other, it is not rendered.
+       Exception: a PNG that Symphony rendered itself, from an earlier, merged images pull request. Its last commit
+       (`git log -1 --format=%B -- <png path>`) has the line `Symphony-Mockup-Path: <png path>`. Hand that HTML file
+       to the tool as well. The tool renders it again: an unchanged mockup keeps its commit, a changed one gets a new
+       image.
+     - Otherwise call `publish_mockup_images(concept_dir: <folder of the concept>, paths: [<all HTML mockups>])` once
+       with all of them (paths relative to the repository root, below the concept folder). Per file it returns `path`
+       (the PNG next to the HTML file), `status`, `commit`, `local_path` and, on failure, `reason`. Status
+       `rendered` or `unchanged`: **open `local_path` with the Read tool** like any image, and use `commit`
+       instead of the concept's commit hash for its link (Phase 6). `existing`: the image next to it, on the
+       concept's commit. `failed`: the mockup stays text, as above, and the report names it with the `reason`. A
+       `reason` starting with `limit:` or `budget:`: call again with only those files.
+     - Without the tool, HTML mockups stay text, as above.
+     Rendered images count as images of the concept for everything below; note per image "rendered from
+     `<file>.html`" and its commit.
    - Note the **full commit hash** (`git rev-parse HEAD`) and, from the URL of this issue, host, owner and repository:
      the image links are built from them (Phase 6).
    If the concept has no images, skip everything about mockups and screenshots in the later phases.
@@ -184,6 +204,9 @@ Only with `create_sub_issue`, never with git, `gh` or the API. Templates for the
    `https://<host>/<owner>/<repo>/blob/<full commit hash>/<url-encoded path>?raw=true`, with a meaningful alt text; no
    relative path (it does not resolve in an issue), no branch name (it moves), no `raw.githubusercontent.com` (it
    fails in private repositories). An image that two issues need is embedded in both: every issue must stand on its own.
+   A rendered image takes the `commit` from `publish_mockup_images` as its hash and the PNG `path`, and the line below
+   it says "rendered from `<file>.html`" (in a German concept „gerendert aus `<datei>.html`“), so the developer opens
+   the HTML file.
 4. Remember the `number` of every result: you need it as `parent` and for `blocked_by`. Watch for `unknown_labels`
    (label missing in the repository, the issue was created without it; the name stays in the `Labels:` line, and Symphony
    adds the label to the issue once it exists in the repository), `unknown_blockers`, `warnings` (also an issue that kept a different milestone) and `remaining`. The `milestone` of the
@@ -200,7 +223,11 @@ the milestone with its link, the labels with the reason, "Not created", open que
 `unknown_blockers`, `warnings`, closed or conflicting milestones, "no SemVer tag or milestone"). If the concept has images: per issue the images it shows; unassigned images with a
 reason; mockups that could not be embedded (format, missing file, other site) with the request to put a PNG next to
 them; and, in an addendum, new images for issues that already exist: you cannot change those issues, so a human adds
-the image there. If a label such as `epic`, `concept`, `Model: …` or `Effort: …` is missing in the
+the image there. Rendered images are marked "rendered from `<file>.html`" (German: „gerendert aus `<datei>.html`“), an
+HTML mockup that could not be rendered is listed as `not rendered: <reason from the tool>`. If you rendered images, call
+`publish_mockup_images(merge: true)` before the report: it merges the pull request of the images once its checks pass,
+or leaves it open with a `note` (auto-merge off, default branch, opt-out label, checks pending or failed). The report
+names that pull request and its state. If a label such as `epic`, `concept`, `Model: …` or `Effort: …` is missing in the
 repository, say so, noting that `npm run repo-init` → *Standard labels* creates it.
 
 Then `set_status("In review")` and end the turn. The concept issue is now the root epic. Whoever wants to extend the

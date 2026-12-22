@@ -56,6 +56,11 @@ issue contains, so the pictures belong **in the issues, as images**, not as a fi
 - **Not embeddable:** HTML mockups, PDFs, SVGs, Figma links and images on other sites. The issue names them as text with their
   path or link and says that the developer cannot open them, and the report asks for a PNG export.
 - **Missing:** a file the concept names that is not on the base commit is an open question, never a made-up image.
+- **Rendered:** with the tool `publish_mockup_images`, an HTML mockup without an image of the same name next to it is
+  rendered to `<name>.png` (1440 px wide, the whole page, offline: only files of the concept folder load) and then
+  counts as an embeddable image. An image next to the HTML file wins and is not rendered. Only a PNG that Symphony rendered itself (its last commit has the `Symphony-Mockup-Path` trailer) goes to the tool again. The link takes the image's own
+  commit; plan, issue and report mark it "rendered from `<file>.html`". A mockup that fails stays text, and the report
+  names the reason.
 
 ## Dependencies
 
