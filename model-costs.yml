@@ -4,12 +4,16 @@
 # Prices are USD per million tokens. Each entry needs `input` and `output`; `cache_read` and
 # `cache_write` default to 10% and 125% of the input price.
 #
-# Keys are matched against the model id Claude Code reports (for example `claude-opus-5-5`):
+# Keys are matched against the model id Claude Code reports (for example `claude-opus-5-6`):
 #   1. an exact id,             e.g. `claude-opus-4-8:`
 #   2. else the longest key contained in the id, e.g. `opus:` matches every Opus model
 #   3. else `default`
 # Add exact ids when you use older models with other prices. Each fable version has its own exact key: step 2 would
 # find `claude-fable-5` inside `claude-fable-5-2` and `claude-fable-5-1` and price them wrongly.
+#
+# `opus` and `sonnet` cover the 5.5 and 5.6 models: their prices are the same (platform.claude.com pricing, 2026-12).
+# Opus 4 / 20, cache read 0.20, cache write 5.00; Sonnet 2 / 10, cache read 0.10, cache write 2.50 (125%). There is no
+# `claude-sonnet-5` key: it is contained in `claude-sonnet-5-5` and `claude-sonnet-5-6`.
 #
 # `context_window` (optional, tokens) is the model's context window, used for the context fill level.
 # It is resolved like the price. A window Claude Code reports in the result (`modelUsage[<model>].contextWindow`) overrides it
@@ -55,7 +59,7 @@ sonnet:
   input: 2.00
   output: 10.00
   context_window: 1000000
-  cache_read: 0.20
+  cache_read: 0.10
 
 haiku:
   input: 1.00

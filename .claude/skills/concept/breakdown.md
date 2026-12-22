@@ -78,7 +78,8 @@ issue contains, so the pictures belong **in the issues, as images**, not as a fi
 ## Labels
 
 Per issue exactly **one** category; **one** effort label only with `issue-efforts=auto`, **one** model label only with
-an `issue-models` value other than `off`.
+an `issue-models` value other than `off`. Every body also names its labels in a `Labels:` line at its end
+([templates.md](templates.md#sub-issue)).
 
 **Category**
 

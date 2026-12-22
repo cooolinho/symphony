@@ -608,13 +608,13 @@ describe('prompt templates', () => {
     assert.doesNotMatch(await render(['effort: low']), /Labels:/);
   });
 
-  it('reads the default effort of the shipped WORKFLOW.md from CLAUDE_EFFORT', async () => {
+  it('reads the default effort of the shipped WORKFLOW.md from CLAUDE_EFFORT, else medium', async () => {
     const workflowPath = path.resolve(import.meta.dirname, '../WORKFLOW.md');
     const { definition } = await loadWorkflowFile(workflowPath);
     const effortOf = (env: Record<string, string>) =>
       resolveConfig(definition.config, { workflowPath, env, trackerDefaults }).claude.effort;
-    assert.equal(effortOf({}), null);
-    assert.equal(effortOf({ CLAUDE_EFFORT: '' }), null);
+    assert.equal(effortOf({}), 'medium');
+    assert.equal(effortOf({ CLAUDE_EFFORT: '' }), 'medium');
     assert.equal(effortOf({ CLAUDE_EFFORT: 'medium' }), 'medium');
     assert.throws(() => effortOf({ CLAUDE_EFFORT: 'hi' }), /claude\.effort must be one of/);
   });

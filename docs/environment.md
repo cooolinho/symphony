@@ -38,7 +38,7 @@ How the values get in:
 |---|---|---|
 | `GITHUB_PROJECT_OWNER` | owner of the first repository | Board owner, e.g. an organization, if it is not the owner of the first repository (not needed with a board URL). |
 | `CLAUDE_MODEL` | Claude Code default | Default model of the developer: an alias (`fable`, `opus`, `sonnet`, `haiku`) or a full model id. A `Model: <model>` label on an issue overrides it for that issue (create the labels with `npm run repo-init`); see [model per issue](usage.md#choosing-the-model-per-issue). |
-| `CLAUDE_EFFORT` | Claude Code default | Default effort: `low`, `medium`, `high`, `xhigh` or `max`. An `Effort: <level>` label overrides it; see [effort per issue](usage.md#choosing-the-effort-per-issue). |
+| `CLAUDE_EFFORT` | `medium` | Default effort: `low`, `medium`, `high`, `xhigh` or `max`. An `Effort: <level>` label overrides it; see [effort per issue](usage.md#choosing-the-effort-per-issue). |
 | `ANTHROPIC_API_KEY` | – | Instead of the Claude login or OAuth token; billed per use. |
 
 ## Dashboard and logs

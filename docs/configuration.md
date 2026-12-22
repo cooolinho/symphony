@@ -396,7 +396,7 @@ rank and the block is hidden.
 |---|---|---|
 | `model` | Claude Code default | Default model: alias (`fable`, `opus`, `sonnet`, `haiku`) or full model id. A role's `claude.model` and a `Model: <model>` issue label override it, see [Model per issue](#model-per-issue). |
 | `fallback_model` | none | Used when the primary model is overloaded. Left out for a session whose model is the same (the Agent SDK refuses that combination). |
-| `effort` | Claude Code default | `low`, `medium`, `high`, `xhigh`, `max`. The shipped `WORKFLOW.md` reads it from `CLAUDE_EFFORT`. A role's `claude.effort` and an `Effort: <level>` issue label override it, see [Effort per issue](#effort-per-issue). |
+| `effort` | `medium` | `low`, `medium`, `high`, `xhigh`, `max`. The shipped `WORKFLOW.md` reads it from `CLAUDE_EFFORT`, else `medium` (`${CLAUDE_EFFORT:-medium}`). A role's `claude.effort` and an `Effort: <level>` issue label override it, see [Effort per issue](#effort-per-issue). |
 | `permission_mode` | `auto` | `auto` (a classifier approves or blocks each action), `default`, `acceptEdits`, `dontAsk`, `plan`, `bypassPermissions`. See [agent-claude.md](agent-claude.md). |
 | `on_permission_request` | `deny` | Answer when Claude Code asks for approval: `deny` or `approve`. |
 | `allowed_tools` / `disallowed_tools` | `[]` | Claude Code permission rules, e.g. `"Bash(git push:*)"`. Tracker tools are always allowed; `AskUserQuestion` is always disallowed. |
@@ -406,7 +406,7 @@ rank and the block is hidden.
 | `sandbox` | none | Passed to Claude Code's sandbox settings (`enabled`, `network`, `filesystem`, …). |
 | `append_system_prompt` | none | Extra text appended to Claude Code's system prompt. |
 | `max_budget_usd` | none | Cost cap per agent session; the turn fails when it is exceeded. |
-| `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
+| `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 and 5-6 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
 | `persist_session` | `true` | Keep transcripts in `~/.claude/projects` so a session can be inspected with `claude --resume <id>`. |
 | `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a full test run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
 | `executable` | bundled CLI | Path to another Claude Code executable. |
@@ -1189,8 +1189,8 @@ logs `Claude Code is not using the requested permission mode` with the model.
 ### Effort per issue
 
 An issue label `Effort: <level>` picks the effort for that issue's sessions; issues without one use the effort of their
-[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT` in the shipped `WORKFLOW.md`; empty
-= Claude Code default). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
+[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT`, else `medium` in the shipped `WORKFLOW.md`,
+`${CLAUDE_EFFORT:-medium}`). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
 skips the label (the dry run shows `effort label on issue ignored by role policy`, the `run_dispatched` trace event
 `effort_label_ignored`). The prefix is matched
 case-insensitively and the space after the colon is optional. The value is lowercased and must be one of `low`,
