@@ -144,7 +144,7 @@ report.
 2. **Labels** per issue ([breakdown.md](breakdown.md#labels)): `concept`, the category (`feature`, `design`, `quality`
    or `maintenance`), with `issue-efforts=auto` exactly one `Effort: …`, with `issue-models` other than `off` exactly
    one `Model: …`. Epics carry
-   `epic` and `concept`, nothing else.
+   `epic` and `concept`, nothing else. The same names go into the issue's `Labels:` line (Phase 6).
 3. Decide the **milestone** once per run (the `milestone` argument, see above) and keep it for every call. With a
    name, `list_milestones(state: all)` tells whether it exists (`existing`) or will be created (`new`).
 4. Give every epic and issue a stable key and a unique title that starts with that key in parentheses:
@@ -169,9 +169,12 @@ all issues stay the same.
 Only with `create_sub_issue`, never with git, `gh` or the API. Templates for the texts: [templates.md](templates.md).
 
 1. Go through the issues in the order from Phase 4. Create an issue's epic as soon as its first issue is due:
-   `create_sub_issue(title, body, labels: ["epic", "concept"])`, without `parent`.
+   `create_sub_issue(title, body, labels: ["epic", "concept"])`, without `parent`. The body ends with the line
+   ``Labels: `epic`, `concept` `` ([templates.md](templates.md#epic)).
 2. The issue: `create_sub_issue(title, body, labels, parent: <number of the epic>, blocked_by: [<numbers of the blockers>])`.
-   The line `Blocked by #N` (literally, in English) additionally goes into the text, directly below the goal.
+   The line `Blocked by #N` (literally, in English) additionally goes into the text, directly below the goal. The
+   body ends with the `Labels:` line, which names exactly the labels of the `labels` argument
+   ([templates.md](templates.md#sub-issue)).
    With a milestone, pass `milestone: "<title>"` on **every** call, epics and issues alike (the tool creates the
    milestone on the first call and reuses it). If a call fails with `invalid_argument` because the milestone is closed,
    switch the milestone off for the rest of the run, repeat the call without it and note it in the report.
@@ -182,7 +185,8 @@ Only with `create_sub_issue`, never with git, `gh` or the API. Templates for the
    relative path (it does not resolve in an issue), no branch name (it moves), no `raw.githubusercontent.com` (it
    fails in private repositories). An image that two issues need is embedded in both: every issue must stand on its own.
 4. Remember the `number` of every result: you need it as `parent` and for `blocked_by`. Watch for `unknown_labels`
-   (label missing in the repository, the issue was created without it), `unknown_blockers`, `warnings` (also an issue that kept a different milestone) and `remaining`. The `milestone` of the
+   (label missing in the repository, the issue was created without it; the name stays in the `Labels:` line, and Symphony
+   adds the label to the issue once it exists in the repository), `unknown_blockers`, `warnings` (also an issue that kept a different milestone) and `remaining`. The `milestone` of the
    result says whether it was created.
 5. Stop at the first `limit_reached`: all further issues go into the report under "Not created". The limit counts
    epics too; that is why you create an epic only when it gets its first issue.

@@ -1705,6 +1705,7 @@ ${PIPELINE_JS}
       }
       extra.push(list);
     }
+    if (issue.missing_labels && issue.missing_labels.length) extra.push(el('div', 'Labels fehlen im Repository: ' + issue.missing_labels.join(', '), 'issue-note issue-missing-labels'));
     if (issue.dispatch_note) extra.push(el('div', '⚠ ' + issue.dispatch_note, 'issue-note'));
     patchChildren($('issue-extra'), extra);
   }
