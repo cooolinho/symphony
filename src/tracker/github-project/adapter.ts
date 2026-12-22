@@ -186,6 +186,11 @@ export class GithubProjectAdapter implements TrackerAdapter {
     this.#fetch = fetchImpl;
   }
 
+  /** Replaces `settings.repositories`, which `inRepositoryScope` reads on every fetch (#690). */
+  setRepositoryScope(repositories: readonly string[] | null): void {
+    this.settings.repositories = repositories === null ? null : new Set(repositories.map((name) => name.trim().toLowerCase()));
+  }
+
   apiBudget(): TrackerApiBudget | null {
     return this.client.rateLimit();
   }

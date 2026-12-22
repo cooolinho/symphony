@@ -369,6 +369,11 @@ export interface TrackerAdapter {
   board?(): Promise<BoardLink | null>;
   /** Repository the issue belongs to (`owner/name`), used to group the run history. */
   issueRepository?(issue: Issue): string | null;
+  /**
+   * Replaces the repositories the adapter serves (#690): the effective list of the dashboard; null = every repository of
+   * the board. Both fetches apply it from the next call; absent = the tracker has no repository scope.
+   */
+  setRepositoryScope?(repositories: readonly string[] | null): void;
   /** Identifiers of the issue's open sub-issues, for roles with `wait_for_sub_issues`; absent = the tracker has none. */
   openSubIssues?(issue: Issue): string[];
   /**

@@ -19,6 +19,7 @@ function input(overrides: Partial<PlanInput> = {}, front: Record<string, unknown
     gate: null,
     waitingForSubIssues: () => [],
     repositoryOrder: [],
+    pausedRepositories: new Set(),
     ...overrides,
   };
 }
@@ -392,5 +393,51 @@ describe('dispatch plan', () => {
   it('formats reason times in UTC', () => {
 
     assert.equal(planTime(new Date('2026-10-03T18:00:59Z')), '2026-10-03 18:00 UTC');
+  });
+});
+
+describe('dispatch plan: paused repositories (#690)', () => {
+  const held = new Set(['acme/held']);
+  const heldIssue = (id: string, extra: Partial<Issue> = {}) => makeIssue({ id, identifier: `acme/held#${id}`, ...extra });
+
+  it('new candidates, continuations and due retries of a paused repository wait with repository_hold and take no slot', () => {
+    const plan = planDispatch(
+      input(
+        {
+          pausedRepositories: held,
+          retries: [retry(heldIssue('cont', { priority: 1 }), 'continuation', { dueAt: at(1_000) }), retry(heldIssue('retry', { priority: 1 }), 'failure')],
+          candidates: [heldIssue('new', { priority: 1 }), makeIssue({ id: 'free', priority: 4 })],
+        },
+        { agent: { max_concurrent_agents: 1 } },
+      ),
+    );
+    const byId = new Map(plan.map((item) => [item.issueId, item]));
+    for (const id of ['cont', 'retry', 'new']) {
+      assert.equal(byId.get(id)?.decision, 'wait', id);
+      assert.equal(byId.get(id)?.reason.code, 'repository_hold', id);
+      assert.equal(byId.get(id)?.reason.text, 'repository acme/held paused by the operator', id);
+    }
+    assert.equal(byId.get('free')?.decision, 'start', 'the only slot goes to the issue of the free repository');
+    assert.equal(byId.get('free')?.reason.code, 'ready');
+  });
+
+  it('blocked and missing_label come before repository_hold; inactive wins for a waiting retry', () => {
+    const plan = planDispatch(
+      input(
+        {
+          pausedRepositories: held,
+          retries: [retry(heldIssue('gone', { state: 'Human Review' }), 'continuation', { dueAt: at(1_000) })],
+          candidates: [heldIssue('blocked', { labels: ['ai'], dispatchable: false }), heldIssue('unlabeled', { labels: [] }), heldIssue('ok', { labels: ['ai'] })],
+        },
+        { tracker: { kind: 'github_project', required_labels: ['ai'], provider: { owner: 'acme', project_number: 1, token: 't' } } },
+      ),
+    );
+    const codes = Object.fromEntries(plan.map((item) => [item.issueId, item.reason.code]));
+    assert.deepEqual(codes, { blocked: 'blocked', unlabeled: 'missing_label', ok: 'repository_hold', gone: 'inactive' });
+  });
+
+  it('without paused repositories nothing waits with repository_hold', () => {
+    const plan = planDispatch(input({ candidates: [heldIssue('new')] }));
+    assert.equal(plan[0]?.reason.code, 'ready');
   });
 });

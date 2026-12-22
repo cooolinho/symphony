@@ -3965,14 +3965,24 @@ describe('repository order set on the dashboard (#675)', () => {
     const s = setup({ front: front(), env: env('owner/a,owner/b,owner/c') });
     assert.deepEqual(snapshot(s).repository_order, {
       source: 'env',
-      repositories: [{ name: 'owner/a', rank: 1, open_issues: 0 }, { name: 'owner/b', rank: 2, open_issues: 0 }, { name: 'owner/c', rank: 3, open_issues: 0 }],
+      customized: false,
+      repositories: [
+        { name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 },
+        { name: 'owner/b', rank: 2, paused: false, source: 'env', open_issues: 0 },
+        { name: 'owner/c', rank: 3, paused: false, source: 'env', open_issues: 0 },
+      ],
     });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/c', 'OWNER/A', 'owner/b'] });
     assert.deepEqual(result, {
       ok: true,
       changed: true,
       source: 'dashboard',
-      repositories: [{ name: 'owner/c', rank: 1 }, { name: 'owner/a', rank: 2 }, { name: 'owner/b', rank: 3 }],
+      customized: true,
+      repositories: [
+        { name: 'owner/c', rank: 1, paused: false, source: 'env' },
+        { name: 'owner/a', rank: 2, paused: false, source: 'env' },
+        { name: 'owner/b', rank: 3, paused: false, source: 'env' },
+      ],
     });
     assert.equal(snapshot(s).repository_order.source, 'dashboard');
 
@@ -4003,7 +4013,11 @@ describe('repository order set on the dashboard (#675)', () => {
 
   it('refuses an order with a single repository', async () => {
     const s = setup({ front: front(), env: env('owner/a') });
-    assert.deepEqual(snapshot(s).repository_order, { source: 'env', repositories: [{ name: 'owner/a', rank: 1, open_issues: 0 }] });
+    assert.deepEqual(snapshot(s).repository_order, {
+      source: 'env',
+      customized: false,
+      repositories: [{ name: 'owner/a', rank: 1, paused: false, source: 'env', open_issues: 0 }],
+    });
     const result = await s.orchestrator.updateRepositoryOrder({ order: ['owner/a'] });
     assert.match(result.ok === false && result.reason === 'invalid' ? result.message : '', /at least two/);
   });

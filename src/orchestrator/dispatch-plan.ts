@@ -3,7 +3,7 @@ import { modelFamilyOf } from '../agent/rate-limit.ts';
 import type { Issue } from '../tracker/types.ts';
 import { normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
 import { roleFor, roleName } from '../workflow/roles.ts';
-import { hasRequiredFields, hasRequiredLabels, isActiveState, sortForDispatch } from './eligibility.ts';
+import { hasRequiredFields, hasRequiredLabels, isActiveState, issueRepositoryKey, sortForDispatch } from './eligibility.ts';
 import { activeReservations, heldForOtherRoles } from './limits.ts';
 
 /**
@@ -18,6 +18,7 @@ export type PlanReasonCode =
   | 'backoff'
   | 'session_limit'
   | 'model_hold'
+  | 'repository_hold'
   | 'waiting_for_sub_issues'
   | 'inactive'
   | 'paused'
@@ -80,6 +81,11 @@ export interface PlanInput {
    * `[]` = no rank. Required so every caller (tick, retry timers, --dry-run, dashboard) passes the same order.
    */
   repositoryOrder: readonly string[];
+  /**
+   * Lowercased `owner/name` keys of the repositories paused on the dashboard (#690): their issues start no new session
+   * and take no slot. Required for the same reason as `repositoryOrder`.
+   */
+  pausedRepositories: ReadonlySet<string>;
 }
 
 export interface PlanItem {
@@ -170,6 +176,12 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     return hold.until === null || hold.until.getTime() > now.getTime() ? { model: family, until: hold.until } : null;
   };
 
+  const repositoryHold = (issue: PlanIssue): PlanReason | null => {
+    if (input.pausedRepositories.size === 0) return null;
+    const key = issueRepositoryKey(issue);
+    return key !== '' && input.pausedRepositories.has(key) ? { code: 'repository_hold', text: `repository ${key} paused by the operator` } : null;
+  };
+
   /** Hands out a slot, or names what is missing: a column limit, else a free slot, else one not reserved for other roles. */
   const claimSlot = (issue: PlanIssue): PlanReason | null => {
     const { state } = issue;
@@ -219,12 +231,13 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     const retry = byIssue.get(issue.id) as PlanRetry;
     const hold = holdOf(issue);
     const reason: PlanReason =
-      hold !== null
+      repositoryHold(issue) ??
+      (hold !== null
         ? holdReason(hold)
         : (claimSlot(issue) ?? {
             code: 'ready',
             text: retry.kind === 'continuation' ? 'continues its session' : `retry ${retry.attempt} starts now`,
-          });
+          }));
     items.push(item(issue, 'next', retry.kind, reason, retry.dueAt));
   }
 
@@ -245,8 +258,10 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     }
     const subIssues = input.waitingForSubIssues(issue);
     const hold = holdOf(issue);
-    let reason: PlanReason | null;
-    if (subIssues.length > 0) reason = { code: 'waiting_for_sub_issues', text: `waiting for sub-issues ${subIssues.join(', ')}` };
+    let reason: PlanReason | null = repositoryHold(issue);
+    if (reason !== null) {
+      // A paused repository: no slot, no other gate.
+    } else if (subIssues.length > 0) reason = { code: 'waiting_for_sub_issues', text: `waiting for sub-issues ${subIssues.join(', ')}` };
     else if (hold !== null) reason = holdReason(hold);
     else if (input.gate !== null) {
       reason = { code: 'session_limit', text: `new sessions paused until ${planTime(input.gate.until)}: session limit (${windowWords(input.gate.window)})` };
@@ -258,13 +273,15 @@ export function planDispatch(input: PlanInput): PlanItem[] {
   // Waiting for a time: backoff, session limits, model holds; soonest first.
   const waiting = input.retries.filter((retry) => !retry.due || !active(retry)).sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
   for (const retry of waiting) {
-    // An operator hold has no end: the retry waits for the release, whatever its own due time says.
+    // An operator hold has no end: the retry waits for the release, whatever its own due time says. `inactive` comes
+    // first, then a paused repository (#690), then an operator hold of the model.
     const hold = holdOf(retry.issue);
     const reason: PlanReason = !active(retry)
       ? { code: 'inactive', text: `left the active columns ("${retry.issue.state}"); released at ${planTime(retry.dueAt)}` }
-      : hold !== null && hold.until === null
-        ? holdReason(hold)
-        : waitingRetryReason(retry);
+      : (repositoryHold(retry.issue) ??
+        (hold !== null && hold.until === null
+          ? holdReason(hold)
+          : waitingRetryReason(retry)));
     items.push(item(retry.issue, 'waiting', retry.kind, reason, retry.dueAt));
   }
 

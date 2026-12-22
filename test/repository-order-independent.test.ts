@@ -232,30 +232,32 @@ describe('effectiveRepositoryOrder (#675)', () => {
 describe('repositoryOrderJson (#675)', () => {
   it('reports source "env" without an override and ranks from 1', async () => {
     const { repositoryOrderJson } = await repositoryOrder();
-    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], null), {
+    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b'], { added: [], removed: [], paused: [], order: null }), {
       source: 'env',
+      customized: false,
       repositories: [
-        { name: 'owner/a', rank: 1 },
-        { name: 'owner/b', rank: 2 },
+        { name: 'owner/a', rank: 1, paused: false, source: 'env' },
+        { name: 'owner/b', rank: 2, paused: false, source: 'env' },
       ],
     });
   });
 
   it('reports source "dashboard" with an override and lists the effective order', async () => {
     const { repositoryOrderJson } = await repositoryOrder();
-    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b', 'owner/c'], ['owner/c', 'owner/gone', 'owner/a']), {
+    assert.deepEqual(repositoryOrderJson(['owner/a', 'owner/b', 'owner/c'], { added: [], removed: [], paused: [], order: ['owner/c', 'owner/gone', 'owner/a'] }), {
       source: 'dashboard',
+      customized: true,
       repositories: [
-        { name: 'owner/c', rank: 1 },
-        { name: 'owner/a', rank: 2 },
-        { name: 'owner/b', rank: 3 },
+        { name: 'owner/c', rank: 1, paused: false, source: 'env' },
+        { name: 'owner/a', rank: 2, paused: false, source: 'env' },
+        { name: 'owner/b', rank: 3, paused: false, source: 'env' },
       ],
     });
   });
 
   it('reports "dashboard" for every override that is not null, also an empty one', async () => {
     const { repositoryOrderJson } = await repositoryOrder();
-    const json = repositoryOrderJson(['owner/a', 'owner/b'], []);
+    const json = repositoryOrderJson(['owner/a', 'owner/b'], { added: [], removed: [], paused: [], order: [] });
     assert.equal(json.source, 'dashboard');
     assert.deepEqual(json.repositories.map((entry) => entry.name), ['owner/a', 'owner/b']);
   });
@@ -346,6 +348,7 @@ describe('planDispatch with repositoryOrder (#675)', () => {
       gate: null,
       waitingForSubIssues: () => [],
       repositoryOrder: [],
+      pausedRepositories: new Set(),
       ...overrides,
     };
   }
