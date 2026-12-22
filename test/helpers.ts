@@ -8,7 +8,9 @@ import type { Clock, Timers, WorkflowSource } from '../src/orchestrator/orchestr
 import type { WorkspaceIntegration } from '../src/integrations/types.ts';
 import { isCreatableLabel } from '../src/tracker/github-project/labels.ts';
 import type {
+  AddExistingLabelsResult,
   AddLabelsResult,
+  FetchIssuesOptions,
   AgentToolSpec,
   AutoMergeResult,
   BoardLink,
@@ -77,7 +79,15 @@ export class FakeTracker implements TrackerAdapter {
   readonly kind = 'github_project';
   issues = new Map<string, Issue>();
   failNext: Error | null = null;
-  calls = { byStates: 0, byIds: 0, statusOptions: 0, readResults: 0 };
+  calls = { byStates: 0, byIds: 0, statusOptions: 0, readResults: 0, labelLookups: 0 };
+  /** Options of every `fetchIssuesByStates` call, in order. */
+  fetchOptions: Array<{ states: string[]; options: FetchIssuesOptions | undefined }> = [];
+  /** Set to give the tracker backlog columns (read with the board for the `Labels:` line). */
+  backlogColumns?: () => string[];
+  /** Labels `addExistingLabels` wrote, one entry per issue and call. */
+  labelWrites: Array<{ issueId: string; names: string[] }> = [];
+  /** Set to make `addExistingLabels` report this error for every request. */
+  failLabelSync: string | null = null;
   /** Set to give the tracker a board; adapters without it skip the column check. */
   statusOptions?: () => Promise<string[]>;
   /** Set to give the tracker a board link (name and https URL); trackers without it have none. */
@@ -137,8 +147,9 @@ export class FakeTracker implements TrackerAdapter {
     return new Date(Math.max(...times) + 1000);
   }
 
-  async fetchIssuesByStates(states: string[]): Promise<Issue[]> {
+  async fetchIssuesByStates(states: string[], options?: FetchIssuesOptions): Promise<Issue[]> {
     this.calls.byStates++;
+    this.fetchOptions.push({ states: [...states], options });
     this.#maybeFail();
     if (states.length === 0) return [];
     const wanted = new Set(states.map(normalizeStateName));
@@ -237,6 +248,22 @@ export class FakeTracker implements TrackerAdapter {
     const current = this.issues.get(issue.id)?.labels ?? issue.labels;
     this.set(issue.id, { labels: [...new Set([...current, ...result.added.map((name) => name.toLowerCase())])] });
     return result;
+  }
+
+  /** Like the GitHub adapter: one lookup per call, never creates a label, at most one write per issue. */
+  async addExistingLabels(requests: ReadonlyArray<{ issue: Issue; names: string[] }>): Promise<AddExistingLabelsResult[]> {
+    this.calls.labelLookups++;
+    return requests.map(({ issue, names }) => {
+      if (this.failLabelSync !== null) return { issue, added: [], unknown: [], error: this.failLabelSync };
+      const added = names.filter((name) => this.#hasLabel(name));
+      const unknown = names.filter((name) => !this.#hasLabel(name));
+      if (added.length > 0) {
+        this.labelWrites.push({ issueId: issue.id, names: [...added] });
+        const current = this.issues.get(issue.id)?.labels ?? issue.labels;
+        this.set(issue.id, { labels: [...new Set([...current, ...added.map((name) => name.toLowerCase())])] });
+      }
+      return { issue, added, unknown, error: null };
+    });
   }
 
   async removeLabels(issue: Issue, names: string[]): Promise<RemoveLabelsResult> {

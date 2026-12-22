@@ -30,6 +30,8 @@ Title: `(E<n>) Epic: <area>`, e.g. `(E2) Epic: Invoices` · Labels: `epic`, `con
 
 This issue is a container: it stays in the backlog and is not implemented. Close it when all sub-issues are done.
 Part of concept #<concept issue>.
+
+Labels: `epic`, `concept`
 ```
 
 ## Sub-issue
@@ -69,11 +71,19 @@ Blocked by #<n>
 
 Category: <feature|design|quality|maintenance> · Size: <S|M> · Risk: <low|medium|high> ·
 Part of epic #<epic> in concept #<concept issue>.
+
+Labels: `concept`, `<category>`, `Effort: <level>`, `Model: <model>`, `manual-merge`
 ```
 
 The section "Mockups and screenshots" is only there if the plan assigns images to the issue. The link is always built as
 `https://<host>/<owner>/<repo>/blob/<full commit hash>/<url-encoded path>?raw=true` (host, owner and repository from the
 issue URL, the hash from Phase 1); this form also works in private repositories.
+
+The last line of every body, after a blank line, is the `Labels:` line: it names exactly the labels you pass in the
+`labels` argument of the call, each in backticks, separated by commas, at the start of the line and outside any code
+block. Drop the names that do not apply (no `Effort: …` with `issue-efforts=off`, no `Model: …` with `issue-models=off`,
+`manual-merge` only where the plan sets it). Keep a name in the line even if the repository lacks the label: Symphony
+adds it to the issue as soon as the label exists, and never creates one itself.
 
 The line `Blocked by #<n>` is only there for issues with a dependency, directly below the goal. A pure refactoring
 starts with `/refactor-safely` on the first line; `Blocked by` follows below it.

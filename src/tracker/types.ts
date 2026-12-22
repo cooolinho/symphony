@@ -250,6 +250,26 @@ export interface AddLabelsResult {
   unknown: string[];
 }
 
+/** Outcome of one request of `addExistingLabels`. */
+export interface AddExistingLabelsResult {
+  issue: Issue;
+  /** Labels added to the issue, as the tracker spells them. */
+  added: string[];
+  /** Requested labels the repository does not have (never created). */
+  unknown: string[];
+  /** Why the request failed (lookup or write); null when it succeeded. */
+  error: string | null;
+}
+
+/** Options of `fetchIssuesByStates`. */
+export interface FetchIssuesOptions {
+  /**
+   * Columns nothing is started from (the backlog): the adapter may answer an unchanged issue there from a cache, so
+   * its `blocked_by` and `dispatchable` can be stale.
+   */
+  quietStates?: string[];
+}
+
 export interface RemoveLabelsResult {
   /** Existing labels detached from the issue (a label the issue did not carry is a no-op). */
   removed: string[];
@@ -290,7 +310,7 @@ export interface BoardLink {
 
 export interface TrackerAdapter {
   readonly kind: string;
-  fetchIssuesByStates(stateNames: string[]): Promise<Issue[]>;
+  fetchIssuesByStates(stateNames: string[], options?: FetchIssuesOptions): Promise<Issue[]>;
   fetchIssuesByIds(issueIds: string[]): Promise<Issue[]>;
   agentToolSpecs(): AgentToolSpec[];
   /** Extra non-secret variables for workspace hooks (e.g. which repository to clone). */
@@ -354,6 +374,13 @@ export interface TrackerAdapter {
    */
   addLabels?(issue: Issue, names: string[], options?: { create?: boolean }): Promise<AddLabelsResult>;
   removeLabels?(issue: Issue, names: string[]): Promise<RemoveLabelsResult>;
+  /**
+   * Adds the labels of each request that exist in the issue's repository, with one label lookup per repository and at
+   * most one write per issue; never creates a label and never throws (failures are in `error`).
+   */
+  addExistingLabels?(requests: ReadonlyArray<{ issue: Issue; names: string[] }>): Promise<AddExistingLabelsResult[]>;
+  /** Backlog columns, read with the board so the `Labels:` line of an issue applies before it is started. */
+  backlogColumns?(): string[];
   /** Remaining budget of the tracker API from the last response; null while unknown, absent when the tracker has none. */
   apiBudget?(): TrackerApiBudget | null;
 }

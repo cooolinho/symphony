@@ -30,6 +30,7 @@ function itemNode(id: string, options: { status?: string | null; repo?: string; 
     __typename: 'ProjectV2Item',
     id,
     isArchived: false,
+    updatedAt: '2026-09-02T09:00:00Z',
     project: { id: options.project ?? 'PVT_1' },
     status: status === null ? null : { name: status, optionId: option?.id ?? 'ox', updatedAt: '2026-09-02T08:30:04Z' },
     content:
@@ -62,8 +63,9 @@ function boardEntry(node: Json): Json {
   return {
     id: node.id,
     isArchived: false,
+    updatedAt: node.updatedAt,
     status: node.status,
-    content: content.__typename === 'Issue' ? { __typename: 'Issue', repository: content.repository } : { __typename: content.__typename },
+    content: content.__typename === 'Issue' ? { __typename: 'Issue', updatedAt: content.updatedAt, repository: content.repository } : { __typename: content.__typename },
   };
 }
 
@@ -2548,5 +2550,93 @@ describe('github_project create_sub_issue milestone: edge cases (test round 1)',
     assert.ok(tool);
     const list = dataOf(await tool.execute({}, { issue: issue as Issue })).milestones as Json[];
     assert.deepEqual(list, [{ title: '1.5.0', number: 2, state: 'OPEN', url: 'https://github.com/acme/app/milestone/2' }]);
+  });
+});
+
+describe('github_project Labels: line sync (#684)', () => {
+  const count = (github: FakeGithub, op: string) => github.requests.filter((r) => r.op === op).length;
+
+  it('adds existing labels to three issues of one repository with one lookup and one write per issue', async () => {
+    const github = new FakeGithub().add(itemNode('A', { number: 1 }), itemNode('B', { number: 2 }), itemNode('C', { number: 3 }));
+    github.labels.set('bug', 'L_bug').set('model: opus', 'L_opus');
+    github.labelSpelling.set('model: opus', 'Model: opus');
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    const issues = await tracker.fetchIssuesByIds(['A', 'B', 'C']);
+    github.requests.length = 0;
+    const results = await tracker.addExistingLabels([
+      { issue: issues[0]!, names: ['bug'] },
+      { issue: issues[1]!, names: ['model: OPUS', 'Type: Feature'] },
+      { issue: issues[2]!, names: ['nothing'] },
+    ]);
+    assert.deepEqual(
+      results.map((r) => [r.added, r.unknown, r.error]),
+      [[['bug'], [], null], [['Model: opus'], ['Type: Feature'], null], [[], ['nothing'], null]],
+    );
+    assert.equal(count(github, 'SymphonyLabels'), 1);
+    assert.equal(count(github, 'SymphonyAddLabels'), 2);
+    assert.equal(count(github, 'SymphonyCreateLabel'), 0, 'never creates a label, not even Type:');
+    assert.equal(count(github, 'SymphonyRemoveLabels'), 0);
+  });
+
+  it('makes one lookup per repository, and reports a failed lookup per issue without throwing', async () => {
+    const github = new FakeGithub().add(itemNode('A', { number: 1 }), itemNode('B', { number: 2, repo: 'acme/other' }));
+    github.labels.set('bug', 'L_bug');
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    const [a, b] = await tracker.fetchIssuesByIds(['A', 'B']);
+    github.requests.length = 0;
+    await tracker.addExistingLabels([{ issue: a!, names: ['bug'] }, { issue: b!, names: ['bug'] }]);
+    assert.equal(count(github, 'SymphonyLabels'), 2);
+
+    github.overrides.set('SymphonyLabels', () => ({ status: 500, body: { message: 'boom' } }));
+    const results = await tracker.addExistingLabels([{ issue: a!, names: ['bug'] }]);
+    assert.equal(results[0]?.added.length, 0);
+    assert.equal(typeof results[0]?.error, 'string');
+  });
+
+  it('names the backlog column (sub_issue_status) as the column to sync quietly', () => {
+    const tracker = adapter(new FakeGithub(), { sub_issue_status: 'Ideas' }) as Required<TrackerAdapter>;
+    assert.deepEqual(tracker.backlogColumns(), ['Ideas']);
+  });
+
+  it('fetches an unchanged issue of a quiet column only once, and again after it changed', async () => {
+    const github = new FakeGithub().add(itemNode('Q', { status: 'Backlog', number: 5 }), itemNode('T', { number: 6 }));
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    const detailIds = () => github.requests.filter((r) => r.op === 'SymphonyItemDetails').flatMap((r) => r.variables.ids as string[]);
+
+    const first = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(first.map((i) => [i.id, i.state]).sort(), [['Q', 'Backlog'], ['T', 'Todo']]);
+    const second = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(second.map((i) => i.id).sort(), ['Q', 'T']);
+    assert.deepEqual(detailIds().filter((id) => id === 'Q'), ['Q'], 'one detail fetch over two passes');
+    assert.equal(detailIds().filter((id) => id === 'T').length, 2, 'active columns are always fetched');
+
+    second.find((i) => i.id === 'Q')!.labels.push('mutated');
+    const third = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(third.find((i) => i.id === 'Q')?.labels, [], 'callers get a copy of the cached issue');
+
+    ((github.items.get('Q') as Json).content as Json).updatedAt = '2026-09-03T10:00:00Z';
+    await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.equal(detailIds().filter((id) => id === 'Q').length, 2, 'a changed issue is fetched again');
+  });
+
+  it('leaves the changed quiet items out when their details fail, and still returns the active columns', async () => {
+    const github = new FakeGithub().add(itemNode('Q', { status: 'Backlog', number: 5 }), itemNode('T', { number: 6 }));
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    github.overrides.set('SymphonyItemDetails', (variables) =>
+      (variables.ids as string[]).includes('Q') ? { status: 200, body: { errors: [{ message: 'backlog boom' }] } } : undefined,
+    );
+    const issues = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(issues.map((i) => i.id), ['T']);
+    github.overrides.delete('SymphonyItemDetails');
+    const again = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(again.map((i) => i.id).sort(), ['Q', 'T'], 'fetched again on the next call');
+  });
+
+  it('keeps no cache without quietStates', async () => {
+    const github = new FakeGithub().add(itemNode('Q', { status: 'Backlog', number: 5 }));
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    await tracker.fetchIssuesByStates(['Backlog']);
+    await tracker.fetchIssuesByStates(['Backlog']);
+    assert.equal(github.requests.filter((r) => r.op === 'SymphonyItemDetails').length, 2);
   });
 });

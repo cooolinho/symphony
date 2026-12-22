@@ -35,12 +35,13 @@ export const PROJECT_ITEMS_QUERY = /* GraphQL */ `
           nodes {
             id
             isArchived
+            updatedAt
             status: fieldValueByName(name: $statusField) {
               ... on ProjectV2ItemFieldSingleSelectValue { name optionId }
             }
             content {
               __typename
-              ... on Issue { repository { nameWithOwner } }
+              ... on Issue { updatedAt repository { nameWithOwner } }
             }
           }
         }
