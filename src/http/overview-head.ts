@@ -1,6 +1,6 @@
 /**
  * Title block of the overview: subtitle with teams, free-slot queue and last poll, and the status chips (tracker,
- * workflow, watchdog, write clashes, dispatch pause, repositories). Like overview-teams.ts it is inlined into the page (HEAD_CSS/HEAD_JS after BASE_JS and
+ * workflow, watchdog, write clashes, dispatch pause, repositories); the subtitle ends with the total duration forecast. Like overview-teams.ts it is inlined into the page (HEAD_CSS/HEAD_JS after BASE_JS and
  * ALERTS_JS) and unit-testable in a vm; all top-level names start with `head`/`HEAD_`.
  */
 export const HEAD_CSS = `
@@ -44,6 +44,26 @@ export const HEAD_JS = `
     };
   }
 
+  // The total duration forecast (docs/usage.md#duration-forecast-dauer-prognose): "Alles Offene fertig ca. 16:45 (ohne 2 pausierte Issues)";
+  // '' without the field or without open issues.
+  function headForecast(state, now) {
+    const f = state && state.duration_forecast;
+    if (!f) return '';
+    const without = f.without || {};
+    const paused = (without.paused || 0) + (without.model_hold || 0) + (without.dispatch_paused || 0);
+    let other = 0;
+    for (const [reason, count] of Object.entries(without)) if (!['paused', 'model_hold', 'dispatch_paused'].includes(reason)) other += count || 0;
+    const overdue = f.overdue || 0;
+    if (!f.issues && !paused && !other && !overdue) return '';
+    const eta = f.eta ? Date.parse(f.eta) : NaN;
+    const head = !Number.isNaN(eta) && eta > now ? 'Alles Offene fertig ca. ' + fmtEtaClock(f.eta, now) : 'Alles Offene: keine Prognose';
+    const notes = [];
+    if (paused) notes.push(paused === 1 ? 'ohne 1 pausiertes Issue' : 'ohne ' + paused + ' pausierte Issues');
+    if (other) notes.push(other + ' ohne Prognose');
+    if (overdue) notes.push(overdue + ' länger als üblich');
+    return head + (notes.length ? ' (' + notes.join(', ') + ')' : '');
+  }
+
   function headSubtitle(state, now) {
     const n = headCounts(state);
     const tick = state && state.health && state.health.last_tick_at ? Date.parse(state.health.last_tick_at) : NaN;
@@ -51,7 +71,8 @@ export const HEAD_JS = `
       n.playing === 1 ? '1 Team spielt' : n.playing + ' Teams spielen',
       n.waiting === 1 ? '1 wartet auf einen Slot' : n.waiting + ' warten auf einen Slot',
       Number.isNaN(tick) ? 'noch kein Poll' : 'letzter Poll vor ' + Math.max(0, Math.round((now - tick) / 1000)) + ' s',
-    ].join(' · ');
+      headForecast(state, now),
+    ].filter(Boolean).join(' · ');
   }
 
   function headStamp(iso) {

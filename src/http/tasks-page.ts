@@ -111,6 +111,7 @@ export const TASKS_CSS = `
   .task-repo { font: 11.5px var(--mono); color: var(--fg-3, var(--muted)); overflow-wrap: anywhere; }
   .task-reason { align-self: flex-start; padding: 5px 10px; border-radius: 10px; font-size: 12px; overflow-wrap: anywhere; }
   .task-missing { font-size: 12px; color: var(--amber); overflow-wrap: anywhere; }
+  .task-eta { font-size: 12px; color: var(--fg-2, var(--muted)); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .task-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .task-owner { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2, var(--muted)); }
   .task-owner-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
@@ -260,7 +261,8 @@ export const TASKS_JS = `
     const right = col === 'next' ? [prio, 'Platz ' + rank].filter(Boolean).join(' · ') : prio;
     return { id, num: taskNumber(id), right, title: row.title || id, repo: row.repo || id.split('#')[0], tone: col === 'next' ? 'next' : TASK_COLUMNS.find((c) => c.key === col).tone,
       code: taskCode(row) || '', reason: taskReason(row, col, state), owner: taskOwner(row, col, state), verb: taskActionFor(row, col, rank),
-      missing: Array.isArray(row.missing_labels) ? row.missing_labels.map(String) : [] };
+      missing: Array.isArray(row.missing_labels) ? row.missing_labels.map(String) : [],
+      eta: durationForecastText(row.duration_forecast, Date.now()) };
   }
 
   function taskButton(identifier, verb) {
@@ -290,6 +292,12 @@ export const TASKS_JS = `
       card.append(why);
     }
     if (v.missing && v.missing.length) card.append(el('span', 'Labels fehlen im Repository: ' + v.missing.join(', '), 'task-missing'));
+    // Duration forecast (docs/usage.md#duration-forecast-dauer-prognose): the full text also in the title.
+    if (v.eta) {
+      const eta = el('span', v.eta, 'task-eta');
+      eta.setAttribute('title', 'Dauer-Prognose: ' + v.eta);
+      card.append(eta);
+    }
     const foot = el('div', null, 'task-foot');
     const owner = el('span', null, 'task-owner');
     if (v.owner) {
