@@ -1188,8 +1188,8 @@ logs `Claude Code is not using the requested permission mode` with the model.
 ### Effort per issue
 
 An issue label `Effort: <level>` picks the effort for that issue's sessions; issues without one use the effort of their
-[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT`, else `medium` in the shipped `WORKFLOW.md`; empty
-= Claude Code default). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
+[role](#roles) (`roles.<role>.claude.effort`), else `claude.effort` (`CLAUDE_EFFORT`, else `medium` in the shipped `WORKFLOW.md`,
+`${CLAUDE_EFFORT:-medium}`). Precedence: `Effort:` label > role effort > `claude.effort`; a role with `effort_label: ignore`
 skips the label (the dry run shows `effort label on issue ignored by role policy`, the `run_dispatched` trace event
 `effort_label_ignored`). The prefix is matched
 case-insensitively and the space after the colon is optional. The value is lowercased and must be one of `low`,
