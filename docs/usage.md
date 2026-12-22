@@ -752,9 +752,10 @@ asks a human to add an image there.
 **HTML mockups as images.** With `SYMPHONY_MOCKUPS_ENABLED=true` the agent has the tool `publish_mockup_images`: an
 HTML mockup of the concept (`.html`, `.htm` below the concept's folder) without an image of the same name next to it is
 rendered to `<name>.png` (headless Chromium, 1440 px wide, the whole page) and embedded like a PNG, marked "rendered
-from `<file>.html`". A PNG next to the HTML file always wins and nothing is rendered. Rendering is offline: the page
-loads only files of the concept folder (no other host, no file outside the folder, no symbolic link out of it), and the
-renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each and 150 s in all
+from `<file>.html`". A PNG next to the HTML file wins and nothing is rendered, except a PNG that Symphony rendered itself
+(its commit carries the `Symphony-Mockup-Path` trailer): that one is rendered again, so a changed mockup gets a new image.
+Rendering is offline: the page loads only files of the concept folder (no other host, no file outside the folder, no
+symbolic link out of it), and the renderer sees no token or setting of Symphony. Per call at most 20 mockups, 20 s each and 150 s in all by default
 ([settings](adapters/github-project.md#mockup-images)). Symphony commits every image through the GitHub API to the branch
 `symphony/concept-images-<issue>` with a pull request into the base branch, never directly to it; the issues link the
 image by the SHA of its commit, so the picture shows at once and still does after the merge. The skill merges that pull

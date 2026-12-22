@@ -431,7 +431,8 @@ A [role](../configuration.md#roles) with `publishes_mockups` (the shipped `analy
    page loads from a virtual origin that serves only regular files of the concept folder; anything else (other hosts,
    `file:`, WebSockets, a symbolic link out of the folder, hidden files) is refused, Chromium resolves no host name and
    reaches no proxy. The child gets no environment of Symphony (no token, no settings; only `PATH`,
-   `PLAYWRIGHT_BROWSERS_PATH`, an empty `HOME` and `TZ=UTC`) and is killed after `timeout_ms`. A mockup that fails
+   `PLAYWRIGHT_BROWSERS_PATH`, a new empty temporary `HOME` and `TZ=UTC`); it stops after `timeout_ms`, and the parent kills
+   it at the latest 5 s later. A mockup that fails
    returns `failed` with a `reason` (`timeout`, `too_tall`, `too_large`, `no_browser`, `invalid_path`, `limit`,
    `budget`, `github`, `error`); the other files go on. The image lands in `.issue-assets/mockups/<path>` of the
    workspace (kept out of git) for the agent to look at; nothing in the checkout changes.
