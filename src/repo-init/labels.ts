@@ -147,7 +147,7 @@ export async function applyLabelChanges(
 }
 
 /** False if the label exists after all: GitHub answers 422 for a duplicate name. */
-async function createLabel(github: GithubRestClient, repository: string, label: NewLabel): Promise<boolean> {
+export async function createLabel(github: Pick<GithubRestClient, 'createLabel' | 'getLabel'>, repository: string, label: NewLabel): Promise<boolean> {
   try {
     await github.createLabel(repository, label);
     return true;

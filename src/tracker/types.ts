@@ -308,6 +308,47 @@ export interface BoardLink {
   url: string;
 }
 
+/** Rights of the tracker token's account on a repository, highest first. */
+export type RepositoryPermission = 'admin' | 'maintain' | 'write' | 'triage' | 'read' | 'none';
+/** Why the account cannot work on a repository. */
+export type RepositoryAccessReason = 'not_found' | 'forbidden' | 'read_only' | 'archived' | 'issues_disabled';
+/** Findings that do not block a repository but need a look. */
+export type RepositorySetupHint = 'labels_missing' | 'board_empty' | 'board_unreachable';
+
+/** Result of the setup check of one repository. */
+export interface RepositorySetupCheck {
+  /** GitHub's spelling (full_name), else the input. */
+  repository: string;
+  /** When the check ran (ISO 8601). */
+  checked_at: string;
+  access: {
+    /** The account may read and comment on issues, set labels and push. */
+    ok: boolean;
+    permission: RepositoryPermission;
+    reason: RepositoryAccessReason | null;
+    /** What is missing, in English. */
+    message: string;
+  };
+  board: {
+    reachable: boolean;
+    title: string | null;
+    url: string | null;
+    /** An issue of the repository is on the board; null when unknown. */
+    has_issues: boolean | null;
+  };
+  /** Standard labels the repository lacks; null when the access is missing. */
+  labels: { missing: string[] } | null;
+  hints: RepositorySetupHint[];
+}
+
+/** Result of creating the missing standard labels. */
+export interface StandardLabelsResult {
+  /** Names of the labels created. */
+  created: string[];
+  /** One entry per label that could not be created, with the reason. */
+  failures: string[];
+}
+
 export interface TrackerAdapter {
   readonly kind: string;
   fetchIssuesByStates(stateNames: string[], options?: FetchIssuesOptions): Promise<Issue[]>;
@@ -317,6 +358,13 @@ export interface TrackerAdapter {
   hookEnvironment?(issue: Issue): Record<string, string>;
   /** Names of the board's status columns, for the preflight check of the configured columns. */
   statusOptions?(): Promise<string[]>;
+  /**
+   * Checks the setup of a repository (access, board, standard labels). Throws `invalid_argument` for an invalid name and
+   * the underlying error on network, server and rate-limit failures (these are not missing access).
+   */
+  checkRepository?(repository: string): Promise<RepositorySetupCheck>;
+  /** Creates the standard labels the repository lacks; existing labels stay untouched. Throws like `checkRepository`. */
+  createStandardLabels?(repository: string): Promise<StandardLabelsResult>;
   /** Name and URL of the board for the dashboard's board link; null when unknown or not https. */
   board?(): Promise<BoardLink | null>;
   /** Repository the issue belongs to (`owner/name`), used to group the run history. */
