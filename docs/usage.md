@@ -764,7 +764,7 @@ timeline and in the repository history. Before the first start of an issue its l
 ticks and then runs without the labels.
 
 To take a label off for good, remove it from the issue: once Symphony has seen a label of the line on the issue (or
-added it), it never adds it again, also after a restart (remembered in `<log dir>/labels/`). If you remove the label
+added it), it never adds it again, also after a restart (remembered in `<logDir>/labels/`, one file per repository). If you remove the label
 before Symphony saw it, also delete the name from the line.
 
 The two comment headings are always English, whatever the language of the concept, because later runs search for them.
