@@ -760,8 +760,10 @@ in backticks (at most 50 characters, at most 20 names). A label the line names b
 hint "Labels fehlen im Repository: …" on the task card and the issue page (`missing_labels` in the API); create it
 (`npm run repo-init` → *Standard labels*) and the next tick adds it. Each added label is a `label_synced` event on the
 timeline and in the repository history. Before the first start of an issue its labels are synced, so a `Model: …` or
-`Effort: …` label of the line already applies to the first run; if the sync fails, the start waits for up to three
-ticks and then runs without the labels.
+`Effort: …` label of the line already applies to the first run; if the sync fails, the first start waits for up to
+three ticks and then runs without the labels. Later starts of an issue that already ran never wait. A failing sync is
+a warning in the issue's log (once per failure series), not a tracker error; if the changed backlog issues cannot be
+read, the tick goes on without them.
 
 To take a label off for good, remove it from the issue: once Symphony has seen a label of the line on the issue (or
 added it), it never adds it again, also after a restart (remembered in `<logDir>/labels/`, one file per repository). If you remove the label

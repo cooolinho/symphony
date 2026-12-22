@@ -75,7 +75,8 @@ export class LabelSyncStore {
     const issues = this.#load(repo);
     const next = [...new Set(names.map(key).filter((name) => name !== ''))];
     const before = issues.get(identifier) ?? [];
-    if (before.length === next.length && before.every((name, index) => name === next[index])) return;
+    // The order does not matter: the same names in another order are no change and write nothing.
+    if (before.length === next.length && next.every((name) => before.includes(name))) return;
     if (next.length === 0) issues.delete(identifier);
     else issues.set(identifier, next);
     this.#dirty.add(repo);

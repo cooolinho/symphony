@@ -603,7 +603,10 @@ interface DispatchGate {
 }
 
 const RECENT_EVENTS = 50;
-/** Ticks the first start of an issue waits for a failing label sync of its `Labels:` line before it starts without. */
+/**
+ * Ticks the first start of an issue (one that never ran: no runs, no results, no archive) waits for a failing label
+ * sync of its `Labels:` line before it starts without. Later starts never wait.
+ */
 const LABEL_SYNC_HOLD_TICKS = 3;
 const TIMELINE_EVENTS = 2000;
 const MAX_SESSIONS = 20;
@@ -758,6 +761,8 @@ export class Orchestrator {
   #missingLabels = new Map<string, string[]>();
   /** Consecutive failed label syncs per issue id; the first start waits for at most LABEL_SYNC_HOLD_TICKS of them. */
   #labelSyncFailures = new Map<string, number>();
+  /** Issues whose label sync failed in the last tick; a failure series is logged once, when it starts. */
+  #labelSyncFailing = new Set<string>();
   /** Issues whose record the label sync created (unclaimed): dropped when the issue leaves the fetched columns. */
   #syncRecords = new Set<string>();
 
@@ -1461,7 +1466,8 @@ export class Orchestrator {
    * one lookup per repository (`addExistingLabels`); never creates or removes a label. A declared label Symphony once
    * saw on the issue or added is settled (`LabelSyncStore`) and not added again, so a label removed by hand stays off.
    * Updates `issue.labels` in place, so the first run's model and effort see them. Returns the issues whose sync failed
-   * (their first start waits, for at most LABEL_SYNC_HOLD_TICKS ticks). Never throws.
+   * and never ran (their first start waits, for at most LABEL_SYNC_HOLD_TICKS ticks). A failure is a warning in the
+   * issue's log, once per failure series; it never marks the tracker as failing. Never throws.
    */
   async #syncDeclaredLabels(issues: readonly Issue[], adapter: TrackerAdapter, inBacklog: (issue: Issue) => boolean = () => false): Promise<Set<string>> {
     const held = new Set<string>();
@@ -1469,6 +1475,7 @@ export class Orchestrator {
     try {
       const missing = new Map<string, string[]>();
       const failures = new Map<string, number>();
+      const failing = new Set<string>();
       const requests: Array<{ issue: Issue; names: string[]; repo: string }> = [];
       for (const issue of issues) {
         const issueState = issue.native_ref?.issue_state;
@@ -1482,16 +1489,17 @@ export class Orchestrator {
       }
       if (requests.length > 0) {
         const results = await adapter.addExistingLabels(requests.map(({ issue, names }) => ({ issue, names })));
-        let firstError: string | null = null;
         for (const [index, request] of requests.entries()) {
           const { issue, repo } = request;
           const result = results[index] ?? { issue, added: [], unknown: [], error: 'the tracker returned no result' };
           if (result.error !== null) {
-            firstError ??= `${issue.identifier}: ${result.error}`;
+            failing.add(issue.id);
+            if (!this.#labelSyncFailing.has(issue.id)) this.#issueLogger(issue).warn('label sync failed; trying again next tick', { error: result.error });
             const before = this.#missingLabels.get(issue.id);
             if (before !== undefined) missing.set(issue.id, before);
             // Failures in the backlog do not use up the hold: it protects the first start after the issue left it.
-            if (inBacklog(issue)) continue;
+            // An issue that already ran is never held: the hold is for the first start only.
+            if (inBacklog(issue) || this.#hasRun(issue)) continue;
             const count = (this.#labelSyncFailures.get(issue.id) ?? 0) + 1;
             failures.set(issue.id, count);
             if (count <= LABEL_SYNC_HOLD_TICKS) held.add(issue.id);
@@ -1502,12 +1510,15 @@ export class Orchestrator {
           }
           if (result.unknown.length > 0) missing.set(issue.id, [...result.unknown]);
           if (result.added.length === 0 && result.unknown.length === 0) continue;
-          const record = this.#syncRecord(issue, repo);
+          // A released issue keeps its archive: the sync never puts a record in front of it (the archived detail shows
+          // `missing_labels` too, and `label_synced` goes onto the archived timeline).
+          const archived = this.#records.has(issue.id) || this.#claimed.has(issue.id) ? null : this.#archive.get(issue.identifier);
+          const record = archived === null ? this.#syncRecord(issue, repo) : null;
           if (result.added.length === 0) continue;
           issue.labels = [...new Set([...issue.labels, ...result.added.map((name) => name.trim().toLowerCase())])];
           this.#labelStore.set(repo, issue.identifier, [...this.#labelStore.settled(repo, issue.identifier), ...result.added]);
           for (const label of result.added) {
-            this.#trace(record, {
+            const event = {
               kind: 'lifecycle',
               event: 'label_synced',
               level: 'info',
@@ -1515,17 +1526,23 @@ export class Orchestrator {
               run: null,
               turn: null,
               detail: { label },
-            });
+            } as const;
+            if (record !== null) this.#trace(record, event);
+            else if (archived !== null) {
+              archived.timeline.push({ seq: archived.next_seq++, at: this.#clock.now().toISOString(), ...event });
+              if (archived.timeline.length > TIMELINE_EVENTS) archived.timeline.shift();
+            }
             this.#issueLogger(issue).info('label synced', { label });
             this.#deps.history?.note(repo, 'label_synced', { issue: issue.identifier, title: issue.title, label, state: issue.state });
           }
-          record.meta = issueMeta(issue, this.#deps.workflow.current.config.pipeline.criteriaHeadings);
+          if (record !== null) record.meta = issueMeta(issue, this.#deps.workflow.current.config.pipeline.criteriaHeadings);
+          if (archived !== null) this.#archive.save(archived);
         }
-        if (firstError !== null) this.#trackerFailure('label sync failed', new Error(firstError));
       }
       for (const [id, names] of missing) this.#missingLabels.set(id, names);
       for (const id of [...this.#missingLabels.keys()]) if (!missing.has(id)) this.#missingLabels.delete(id);
       this.#labelSyncFailures = failures;
+      this.#labelSyncFailing = failing;
     } catch (error) {
       this.#logger.warn('label sync failed', { error: errorMessage(error) });
     } finally {
@@ -1541,6 +1558,13 @@ export class Orchestrator {
       }
     }
     return held;
+  }
+
+  /** Whether the issue ever ran: its record has runs or results, or it has an archive (released after a run). */
+  #hasRun(issue: Issue): boolean {
+    const record = this.#records.get(issue.id);
+    if (record !== undefined && (record.runs > 0 || record.results.length > 0)) return true;
+    return this.#archive.get(issue.identifier) !== null;
   }
 
   /** The issue's record; one the label sync creates for an unclaimed issue is remembered in `#syncRecords`. */
@@ -4494,7 +4518,8 @@ export class Orchestrator {
       repo: archived.repo,
       status: 'finished',
       role: lastSession?.role ?? null,
-      issue: archived.issue_meta ?? null,
+      // The archive holds the board fields of its release; the hint of the `Labels:` line is the current one.
+      issue: archived.issue_meta == null ? null : ({ ...archived.issue_meta, missing_labels: this.#missingLabels.get(archived.issue_id) ?? [] } as typeof archived.issue_meta),
       profile: archived.profile ?? null,
       rounds: archived.rounds ?? null,
       pull_request: this.#pullRequestOf(archived.issue_identifier),

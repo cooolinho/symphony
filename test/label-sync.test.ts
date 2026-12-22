@@ -48,6 +48,18 @@ describe('LabelSyncStore (#684)', () => {
     assert.deepEqual(second.settled('acme/app', 'acme/app#9'), []);
   });
 
+  it('writes nothing when the same names come in another order', () => {
+    const dir = tempDir();
+    const store = new LabelSyncStore(dir, Logger.silent());
+    store.set('acme/app', 'acme/app#1', ['concept', 'effort: high']);
+    store.flush();
+    const file = path.join(dir, 'acme_app.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, issues: { 'acme/app#1': ['concept', 'effort: high'] }, marker: true }));
+    store.set('acme/app', 'acme/app#1', ['Effort: high', 'concept']);
+    store.flush();
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).marker, true, 'the file was not written again');
+  });
+
   it('writes nothing without a change and drops an entry set to an empty list', () => {
     const dir = tempDir();
     const store = new LabelSyncStore(dir, Logger.silent());

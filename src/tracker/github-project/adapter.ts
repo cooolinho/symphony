@@ -205,6 +205,8 @@ export class GithubProjectAdapter implements TrackerAdapter {
     const meta = await this.meta();
 
     const candidates: string[] = [];
+    /** Quiet items to fetch: their errors are logged and leave them out instead of failing the call. */
+    const quietCandidates: string[] = [];
     /** Stamps of the quiet items to fetch, by item id. */
     const quietStamps = new Map<string, string>();
     /** Unchanged quiet items answered from the cache, with their column of this pass. */
@@ -241,6 +243,8 @@ export class GithubProjectAdapter implements TrackerAdapter {
             continue;
           }
           if (stamp !== null) quietStamps.set(node.id, stamp);
+          quietCandidates.push(node.id);
+          continue;
         }
         candidates.push(node.id);
       }
@@ -257,30 +261,43 @@ export class GithubProjectAdapter implements TrackerAdapter {
       after = cursor;
     }
 
-    const outcomes: IssueOutcome[] = [];
-    for (const batch of chunk(candidates, DETAIL_BATCH)) {
-      const nodes = await this.#fetchItemNodes(batch, meta);
-      for (const [index, node] of nodes.entries()) {
-        const outcome = normalizeItemNode(node, meta, this.settings);
-        if (outcome.kind === 'issue') {
-          // The item may have moved between the board pass and the detail fetch.
-          if (wanted.has(normalizeStateName(outcome.issue.state))) outcomes.push(outcome);
-        } else if (outcome.kind === 'malformed') {
-          this.#logger.warn('omitting malformed project item', { item_id: batch[index], reason: outcome.reason });
+    const details = async (ids: string[]): Promise<IssueOutcome[]> => {
+      const found: IssueOutcome[] = [];
+      for (const batch of chunk(ids, DETAIL_BATCH)) {
+        const nodes = await this.#fetchItemNodes(batch, meta);
+        for (const [index, node] of nodes.entries()) {
+          const outcome = normalizeItemNode(node, meta, this.settings);
+          if (outcome.kind === 'issue') {
+            // The item may have moved between the board pass and the detail fetch.
+            if (wanted.has(normalizeStateName(outcome.issue.state))) found.push(outcome);
+          } else if (outcome.kind === 'malformed') {
+            this.#logger.warn('omitting malformed project item', { item_id: batch[index], reason: outcome.reason });
+          }
         }
       }
+      await this.#resolveTextBlockers(found);
+      return found;
+    };
+    const outcomes = await details(candidates);
+    let quietOutcomes: IssueOutcome[] = [];
+    if (quietCandidates.length > 0) {
+      try {
+        quietOutcomes = await details(quietCandidates);
+      } catch (error) {
+        // Nothing starts from a quiet column: its changed items are left out this time and fetched again next call.
+        this.#logger.warn('cannot read the changed items of the quiet columns; leaving them out this time', { items: quietCandidates.length, error: errorMessage(error) });
+      }
     }
-    await this.#resolveTextBlockers(outcomes);
     if (quiet.size > 0) {
       const cache = new Map<string, { stamp: string; issue: Issue }>();
       for (const entry of reused) cache.set(entry.id, { stamp: entry.stamp, issue: entry.issue });
-      for (const { issue } of outcomes) {
+      for (const { issue } of quietOutcomes) {
         const stamp = quietStamps.get(issue.id);
         if (stamp !== undefined && quiet.has(normalizeStateName(issue.state))) cache.set(issue.id, { stamp, issue: copyIssue(issue) });
       }
       this.#quietCache = cache;
     }
-    return [...outcomes.map((outcome) => outcome.issue), ...reused.map((entry) => copyIssue(entry.issue, entry.state))];
+    return [...outcomes.map((outcome) => outcome.issue), ...quietOutcomes.map((outcome) => outcome.issue), ...reused.map((entry) => copyIssue(entry.issue, entry.state))];
   }
 
   async fetchIssuesByIds(issueIds: string[]): Promise<Issue[]> {

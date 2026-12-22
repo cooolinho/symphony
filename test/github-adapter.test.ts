@@ -2602,6 +2602,19 @@ describe('github_project Labels: line sync (#684)', () => {
     assert.equal(detailIds().filter((id) => id === 'Q').length, 2, 'a changed issue is fetched again');
   });
 
+  it('leaves the changed quiet items out when their details fail, and still returns the active columns', async () => {
+    const github = new FakeGithub().add(itemNode('Q', { status: 'Backlog', number: 5 }), itemNode('T', { number: 6 }));
+    const tracker = adapter(github) as Required<TrackerAdapter>;
+    github.overrides.set('SymphonyItemDetails', (variables) =>
+      (variables.ids as string[]).includes('Q') ? { status: 200, body: { errors: [{ message: 'backlog boom' }] } } : undefined,
+    );
+    const issues = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(issues.map((i) => i.id), ['T']);
+    github.overrides.delete('SymphonyItemDetails');
+    const again = await tracker.fetchIssuesByStates(['Todo', 'Backlog'], { quietStates: ['Backlog'] });
+    assert.deepEqual(again.map((i) => i.id).sort(), ['Q', 'T'], 'fetched again on the next call');
+  });
+
   it('keeps no cache without quietStates', async () => {
     const github = new FakeGithub().add(itemNode('Q', { status: 'Backlog', number: 5 }));
     const tracker = adapter(github) as Required<TrackerAdapter>;
