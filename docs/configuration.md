@@ -381,20 +381,21 @@ that is not in the list come last. The order in force comes from the first of:
    `<logDir>/state/`, so it survives a restart),
 2. the base order: `GITHUB_REPOSITORY`, then the repositories added on the dashboard.
 
-**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the order set on the dashboard; the base
-order applies again. A `PUT` must list every repository of the effective list exactly once (case ignored); an unknown,
+**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) returns to `GITHUB_REPOSITORY`: the order set on
+the dashboard goes, and so do the added, removed and paused repositories (see
+[Managing repositories at runtime](#managing-repositories-at-runtime)). A `PUT` must list every repository of the effective list exactly once (case ignored); an unknown,
 a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
-`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset removes only the order: added,
-removed and paused repositories stay. With one repository there is no rank and the block is hidden.
+`dashboard` or `reset`, `old` and `new` order) and an info log line. A reset writes it only when a dashboard
+order was set. With one repository there is no rank and the block is hidden.
 
 #### Effective repository list
 
 The repositories an instance serves are the `GITHUB_REPOSITORY` list plus the changes stored in the runtime state
 file (`<logDir>/state/<repositories>.json`, the same file as the order). The orchestrator reads the file at start and
-the [watchdog](#watchdog) on every pass. Only the order can be changed at runtime so far (`PUT` and `DELETE`); no route
-or button writes the other fields yet, so they are set by editing the file while Symphony is stopped:
+the [watchdog](#watchdog) on every pass. The API changes every field at runtime (see
+[Managing repositories at runtime](#managing-repositories-at-runtime)); `.env` is never written:
 
 | Field | Content |
 |---|---|
@@ -419,6 +420,33 @@ When `GITHUB_REPOSITORY` changes, the state file gets a new name; on the first s
 newest. Entries that no longer fit are dropped (a removal of a repository that is not configured, an addition that
 is configured now, a pause outside the list); in the order a new repository comes last. Holds, slots and paused issues
 are not taken over. Several instances in one log directory keep their own files.
+
+#### Managing repositories at runtime
+
+The repository list of a running instance changes without a restart and without touching `.env` (#692). All routes
+are [control routes](usage.md#dashboard-and-api) (the same guard as retry: loopback bind, or `server.allow_remote_control` with a
+matching `Origin`), need `Content-Type: application/json` and answer with the list after the action:
+
+| Action | Route | Effect |
+|---|---|---|
+| Add | `POST /api/v1/settings/repositories` with `{ "name": "owner/name" }` | Checks access, board and standard labels first. Without access (not found, forbidden, read only, archived, issues off) nothing is stored (`422 repository_no_access`); missing labels and an empty board are only hints in `check.hints`. Stored with GitHub's spelling, last under a dashboard order; served from the next tick (requested at once); the brain folder `Repos/<repo>/` is created. |
+| Remove | `DELETE /api/v1/settings/repositories/<owner>/<name>` | Leaves the list; the last repository cannot be removed (the instance would serve the whole board). |
+| Pause / resume | `POST …/<owner>/<name>/pause`, `/resume` | A paused repository starts no new session (tick, retry, continuation, *Start now*); its issues wait with `repository_hold`, running agents keep running. A change on the board does not lift the pause: it belongs to the repository. Resume requests a tick at once. |
+| Check | `POST …/<owner>/<name>/check` | The setup check for any valid name, also one not in the list; changes nothing but the stored check. |
+| Labels | `POST …/<owner>/<name>/labels` | Creates the standard labels the repository lacks (existing ones stay untouched) and checks again; only for repositories of the list. |
+| Reset | `DELETE /api/v1/settings/repositories` | Back to `GITHUB_REPOSITORY`: list, pauses and order. |
+
+**Running agents of a repository that leaves the list** (removed, or added on the dashboard and dropped by a reset)
+run to their end: the repository drains. It stays in the tracker scope, so the agent is not stopped as "no longer
+visible", but none of its issues is served: they leave the board view, a due retry or continuation releases its claim
+instead of starting, *Start now* answers `not_eligible` ("repository <name> was removed from this instance"), and its
+waiting retries and paused issues are released at once. The drain ends at the start of the first tick without a
+running agent or a claim of the repository; adding it again ends it at once. Workspaces and repository logs stay.
+
+The last check of each listed repository is kept in memory (not in the state file) and shown as `check` on every row
+of `repository_order` (`null` before a check). Every change writes a line to the [repository log](#repository-logs)
+of the repository (`repository_added`, `repository_removed`, `repository_paused`, `repository_resumed`; a reset one
+per difference) and an info log line such as `repository owner/b removed on the dashboard`.
 
 ### `claude`
 
@@ -1371,7 +1399,7 @@ one poll at a time. For example, with an analyst in `Ready` and `pipeline.analys
 |---|---|---|
 | `port` | none | Starts the dashboard and JSON API. `0` picks a free port. `--port` overrides it. Restart to change it. |
 | `host` | `127.0.0.1` | Bind address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_HOST`. On a loopback address (`127.0.0.1`, `::1`, `localhost`), requests with another `Host` header are rejected. Any other address (e.g. `0.0.0.0` in a container) logs a warning at startup: Symphony has no login of its own, so put a reverse proxy with authentication (BasicAuth, forward auth) in front. Restart to change it. |
-| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`; the repository order with `PUT` / `DELETE /api/v1/settings/repositories`) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
+| `allow_remote_control` | `false` | Allows the control routes (restart with `POST /api/v1/<identifier>/retry`, **Retry now** / **Resume now**; **Start now** with `/force`; pause and resume of issues and models, `/pause`, `/resume`, `/models/<model>/hold` and `/release`; agent slots with `PUT` / `DELETE /api/v1/settings/agents`; the repository list and order with `POST` / `PUT` / `DELETE /api/v1/settings/repositories` and the routes below it, see [Managing repositories at runtime](#managing-repositories-at-runtime)) when `host` is not a loopback address; the shipped `WORKFLOW.md` reads it from `SYMPHONY_ALLOW_REMOTE_CONTROL`. On such a bind every restart request must carry an `Origin` header that matches its `Host` (CSRF guard, since the browser sends the proxy's credentials with every request); without it the API answers `403 forbidden_origin`. Has no effect on a loopback bind, where restart is always allowed. Only enable it behind an authenticating proxy. Restart to change it. |
 | `public_url` | none | The dashboard's address as people reach it (`https://symphony.example.com`); the shipped `WORKFLOW.md` reads it from `SYMPHONY_PUBLIC_URL`. Links in [commit statuses](#named-checks) point to its agent page. |
 
 ### `system`
@@ -1670,6 +1698,7 @@ workflow directory, else `$XDG_STATE_HOME/symphony` or `~/.local/state/symphony`
 | `worker_restarted` | `repo`, `issue`, `title`, `previous` (`retrying` or `paused`); written when an operator restarts a waiting or paused worker through the dashboard or `POST /api/v1/<identifier>/retry` |
 | `workspace_removed` | `repo`, `issue`, `state` |
 | `repository_order_changed` | `repo`, `source` (`dashboard` or `reset`), `old` and `new` (the order as `owner/a, owner/b`); written to every configured repository when the [repository order](#repository-order-set-on-the-dashboard) changes |
+| `repository_added`, `repository_removed`, `repository_paused`, `repository_resumed` | `repo`, `source` (`dashboard` or `reset`), `repositories` (the effective list after the change as `owner/a, owner/b`); written to the repository the [runtime change](#managing-repositories-at-runtime) is about |
 | `checks_finished` | `repo`, `issue`, `run`, `role`, `target`, `sha` (workspace commit; omitted outside git), `ok`, `result` (`passed`, `skipped`, `check_failed`, `check_timeout`, `check_error`), `exit_code` (`null` when the script did not exit normally), `timed_out` (only when `true`), `duration_ms`, `steps` (JSON list of `{name, duration_s, result}` from the `steps:` block of `checks/laravel.sh`; omitted without one), `load` (JSON object `{1m, 5m, 15m, cpus}` (each a number or `null` when unknown) from the `host load at end` line; omitted without one) |
 | `transition_denied` | `repo`, `issue`, `run`, `role`, `target`, `reason` (the message the agent received) |
 

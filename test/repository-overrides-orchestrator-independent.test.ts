@@ -314,18 +314,19 @@ describe('PUT and DELETE /api/v1/settings/repositories with the effective list (
     });
   });
 
-  it('criterion 6: DELETE resets only the order; paused, added and removed stay', async () => {
+  // Since #692 DELETE returns to GITHUB_REPOSITORY: order, pauses, added and removed repositories go.
+  it('criterion 6: DELETE resets the order, the pauses and the added and removed repositories', async () => {
     await withState({ repositories_added: ['acme/c'], repositories_paused: ['acme/a'] }, async (r, port, file) => {
       assert.equal((await request(port, 'PUT', route, json, JSON.stringify({ order: ['acme/c', 'acme/b', 'acme/a'] }))).status, 200);
       assert.deepEqual(names(r), ['acme/c', 'acme/b', 'acme/a']);
       const del = await request(port, 'DELETE', route, json);
       assert.equal(del.status, 200);
       assert.equal(JSON.parse(del.body).changed, true);
-      assert.deepEqual(entries(r), [['acme/a', 1, true, 'env'], ['acme/b', 2, false, 'env'], ['acme/c', 3, false, 'dashboard']]);
+      assert.deepEqual(entries(r), [['acme/a', 1, false, 'env'], ['acme/b', 2, false, 'env']]);
       const stored = readFile(file);
       assert.equal(stored.repository_order, undefined, 'order removed from the file');
-      assert.deepEqual(lower(stored.repositories_paused), ['acme/a']);
-      assert.deepEqual(lower(stored.repositories_added), ['acme/c']);
+      assert.equal(stored.repositories_paused, undefined);
+      assert.equal(stored.repositories_added, undefined);
       assert.equal(JSON.parse((await request(port, 'DELETE', route, json)).body).changed, false);
     });
   });

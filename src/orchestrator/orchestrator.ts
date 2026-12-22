@@ -39,9 +39,17 @@ import { defaultIntegrations } from '../integrations/registry.ts';
 import type { WorkspaceIntegration } from '../integrations/types.ts';
 import type { Logger } from '../log.ts';
 import {
+  addRepositoryOverride,
   applyRepositoryOrderUpdate,
   configuredRepositoryOrder,
   effectiveRepositories,
+  isAddableRepositoryName,
+  parseAddRepositoryBody,
+  pauseRepositoryOverride,
+  removeRepositoryOverride,
+  repositoryListChanges,
+  resumeRepositoryOverride,
+  type RepositoryOverrideChange,
   NO_REPOSITORY_OVERRIDES,
   repositoryBaseNames,
   repositoryOverridesStored,
@@ -52,7 +60,8 @@ import {
   type RepositoryOrderSource,
 } from './repository-order.ts';
 import { getTrackerFactory } from '../tracker/registry.ts';
-import type { AutoMergeResult, BoardLink, Issue, MergeWatch, TrackedResult, TrackerAdapter } from '../tracker/types.ts';
+import type { AutoMergeResult, BoardLink, Issue, MergeWatch, RepositorySetupCheck, StandardLabelsResult, TrackedResult, TrackerAdapter } from '../tracker/types.ts';
+import { prepareBrain } from '../brain/vault.ts';
 import { SerialQueue, settledWithin } from '../util/async.ts';
 import { SymphonyError, errorMessage } from '../util/errors.ts';
 import { numericEntries, truncate } from '../util/text.ts';
@@ -174,16 +183,32 @@ export type AgentSettingsResult =
   | { ok: false; reason: 'invalid'; message: string }
   | { ok: false; reason: 'stopping' };
 
-export type RepositoryOrderResult =
+/** One row of the repository list (#690/#692), with the last setup check of the repository (null before one). */
+export interface RepositoryRow {
+  name: string;
+  rank: number;
+  paused: boolean;
+  source: RepositoryOrderSource;
+  open_issues?: number;
+  check: RepositorySetupCheck | null;
+}
+
+/** The answer of every repository action (#692): the list after the action, plus the check or labels it produced. */
+export type RepositoriesResult =
   | {
       ok: true;
       changed: boolean;
       source: RepositoryOrderSource;
       customized: boolean;
-      repositories: Array<{ name: string; rank: number; paused: boolean; source: RepositoryOrderSource; open_issues?: number }>;
+      repositories: RepositoryRow[];
+      check?: RepositorySetupCheck;
+      labels?: StandardLabelsResult;
     }
-  | { ok: false; reason: 'invalid'; message: string }
+  | { ok: false; reason: 'invalid' | 'not_found' | 'tracker_error'; message: string }
+  | { ok: false; reason: 'no_access'; message: string; check: RepositorySetupCheck }
   | { ok: false; reason: 'stopping' };
+
+export type RepositoryOrderResult = RepositoriesResult;
 
 export type AdapterFactory = (config: ServiceConfig, env: NodeJS.ProcessEnv, logger: Logger) => TrackerAdapter;
 
@@ -780,6 +805,10 @@ export class Orchestrator {
    * `GITHUB_REPOSITORY`; persisted in the runtime state file. An empty `.env` list ignores it.
    */
   #repositoryOverrides: RepositoryOverrides = { ...NO_REPOSITORY_OVERRIDES };
+  /** The last setup check per repository of the effective list (lowercased key, #692); in memory only. */
+  readonly #repositoryChecks = new Map<string, RepositorySetupCheck>();
+  /** Repositories that left the list while an agent of them ran (lowercased key → name, #692): see `#drainRepository`. */
+  readonly #drainingRepositories = new Map<string, string>();
   #runtimeState: RuntimeStateStore;
   /** Declared labels (`Labels:` line) settled per issue, one file per repository under `<logDir>/labels/`. */
   #labelStore: LabelSyncStore;
@@ -1132,6 +1161,8 @@ export class Orchestrator {
           ? this.#board?.candidates.find((issue) => matches(issue.id, issue.identifier) && !this.#claimed.has(issue.id))
           : undefined;
       const issueId = retry?.issueId ?? paused?.issueId ?? candidate?.id;
+      const draining = this.#drainingRepositoryOf(retry?.identifier ?? paused?.identifier ?? candidate?.identifier ?? key);
+      if (draining !== null) return { ok: false, reason: 'not_eligible', message: `repository ${draining} was removed from this instance` };
       if (issueId === undefined) return { ok: false, reason: 'not_found', message: `issue ${key} is not queued, waiting or paused` };
       if (this.#cleanups.has(issueId)) return { ok: false, reason: 'not_eligible', message: 'the workspace of this issue is being removed' };
       const previous = retry !== undefined ? 'retrying' : paused !== undefined ? 'paused' : 'queued';
@@ -1290,44 +1321,296 @@ export class Orchestrator {
       // A permutation of the effective list (#690), named in base order in the messages.
       const result = applyRepositoryOrderUpdate(body, repositoryBaseNames(configured, this.#repositoryOverrides));
       if (!result.ok) return { ok: false, reason: 'invalid', message: result.message };
-      if (sameRepositoryOrder(result.order, this.#rankedRepositoryNames(this.#deps.workflow.current.config))) {
-        return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
-      }
-      return this.#setRepositoryOrder(configured, result.order, 'dashboard');
+      if (sameRepositoryOrder(result.order, this.#rankedRepositoryNames(this.#deps.workflow.current.config))) return this.#repositoriesOk(false);
+      this.#commitRepositories({ ...this.#repositoryOverrides, order: result.order }, 'dashboard', true);
+      return this.#repositoriesOk(true);
     });
   }
 
   /**
-   * Removes the dashboard order (`DELETE /api/v1/settings/repositories`): the base order (`GITHUB_REPOSITORY`, then
-   * added repositories) applies again. Added, removed and paused repositories stay.
+   * Returns to `GITHUB_REPOSITORY` (`DELETE /api/v1/settings/repositories`, #692): added, removed and paused
+   * repositories and the order set on the dashboard are dropped. An agent of a repository that leaves the list runs
+   * to its end (see `#drainRepository`).
    */
-  resetRepositoryOrder(): Promise<RepositoryOrderResult> {
-    return this.#serial.run((): RepositoryOrderResult => {
+  resetRepositories(): Promise<RepositoriesResult> {
+    return this.#serial.run((): RepositoriesResult => {
       if (this.#stopping) return { ok: false, reason: 'stopping' };
-      const configured = this.#configuredRepositories(this.#deps.workflow.current.config);
-      if (this.#repositoryOverrides.order === null) return { ok: true, changed: false, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
-      return this.#setRepositoryOrder(configured, null, 'reset');
+      if (!repositoryOverridesStored(this.#repositoryOverrides)) return this.#repositoriesOk(false);
+      const hadOrder = this.#repositoryOverrides.order !== null;
+      const lines = this.#commitRepositories({ added: [], removed: [], paused: [], order: null }, 'reset', hadOrder);
+      if (lines === 0) this.#logger.info('repositories reset to .env', { source: 'reset', repositories: this.#rankedRepositoryNames(this.#deps.workflow.current.config).join(', ') });
+      return this.#repositoriesOk(true);
     });
   }
 
-  #setRepositoryOrder(configured: readonly string[], order: string[] | null, source: 'dashboard' | 'reset'): RepositoryOrderResult {
-    const rank = (overrides: RepositoryOverrides) => effectiveRepositories(configured, overrides).map((entry) => entry.name);
-    const previous = rank(this.#repositoryOverrides);
-    this.#repositoryOverrides = { ...this.#repositoryOverrides, order };
+  /** The former name of `resetRepositories` (#675); it now resets the list and the pauses too. */
+  resetRepositoryOrder(): Promise<RepositoryOrderResult> {
+    return this.resetRepositories();
+  }
+
+  /**
+   * Adds a repository from the dashboard (`POST /api/v1/settings/repositories`, body `{ "name": "owner/name" }`, #692).
+   * The name is checked first, then the tracker checks access, board and labels (outside the serial queue: it is a
+   * network call). Without access nothing is stored; missing labels and an empty board only show as hints. The
+   * repository ranks last under a dashboard order and is served from the next tick, which is requested at once.
+   */
+  async addRepository(body: unknown): Promise<RepositoriesResult> {
+    if (this.#stopping) return { ok: false, reason: 'stopping' };
+    const parsed = parseAddRepositoryBody(body);
+    if (!parsed.ok) return { ok: false, reason: 'invalid', message: parsed.message };
+    const name = parsed.name.trim();
+    if (!isAddableRepositoryName(name)) return { ok: false, reason: 'invalid', message: `${parsed.name} is not a repository name; use owner/name` };
+    const workflow = this.#deps.workflow.current;
+    const pre = addRepositoryOverride(this.#configuredRepositories(workflow.config), this.#repositoryOverrides, name);
+    if (!pre.ok) return { ok: false, reason: 'invalid', message: pre.message };
+    let check: RepositorySetupCheck | undefined;
+    try {
+      const adapter = this.#adapterFor(workflow);
+      if (adapter.checkRepository !== undefined) check = await adapter.checkRepository(name);
+    } catch (error) {
+      return { ok: false, reason: 'tracker_error', message: `repository check failed: ${errorMessage(error)}` };
+    }
+    if (check !== undefined && !check.access.ok) return { ok: false, reason: 'no_access', message: check.access.message, check };
+    // GitHub's spelling when it names a repository (a renamed one answers with its new name).
+    const spelled = check !== undefined && isAddableRepositoryName(check.repository) ? check.repository.trim() : name;
+    const result = await this.#serial.run((): RepositoriesResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      const next = addRepositoryOverride(this.#configuredRepositories(this.#deps.workflow.current.config), this.#repositoryOverrides, spelled);
+      if (!next.ok) return { ok: false, reason: 'invalid', message: next.message };
+      this.#commitRepositories(next.overrides, 'dashboard', false);
+      if (check !== undefined) this.#repositoryChecks.set(spelled.toLowerCase(), check);
+      return this.#repositoriesOk(true, check === undefined ? {} : { check });
+    });
+    // The brain folder of the repository (`Repos/<repo>/index.md`); prepareBrain only logs its errors.
+    if (result.ok) await prepareBrain(this.#deps.workflow.current.config.brain, [spelled], this.#logger);
+    return result;
+  }
+
+  /** Removes a repository from the effective list (#692); the last one stays. Its running agents run to their end. */
+  removeRepository(name: string): Promise<RepositoriesResult> {
+    return this.#changeRepositories(removeRepositoryOverride, name);
+  }
+
+  /** Pauses a repository (#692): none of its issues starts a new session; running agents keep running. */
+  pauseRepository(name: string): Promise<RepositoriesResult> {
+    return this.#changeRepositories(pauseRepositoryOverride, name);
+  }
+
+  /** Resumes a paused repository (#692); its waiting issues start from the next tick, which is requested at once. */
+  resumeRepository(name: string): Promise<RepositoriesResult> {
+    return this.#changeRepositories(resumeRepositoryOverride, name);
+  }
+
+  #changeRepositories(
+    change: (env: readonly string[], overrides: RepositoryOverrides, name: string) => RepositoryOverrideChange,
+    name: string,
+  ): Promise<RepositoriesResult> {
+    return this.#serial.run((): RepositoriesResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      const result = change(this.#configuredRepositories(this.#deps.workflow.current.config), this.#repositoryOverrides, typeof name === 'string' ? name : '');
+      if (!result.ok) return { ok: false, reason: result.reason, message: result.message };
+      if (!result.changed) return this.#repositoriesOk(false);
+      this.#commitRepositories(result.overrides, 'dashboard', false);
+      return this.#repositoriesOk(true);
+    });
+  }
+
+  /**
+   * Checks the setup of a repository (#692): access, board and standard labels; for any valid name, also one not in
+   * the list. Changes nothing but the stored check of a listed repository.
+   */
+  async checkRepository(name: string): Promise<RepositoriesResult> {
+    if (this.#stopping) return { ok: false, reason: 'stopping' };
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!isAddableRepositoryName(trimmed)) return { ok: false, reason: 'invalid', message: `${String(name)} is not a repository name; use owner/name` };
+    let check: RepositorySetupCheck;
+    try {
+      const adapter = this.#adapterFor(this.#deps.workflow.current);
+      if (adapter.checkRepository === undefined) return { ok: false, reason: 'invalid', message: 'this tracker cannot check a repository' };
+      check = await adapter.checkRepository(trimmed);
+    } catch (error) {
+      return { ok: false, reason: 'tracker_error', message: `repository check failed: ${errorMessage(error)}` };
+    }
+    return this.#serial.run((): RepositoriesResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      this.#rememberCheck(trimmed, check);
+      return this.#repositoriesOk(false, { check });
+    });
+  }
+
+  /**
+   * Creates the standard labels a repository of the effective list lacks (#692; existing labels stay untouched), then
+   * checks the repository again. Only for listed repositories, with the spelling of the list.
+   */
+  async createRepositoryLabels(name: string): Promise<RepositoriesResult> {
+    if (this.#stopping) return { ok: false, reason: 'stopping' };
+    const key = typeof name === 'string' ? name.trim().toLowerCase() : '';
+    const listed = this.#effectiveRepositories(this.#deps.workflow.current.config).find((entry) => entry.name.toLowerCase() === key);
+    if (listed === undefined) return { ok: false, reason: 'not_found', message: `${String(name)} is not in the repository list` };
+    let adapter: TrackerAdapter;
+    let labels: StandardLabelsResult;
+    try {
+      adapter = this.#adapterFor(this.#deps.workflow.current);
+      if (adapter.createStandardLabels === undefined) return { ok: false, reason: 'invalid', message: 'this tracker cannot create labels' };
+      labels = await adapter.createStandardLabels(listed.name);
+    } catch (error) {
+      return { ok: false, reason: 'tracker_error', message: `creating the labels failed: ${errorMessage(error)}` };
+    }
+    this.#logger.info(`standard labels created in ${listed.name}: ${labels.created.length > 0 ? labels.created.join(', ') : 'none'}`, {
+      repository: listed.name,
+      created: labels.created.length,
+      failures: labels.failures.length,
+    });
+    let check: RepositorySetupCheck | undefined;
+    if (adapter.checkRepository !== undefined) {
+      try {
+        check = await adapter.checkRepository(listed.name);
+      } catch (error) {
+        this.#logger.warn('repository check after creating the labels failed', { repository: listed.name, error: errorMessage(error) });
+      }
+    }
+    return this.#serial.run((): RepositoriesResult => {
+      if (this.#stopping) return { ok: false, reason: 'stopping' };
+      if (check !== undefined) this.#rememberCheck(listed.name, check);
+      return this.#repositoriesOk(false, check === undefined ? { labels } : { labels, check });
+    });
+  }
+
+  /** Stores a setup check when the repository is in the effective list at this moment (bounded memory). */
+  #rememberCheck(name: string, check: RepositorySetupCheck): void {
+    const key = name.trim().toLowerCase();
+    if (this.#rankedRepositoryNames(this.#deps.workflow.current.config).some((entry) => entry.toLowerCase() === key)) this.#repositoryChecks.set(key, check);
+  }
+
+  /** The repository list in the shape of `repository_order`, each row with its stored setup check. */
+  #repositoriesJson(configured: readonly string[], openIssues?: ReadonlyMap<string, number>) {
+    const json = repositoryOrderJson(configured, this.#repositoryOverrides, openIssues);
+    return {
+      ...json,
+      repositories: json.repositories.map((entry): RepositoryRow => ({ ...entry, check: this.#repositoryChecks.get(entry.name.toLowerCase()) ?? null })),
+    };
+  }
+
+  #repositoriesOk(changed: boolean, extra: { check?: RepositorySetupCheck; labels?: StandardLabelsResult } = {}): RepositoriesResult {
+    return { ok: true, changed, ...this.#repositoriesJson(this.#configuredRepositories(this.#deps.workflow.current.config)), ...extra };
+  }
+
+  /**
+   * The one place that changes the repository list (#692): stores the overrides, lets repositories that left the
+   * list drain, applies the adapter scope, writes the repository log and info lines and requests a tick. With
+   * `noteOrder` it also writes the order lines of #675. Returns the number of list changes logged.
+   */
+  #commitRepositories(next: RepositoryOverrides, source: 'dashboard' | 'reset', noteOrder: boolean): number {
+    const workflow = this.#deps.workflow.current;
+    const configured = this.#configuredRepositories(workflow.config);
+    const before = effectiveRepositories(configured, this.#repositoryOverrides);
+    this.#repositoryOverrides = next;
     this.#saveRuntimeState();
-    const current = rank(this.#repositoryOverrides);
-    const detail = { source, old: previous.join(', '), new: current.join(', '), running: this.#running.size };
-    const names = repositoryBaseNames(configured, this.#repositoryOverrides);
-    const repos = names.length > 0 ? names : this.#knownRepos();
-    for (const repo of repos) this.#deps.history?.note(repo, 'repository_order_changed', { source, old: detail.old, new: detail.new });
-    this.#logger.info(
-      `repository order ${source === 'reset' ? 'reset to .env' : 'changed on the dashboard'}: ${detail.old} -> ${detail.new}`,
-      detail,
-    );
-    // The new rank applies to the next tick's dispatch.
+    const after = effectiveRepositories(configured, next);
+    const changes = repositoryListChanges(before, after);
+    for (const name of changes.removed) this.#drainRepository(name);
+    for (const entry of after) this.#drainingRepositories.delete(entry.name.toLowerCase());
+    const listed = new Set(after.map((entry) => entry.name.toLowerCase()));
+    for (const key of [...this.#repositoryChecks.keys()]) if (!listed.has(key)) this.#repositoryChecks.delete(key);
+    try {
+      this.#applyRepositoryScope(this.#adapterFor(workflow), workflow.config);
+    } catch {
+      // An adapter that cannot be built is reported by #validate; the next tick applies the scope.
+    }
+    const repositories = after.map((entry) => entry.name).join(', ');
+    const where = source === 'reset' ? 'by the reset to .env' : 'on the dashboard';
+    let lines = 0;
+    const note = (names: string[], event: string, verb: string) => {
+      for (const name of names) {
+        this.#deps.history?.note(name, event, { source, repositories });
+        this.#logger.info(`repository ${name} ${verb} ${where}`, { repository: name, source, repositories, running: this.#running.size });
+        lines++;
+      }
+    };
+    note(changes.added, 'repository_added', 'added');
+    note(changes.removed, 'repository_removed', 'removed');
+    note(changes.paused, 'repository_paused', 'paused');
+    note(changes.resumed, 'repository_resumed', 'resumed');
+    if (noteOrder) {
+      const detail = {
+        source,
+        old: before.map((entry) => entry.name).join(', '),
+        new: after.map((entry) => entry.name).join(', '),
+        running: this.#running.size,
+      };
+      const names = repositoryBaseNames(configured, next);
+      const repos = names.length > 0 ? names : this.#knownRepos();
+      for (const repo of repos) this.#deps.history?.note(repo, 'repository_order_changed', { source, old: detail.old, new: detail.new });
+      this.#logger.info(`repository order ${source === 'reset' ? 'reset to .env' : 'changed on the dashboard'}: ${detail.old} -> ${detail.new}`, detail);
+    }
+    // The new list, rank and pauses apply to the next tick's dispatch.
     this.requestRefresh();
     this.#notify();
-    return { ok: true, changed: true, ...repositoryOrderJson(configured, this.#repositoryOverrides) };
+    return lines;
+  }
+
+  /**
+   * A repository left the effective list: its waiting retries and paused issues are released, its board rows go,
+   * and while an agent of it runs or an issue of it is claimed it drains (stays in the adapter scope, nothing new
+   * starts) so the agent runs to its end instead of being stopped as "no longer visible".
+   */
+  #drainRepository(name: string): void {
+    const key = name.trim().toLowerCase();
+    this.#releaseWaiting(key, name);
+    if (this.#board !== null) {
+      const keep = (issue: Issue) => issueRepositoryKey(issue) !== key;
+      this.#board = { ...this.#board, candidates: this.#board.candidates.filter(keep), parked: this.#board.parked.filter(keep) };
+    }
+    if (this.#repositoryBusy(key)) {
+      this.#drainingRepositories.set(key, name);
+      this.#logger.info(`repository ${name} drains: its running agents run to their end, nothing new starts`, { repository: name, running: this.#running.size });
+    }
+  }
+
+  /** Releases the retries and paused issues of a repository that do not run. */
+  #releaseWaiting(key: string, name: string): void {
+    const waiting = [...this.#retries.values(), ...this.#paused.values()].filter(
+      (entry) => !this.#running.has(entry.issueId) && issueRepositoryKey({ identifier: entry.identifier }) === key,
+    );
+    for (const entry of new Map(waiting.map((item) => [item.issueId, item])).values()) {
+      this.#logger.info(`repository ${name} was removed from this instance; releasing claim`, { issue_id: entry.issueId, issue_identifier: entry.identifier });
+      this.#release(entry.issueId);
+    }
+  }
+
+  /** True while an agent of the repository runs or an issue of it is claimed. */
+  #repositoryBusy(key: string): boolean {
+    if ([...this.#running.values()].some((entry) => issueRepositoryKey({ identifier: entry.identifier }) === key)) return true;
+    return [...this.#claimed].some((issueId) => this.#claimRepositoryKey(issueId) === key);
+  }
+
+  /** The lowercased repository of a claimed issue: from its running entry, record, retry or pause; '' when unknown. */
+  #claimRepositoryKey(issueId: string): string {
+    const identifier =
+      this.#running.get(issueId)?.identifier ??
+      this.#records.get(issueId)?.identifier ??
+      this.#retries.get(issueId)?.identifier ??
+      this.#paused.get(issueId)?.identifier;
+    return identifier === undefined ? '' : issueRepositoryKey({ identifier });
+  }
+
+  /** The name of the draining repository an issue belongs to, else null. */
+  #drainingRepositoryOf(identifier: string): string | null {
+    if (this.#drainingRepositories.size === 0) return null;
+    return this.#drainingRepositories.get(issueRepositoryKey({ identifier })) ?? null;
+  }
+
+  /**
+   * Start of a tick: releases what waits in draining repositories, and a repository whose agents have ended and whose
+   * claims are gone leaves the drain (and with the scope applied next, the adapter scope).
+   */
+  #settleDrainingRepositories(): void {
+    for (const [key, name] of [...this.#drainingRepositories]) {
+      this.#releaseWaiting(key, name);
+      if (this.#repositoryBusy(key)) continue;
+      this.#drainingRepositories.delete(key);
+      this.#logger.info(`repository ${name} drained: no agent of it runs any more`, { repository: name });
+    }
   }
 
   /** The `.env` list (`GITHUB_REPOSITORY` / `tracker.provider.repositories`) of the current workflow, in `.env` order. */
@@ -1372,7 +1655,11 @@ export class Orchestrator {
   #applyRepositoryScope(adapter: TrackerAdapter, config: ServiceConfig): void {
     const configured = this.#configuredRepositories(config);
     if (configured.length === 0) return;
-    adapter.setRepositoryScope?.(repositoryBaseNames(configured, this.#repositoryOverrides));
+    const names = repositoryBaseNames(configured, this.#repositoryOverrides);
+    const listed = new Set(names.map((name) => name.toLowerCase()));
+    // A draining repository stays visible until its agents end, so reconciliation does not stop them (#692).
+    for (const [key, name] of this.#drainingRepositories) if (!listed.has(key)) names.push(name);
+    adapter.setRepositoryScope?.(names);
   }
 
   /**
@@ -1485,6 +1772,7 @@ export class Orchestrator {
       const workflow = this.#deps.workflow.current;
       const config = workflow.config;
       this.#pollIntervalMs = config.polling.intervalMs;
+      this.#settleDrainingRepositories();
       try {
         this.#applyRepositoryScope(this.#adapterFor(workflow), config);
       } catch {
@@ -1527,6 +1815,8 @@ export class Orchestrator {
         this.#trackerFailure('candidate fetch failed; skipping dispatch this tick', error);
         return;
       }
+      // A repository removed while its agent runs stays in the scope (#692), but none of its issues is served.
+      if (this.#drainingRepositories.size > 0) all = all.filter((issue) => !this.#drainingRepositories.has(issueRepositoryKey(issue)));
       // Before the description is cut and before anything starts: the labels of the `Labels:` lines.
       const held = await this.#syncDeclaredLabels(all, adapter, inBacklog);
       const fetched = backlogOnly.length > 0 ? all.filter((issue) => !inBacklog(issue)) : all;
@@ -3208,6 +3498,12 @@ export class Orchestrator {
       this.#release(issueId);
       return;
     }
+    const draining = this.#drainingRepositoryOf(retry.identifier);
+    if (draining !== null) {
+      this.#logger.info(`repository ${draining} was removed from this instance; releasing claim`, { issue_id: issueId, issue_identifier: retry.identifier });
+      this.#release(issueId);
+      return;
+    }
     if (retry.kind === 'session_limit' && retry.limit?.waiting) {
       // The timer fired early (wall-clock jump, suspend) or was clamped: keep waiting for the remaining time.
       const remainingMs = retry.dueAt.getTime() - this.#clock.now().getTime();
@@ -4548,7 +4844,7 @@ export class Orchestrator {
       ],
       model_controls: this.#modelControls(plan),
       limits: limitsJson(config, this.#limitOverride, this.#runningByRole()),
-      repository_order: repositoryOrderJson(configuredRepositories, this.#repositoryOverrides, openIssueCounts([...issues, ...blocked])),
+      repository_order: this.#repositoriesJson(configuredRepositories, openIssueCounts([...issues, ...blocked])),
       agent_totals: {
         input_tokens: this.#totals.inputTokens,
         output_tokens: this.#totals.outputTokens,

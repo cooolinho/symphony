@@ -204,7 +204,7 @@ describe('effective repository list on the orchestrator (#690)', () => {
     assert.deepEqual([json.repositories_added, json.repositories_paused], [['owner/x'], ['owner/a']]);
   });
 
-  it('PUT orders the effective list and refuses a removed repository; reset keeps the list and the pause', async () => {
+  it('PUT orders the effective list and refuses a removed repository; reset returns to .env (#692)', async () => {
     const logDir = tempDir();
     seed(logDir, 'owner/a,owner/b,owner/c', { repositories_removed: ['owner/c'], repositories_added: ['owner/d'], repositories_paused: ['owner/a'] });
     const r = rig({ repos: 'owner/a,owner/b,owner/c', logDir });
@@ -217,9 +217,9 @@ describe('effective repository list on the orchestrator (#690)', () => {
     const snap = r.orchestrator.snapshot().repository_order;
     assert.equal(snap.source, 'env');
     assert.deepEqual(snap.repositories.map((entry) => [entry.name, entry.paused]), [
-      ['owner/a', true],
+      ['owner/a', false],
       ['owner/b', false],
-      ['owner/d', false],
+      ['owner/c', false],
     ]);
     await r.orchestrator.shutdown(1_000);
   });
