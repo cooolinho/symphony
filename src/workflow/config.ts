@@ -405,6 +405,7 @@ const ROLE_KEYS = new Set([
   'wait_for_sub_issues',
   'publishes_releases',
   'publishes_staging',
+  'publishes_mockups',
   'agents',
   'claude',
 ]);
@@ -510,6 +511,10 @@ function readRoles(reader: Reader, raw: Record<string, unknown>, activeStates: s
     if (publishesStaging && commands === null) {
       reader.errors.push(`${field}.publishes_staging needs ${field}.commands (only an issue command such as /staging starts a package)`);
     }
+    const publishesMockups = reader.bool(value, 'publishes_mockups', `${field}.publishes_mockups`, false);
+    if (publishesMockups && commands === null) {
+      reader.errors.push(`${field}.publishes_mockups needs ${field}.commands (only an issue command such as /concept renders mockups)`);
+    }
     const transitions = readRoleTransitions(reader, value, field, terminalStates);
     if (Object.hasOwn(transitions.onResult, SPLIT_VERDICT) && maxSubIssues === null) {
       reader.errors.push(`${field}.on_result.${SPLIT_VERDICT} needs ${field}.max_sub_issues (the role files the work packages as sub-issues)`);
@@ -533,6 +538,7 @@ function readRoles(reader: Reader, raw: Record<string, unknown>, activeStates: s
       waitForSubIssues: reader.bool(value, 'wait_for_sub_issues', `${field}.wait_for_sub_issues`, false),
       publishesReleases,
       publishesStaging,
+      publishesMockups,
       agents: readRoleAgents(reader, value, field),
       brain: reader.oneOf<BrainMode>(value, 'brain', `${field}.brain`, BRAIN_MODES, 'off'),
       brainApprovedWrites: reader.bool(value, 'brain_approved_writes', `${field}.brain_approved_writes`, true),

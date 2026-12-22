@@ -915,6 +915,18 @@ describe('roles config', () => {
       );
     });
 
+    it('parses publishes_mockups, off by default, only for a role with commands, read-only allowed', () => {
+      const concept = { commands: ['concept'], states: ['Ready', 'In progress'], read_only: true, publishes_mockups: true };
+      const found = resolve({ ...base, roles: { ...valid, concept } }).roles?.find((role) => role.name === 'concept');
+      assert.deepEqual([found?.publishesMockups, found?.publishesStaging, found?.readOnly], [true, false, true]);
+      assert.ok(roles().every((role) => role.publishesMockups === false));
+      assert.match(
+        messageOf({ ...base, roles: { ...valid, developer: { ...valid.developer, publishes_mockups: true } } }),
+        /roles\.developer\.publishes_mockups needs roles\.developer\.commands/,
+      );
+      assert.match(messageOf({ ...base, roles: { ...valid, concept: { ...concept, publishes_mockups: 'yes' } } }), /roles\.concept\.publishes_mockups must be true or false/);
+    });
+
     it('checks a role sub_issue_status against the board columns', () => {
       const config = resolve({ ...base, roles: { ...valid, auditor: { ...auditor, sub_issue_status: 'Redy' } } });
       assert.deepEqual(unknownBoardColumns(config, ['Ready', 'In progress', 'Agent review']), [
@@ -1459,7 +1471,7 @@ describe('role subagents', () => {
 
   it('splits the subagents by role list, read-only policy and integration prefix', () => {
     const agents = pluginAgents([path.join(dir, '.claude')]);
-    const role = (overrides: Partial<RoleConfig>) => ({ name: 'r', states: [], readOnly: false, mayMoveTo: null, result: null, onResult: {}, onCheckFailed: null, onMissingResult: null, onRoundLimit: null, modelLabel: 'apply' as const, effortLabel: 'apply' as const, maxTurns: null, commands: null, runChecks: true, maxSubIssues: null, subIssueStatus: null, waitForSubIssues: false, publishesReleases: false, publishesStaging: false, agents: null, brain: 'off' as const, brainApprovedWrites: true, claude: {}, ...overrides });
+    const role = (overrides: Partial<RoleConfig>) => ({ name: 'r', states: [], readOnly: false, mayMoveTo: null, result: null, onResult: {}, onCheckFailed: null, onMissingResult: null, onRoundLimit: null, modelLabel: 'apply' as const, effortLabel: 'apply' as const, maxTurns: null, commands: null, runChecks: true, maxSubIssues: null, subIssueStatus: null, waitForSubIssues: false, publishesReleases: false, publishesStaging: false, publishesMockups: false, agents: null, brain: 'off' as const, brainApprovedWrites: true, claude: {}, ...overrides });
     const names = (split: { allowed: Array<{ name: string }>; denied: Array<{ name: string }> }) => [split.allowed.map((a) => a.name), split.denied.map((a) => a.name)];
     assert.deepEqual(names(sessionAgents(agents, null, ['laravel-'], ['laravel-'])), [['laravel-architect', 'laravel-filament-developer', 'reader'], []]);
     assert.deepEqual(names(sessionAgents(agents, null, ['laravel-'], [])), [['reader'], ['laravel-architect', 'laravel-filament-developer']]);

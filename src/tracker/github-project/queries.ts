@@ -524,3 +524,47 @@ export const SET_ISSUE_MILESTONE_MUTATION = /* GraphQL */ `
     }
   }
 `;
+
+/**
+ * `publish_mockup_images`: the repository, the heads of the base branch and the images branch, and the pull requests of
+ * the images branch (newest first) with their commits, whose trailers name the image and its source hash.
+ */
+export const MOCKUP_REPOSITORY_QUERY = /* GraphQL */ `
+  query SymphonyMockupRepository($owner: String!, $name: String!, $branch: String!, $qualifiedBase: String!, $qualifiedBranch: String!) {
+    repository(owner: $owner, name: $name) {
+      id
+      defaultBranchRef { name }
+      base: ref(qualifiedName: $qualifiedBase) { target { oid } }
+      images: ref(qualifiedName: $qualifiedBranch) {
+        id
+        target { oid ... on Commit { history(first: 50) { nodes { oid message } } } }
+      }
+      pullRequests(headRefName: $branch, states: [OPEN, MERGED, CLOSED], first: 10, orderBy: { field: CREATED_AT, direction: DESC }) {
+        nodes {
+          id number url state createdAt baseRefName headRefOid
+          labels(first: 50) { nodes { name } }
+          commits(last: 100) { nodes { commit { oid message } } }
+        }
+      }
+    }
+  }
+`;
+
+/** One commit on a branch through the API (signed by GitHub); fails when the branch head is no longer `expectedHeadOid`. */
+export const CREATE_COMMIT_ON_BRANCH_MUTATION = /* GraphQL */ `
+  mutation SymphonyCreateCommitOnBranch(
+    $repository: String!, $branch: String!, $expectedHeadOid: GitObjectID!, $headline: String!, $body: String,
+    $additions: [FileAddition!]
+  ) {
+    createCommitOnBranch(
+      input: {
+        branch: { repositoryNameWithOwner: $repository, branchName: $branch }
+        expectedHeadOid: $expectedHeadOid
+        message: { headline: $headline, body: $body }
+        fileChanges: { additions: $additions }
+      }
+    ) {
+      commit { oid }
+    }
+  }
+`;

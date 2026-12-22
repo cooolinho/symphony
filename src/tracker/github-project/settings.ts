@@ -129,6 +129,31 @@ export interface StagingSettings {
   doneState: string;
 }
 
+/**
+ * `mockups`: the opt-in for the `publish_mockup_images` tool of a role with `publishes_mockups` (`/concept`). It renders
+ * HTML mockups of a concept in a sealed-off Chromium and commits the images to `symphony/concept-images-<issue>` through
+ * the API, with a pull request into the base branch (`mockups.ts`).
+ */
+export interface MockupSettings {
+  /** Mockups one call renders at most; the rest come back as `limit`. */
+  maxFiles: number;
+  /** Time limit of one mockup. */
+  timeoutMs: number;
+  /** Render time of one call in total; a mockup that would not fit any more comes back as `budget`. */
+  budgetMs: number;
+  /** As in `ReleaseSettings`, for the call with `merge: true`. */
+  waitMs: number;
+  pollMs: number;
+  ignore: string[];
+}
+
+export const DEFAULT_MOCKUP_MAX_FILES = 20;
+export const MOCKUP_MAX_FILES_LIMIT = 50;
+export const DEFAULT_MOCKUP_TIMEOUT_MS = 20_000;
+export const DEFAULT_MOCKUP_BUDGET_MS = 150_000;
+/** One tool call must end well before `claude.stall_timeout_ms` (300 s by default) stops the run. */
+export const MOCKUP_BUDGET_LIMIT_MS = 240_000;
+
 export const DEFAULT_STAGING_BRANCH = 'staging';
 export const DEFAULT_RELEASE_WAIT_MS = 240_000;
 export const DEFAULT_RELEASE_POLL_MS = 20_000;
@@ -159,6 +184,8 @@ export interface GithubProjectSettings {
   release: ReleaseSettings | null;
   /** null = no staging branch: `publish_staging` refuses, and releases are published right away. */
   staging: StagingSettings | null;
+  /** null = HTML mockups are not rendered (`publish_mockup_images` is not offered). */
+  mockups: MockupSettings | null;
   requestTimeoutMs: number;
   requestRetries: number;
 }
@@ -295,6 +322,7 @@ export function parseSettings(provider: Record<string, unknown>, env: NodeJS.Pro
   const autoMerge = parseAutoMerge(provider.auto_merge, env, baseBranch, errors);
   const release = parseRelease(provider.release, env, errors);
   const staging = parseStaging(provider.staging, env, baseBranch, errors);
+  const mockups = parseMockups(provider.mockups, env, errors);
 
   let requestTimeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS;
   const timeout = text(read(provider, 'request_timeout_ms', env).value);
@@ -330,6 +358,7 @@ export function parseSettings(provider: Record<string, unknown>, env: NodeJS.Pro
       autoMerge,
       release,
       staging,
+      mockups,
       requestTimeoutMs,
       requestRetries,
     },
@@ -461,6 +490,30 @@ function parseStaging(raw: unknown, env: NodeJS.ProcessEnv, baseBranch: string |
     optOutLabel: text(read(section, 'opt_out_label', env).value) ?? DEFAULT_OPT_OUT_LABEL,
     doneState: text(read(section, 'done_state', env).value) ?? DEFAULT_RELEASE_DONE_STATE,
   };
+  return errors.length > before ? null : result;
+}
+
+/** `mockups` (a map); null when it is omitted or not enabled. Problems go to `errors`. */
+export function parseMockups(raw: unknown, env: NodeJS.ProcessEnv, errors: string[]): MockupSettings | null {
+  const prefix = 'tracker.provider.mockups';
+  const before = errors.length;
+  const section = enabledSection(raw, prefix, ['enabled', 'max_files', 'timeout_ms', 'budget_ms', 'checks'], env, errors);
+  if (section === null) return null;
+  const integer = (key: string, fallback: number, min: number, max: number, why = ''): number => {
+    const value = text(read(section, key, env).value);
+    if (value === null) return fallback;
+    const parsed = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+      errors.push(`${prefix}.${key} must be an integer from ${min} to ${max}${why}`);
+      return fallback;
+    }
+    return parsed;
+  };
+  const maxFiles = integer('max_files', DEFAULT_MOCKUP_MAX_FILES, 1, MOCKUP_MAX_FILES_LIMIT);
+  const budgetMs = integer('budget_ms', DEFAULT_MOCKUP_BUDGET_MS, 1000, MOCKUP_BUDGET_LIMIT_MS, ' (one call must end before claude.stall_timeout_ms)');
+  const timeoutMs = integer('timeout_ms', DEFAULT_MOCKUP_TIMEOUT_MS, 1000, budgetMs);
+  const result: MockupSettings = { maxFiles, timeoutMs, budgetMs, ...parseWaitChecks(section.checks, prefix, env, errors) };
+  if (result.waitMs > MOCKUP_BUDGET_LIMIT_MS) errors.push(`${prefix}.checks.wait_ms must be at most ${MOCKUP_BUDGET_LIMIT_MS} (one call must end before claude.stall_timeout_ms)`);
   return errors.length > before ? null : result;
 }
 

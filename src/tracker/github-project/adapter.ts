@@ -68,6 +68,8 @@ import { KIND, type GithubProjectSettings } from './settings.ts';
 import { actionsJobOf, withJobLogs } from './job-logs.ts';
 import { preparedReport, publishRelease, releaseReport, type ReleaseRequest, type ReleaseResult } from './release.ts';
 import { publishStaging, stagingReport, type StagingRequest, type StagingResult } from './staging.ts';
+import { mergeMockupPullRequest, publishMockupImages, type MockupDeps, type MockupResult } from './mockups.ts';
+import { renderMockups, type RenderedMockup, type RenderRequest } from '../../mockups/render.ts';
 import { createMilestone, type MilestoneRef } from './milestones.ts';
 import { postCommitStatus } from './statuses.ts';
 import { createGithubTools } from './tools.ts';
@@ -567,6 +569,37 @@ export class GithubProjectAdapter implements TrackerAdapter {
     const result = await publishStaging({ client: this.client, settings, baseBranch }, request);
     if (result.status !== 'published') return result;
     return { ...result, ...(await this.#finish(issue, ref, 'staging', stagingReport(result, request, settings.branch), settings.doneState, true)) };
+  }
+
+  /** Renders the mockups of `publish_mockup_images`; replaced in tests. */
+  mockupRenderer: (request: RenderRequest, limits: { maxFiles: number; timeoutMs: number; budgetMs: number }) => Promise<RenderedMockup[]> = (request, limits) =>
+    renderMockups(request, limits);
+
+  /**
+   * `publish_mockup_images` with the adapter's token and settings; throws without `tracker.provider.mockups`. Renders
+   * the HTML mockups below `conceptDir` and commits the images to the concept's image branch, or with `merge` merges
+   * that branch's pull request.
+   */
+  async publishMockupImages(
+    issue: Issue,
+    request: { workspacePath: string; conceptDir: string; paths: string[]; merge: boolean },
+    test?: Pick<MockupDeps, 'sleep' | 'now'>,
+  ): Promise<MockupResult> {
+    const settings = this.settings.mockups;
+    if (settings === null) {
+      throw new TrackerError('invalid_tracker_config', 'mockup images are off: set tracker.provider.mockups.enabled (SYMPHONY_MOCKUPS_ENABLED=true) to let /concept render HTML mockups');
+    }
+    const ref = this.#requireRef(issue, 'publish mockup images for');
+    const deps: MockupDeps = {
+      client: this.client,
+      settings,
+      baseBranch: this.settings.baseBranch,
+      autoMerge: this.settings.autoMerge,
+      render: (render) => this.mockupRenderer(render, { maxFiles: settings.maxFiles, timeoutMs: settings.timeoutMs, budgetMs: settings.budgetMs }),
+      ...test,
+    };
+    if (request.merge) return mergeMockupPullRequest(deps, { repository: ref.repository, issueNumber: ref.number, issueLabels: issue.labels });
+    return publishMockupImages(deps, { repository: ref.repository, issueNumber: ref.number, workspacePath: request.workspacePath, conceptDir: request.conceptDir, paths: request.paths });
   }
 
   /** After a release or a staging package: the report, closing the issue and its column. Failures are only warnings. */
