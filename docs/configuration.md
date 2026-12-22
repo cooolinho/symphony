@@ -379,10 +379,11 @@ that is not in the list come last. The order in force comes from the first of:
 1. the order set in the block *Repositories* on the Tasks page (↑, ↓, *Nach oben*) or with
    `PUT /api/v1/settings/repositories` (stored as `repository_order` in the runtime state file under
    `<logDir>/state/`, so it survives a restart),
-2. the order of `GITHUB_REPOSITORY`.
+2. the base order: `GITHUB_REPOSITORY`, then the repositories added on the dashboard.
 
-**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the override. A `PUT` must list every
-configured repository exactly once (case ignored); an unknown, a duplicate or a missing one is refused with `400`. A
+**Auf .env zurücksetzen** (`DELETE /api/v1/settings/repositories`) removes the order set on the dashboard; the base
+order applies again. A `PUT` must list every repository of the effective list exactly once (case ignored); an unknown,
+a duplicate or a missing one is refused with `400`. A
 change applies from the next tick (requested at once) and stops no running agent. Each change writes a
 `repository_order_changed` line to the [repository log](#repository-logs) of every configured repository (`source`
 `dashboard` or `reset`, `old` and `new` order) and an info log line. A reset removes only the order: added,
@@ -391,7 +392,9 @@ removed and paused repositories stay. With one repository there is no rank and t
 #### Effective repository list
 
 The repositories an instance serves are the `GITHUB_REPOSITORY` list plus the changes stored in the runtime state
-file (`<logDir>/state/<repositories>.json`, the same file as the order):
+file (`<logDir>/state/<repositories>.json`, the same file as the order). The orchestrator reads the file at start and
+the [watchdog](#watchdog) on every pass. Only the order can be changed at runtime so far (`PUT` and `DELETE`); no route
+or button writes the other fields yet, so they are set by editing the file while Symphony is stopped:
 
 | Field | Content |
 |---|---|
