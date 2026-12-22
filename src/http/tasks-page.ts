@@ -1,4 +1,5 @@
 import type { PlanReasonCode } from '../orchestrator/dispatch-plan.ts';
+import type { RepositoryAccessReason, RepositorySetupHint } from '../tracker/types.ts';
 import { AURORA, escapeHtml, page, pageHeader } from './ui/layout.ts';
 import { SCALES } from './ui/palette.ts';
 
@@ -48,6 +49,22 @@ export const REASON_LABELS: Record<PlanReasonCode | 'column', string> = {
   column: 'In Blockiert-Spalte',
 };
 
+/** German text of every reason why a repository check found no access (#693); the API adds the English message. */
+export const REPO_ACCESS_LABELS: Record<RepositoryAccessReason, string> = {
+  not_found: 'Repository nicht gefunden oder für das Token nicht sichtbar',
+  forbidden: 'GitHub verweigert dem Token den Zugriff',
+  read_only: 'nur Lesezugriff, Schreibrecht fehlt',
+  archived: 'Repository ist archiviert',
+  issues_disabled: 'Issues sind im Repository abgeschaltet',
+};
+
+/** German text of every hint of a repository check (#693). */
+export const REPO_HINT_LABELS: Record<RepositorySetupHint, string> = {
+  labels_missing: 'Standard-Labels fehlen',
+  board_empty: 'noch kein Issue dieses Repositories auf dem Board',
+  board_unreachable: 'Board nicht erreichbar',
+};
+
 const OUTCOME_LABELS: Record<string, string> = {
   handed_off: 'Übergeben',
   continuing: 'Fortgesetzt',
@@ -87,7 +104,24 @@ export const TASKS_CSS = `
   .task-repo-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .task-repo-rank { min-width: 3ch; color: var(--fg-3, var(--muted)); font-variant-numeric: tabular-nums; }
   .task-repo-name { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; color: var(--fg-strong, inherit); }
-  .task-repo-move:disabled { opacity: .4; cursor: default; }
+  .task-repo-move:disabled, .task-repo-act:disabled { opacity: .4; cursor: default; }
+  .task-repo-origin, .task-repo-check, .task-repo-hints { font-size: 12px; color: var(--fg-3, var(--muted)); }
+  .task-repo-paused { font-size: 12px; color: var(--amber); }
+  .task-repo-check.is-ok, .task-repo-result .is-ok { color: var(--green); }
+  .task-repo-check.is-warn, .task-repo-result .is-warn { color: var(--amber); }
+  .task-repo-check.is-bad, .task-repo-result .is-bad { color: var(--red); }
+  .task-repo-hints { order: 1; flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+  .task-repo-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .task-repo-form { display: grid; gap: 6px; margin: 0; min-width: 0; }
+  .task-repo-form-label { font-size: 12.5px; color: var(--fg-2, var(--muted)); }
+  .task-repo-form-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .task-repo-form [aria-disabled="true"], .task-repo-labels-create[aria-disabled="true"] { opacity: .4; cursor: default; }
+  .task-repo-input { flex: 1 1 16ch; min-width: 0; min-height: 36px; font: 500 12.5px var(--mono); color: var(--fg); background: var(--glass-in);
+    border: 1px solid var(--glass-line); border-radius: var(--radius-sm); padding: 6px 10px; }
+  .task-repo-result { display: grid; gap: 4px; justify-items: start; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+  .task-repo-result p { margin: 0; max-width: 100%; }
+  .task-repo-result-head { font-weight: 600; color: var(--fg-strong, inherit); }
+  .task-repo-labels { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font: 12px var(--mono); }
   .task-col-note { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--fg-3, var(--muted)); }
   .tasks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; align-items: start; }
   .task-col { min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -124,6 +158,8 @@ export const TASKS_CSS = `
 export const TASKS_JS = `
   const TASK_COLUMNS = ${JSON.stringify(TASK_COLUMNS)};
   const TASK_REASONS = ${JSON.stringify(REASON_LABELS)};
+  const TASK_REPO_ACCESS = ${JSON.stringify(REPO_ACCESS_LABELS)};
+  const TASK_REPO_HINTS = ${JSON.stringify(REPO_HINT_LABELS)};
   const TASK_OUTCOMES = ${JSON.stringify(OUTCOME_LABELS)};
   const TASK_WAIT_CODES = new Set(['model_hold', 'repository_hold', 'session_limit', 'waiting_for_sub_issues']);
   const TASK_READING = new Set(['analyst', 'architect']);
@@ -487,31 +523,100 @@ export const TASKS_JS = `
     patchChildren(taskById('task-hold-list'), nodes);
   }
 
-  // ---- Repository-Reihenfolge (PUT/DELETE /api/v1/settings/repositories); jede Aktion schickt die komplette Liste.
+  // ---- Repositories (/api/v1/settings/repositories, #675/#693): order, add, check, labels, pause, resume, remove and
+  // reset run through taskRepos, one busy lock for the whole block.
   let taskRepoBusy = false;
   let taskRepoHashDone = false;
   let taskRepoError = '';
-  // The button to focus again once the list was redrawn after a move: { repo, move }.
+  // The control to focus again once the block was redrawn: { repo, key } (key: up, down, top, check, pause, resume,
+  // remove, labels) or { input: true }.
   let taskRepoFocus = null;
+  // The result shown under the form: { repository, check, labels } of the last check, add or label action.
+  let taskRepoResult = null;
+  // The static form of REPOS_HTML: hung in and out of the page, never rebuilt (its input and focus survive a poll).
+  let taskRepoFormNode = null;
 
-  async function taskRepos(method, body) {
+  /** '/<owner>/<name>' plus '/<action>', both name parts encoded. */
+  function taskRepoPath(name, action) {
+    const value = String(name);
+    const cut = value.indexOf('/');
+    const path = '/' + encodeURIComponent(value.slice(0, cut)) + '/' + encodeURIComponent(value.slice(cut + 1));
+    return action ? path + '/' + action : path;
+  }
+
+  function taskRepoSame(a, b) {
+    return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  }
+
+  /** The check when it has the shape of one (an object with access), else null. */
+  function taskRepoCheckOf(value) {
+    return value && typeof value === 'object' && value.access && typeof value.access === 'object' ? value : null;
+  }
+
+  function taskRepoReason(code) {
+    return TASK_REPO_ACCESS[code] || String(code || 'unbekannter Grund');
+  }
+
+  function taskRepoNoAccess(access) {
+    return taskRepoReason(access.reason) + (access.message ? ' (' + access.message + ')' : '');
+  }
+
+  function taskRepoHint(code, check) {
+    const text = TASK_REPO_HINTS[code] || String(code);
+    const missing = check.labels && Array.isArray(check.labels.missing) ? check.labels.missing.length : 0;
+    return code === 'labels_missing' && missing > 0 ? text + ' (' + missing + ')' : text;
+  }
+
+  /** Status text, tone class and German hint texts of a check (null: not checked). */
+  function taskRepoStatus(check) {
+    if (!check) return { text: 'nicht geprüft', tone: '', hints: [] };
+    if (check.access.ok !== true) return { text: 'kein Zugriff', tone: 'is-bad', hints: [taskRepoNoAccess(check.access)] };
+    const hints = Array.isArray(check.hints) ? check.hints : [];
+    if (hints.length === 0) return { text: 'geprüft · in Ordnung', tone: 'is-ok', hints: [] };
+    return { text: 'geprüft · ' + hints.length + (hints.length === 1 ? ' Hinweis' : ' Hinweise'), tone: 'is-warn', hints: hints.map((h) => taskRepoHint(h, check)) };
+  }
+
+  /** "owner/name" from the input ("owner/name" or "owner name"); null unless exactly two non-empty parts. */
+  function taskRepoName(text) {
+    const value = String(text || '').trim();
+    const parts = value.split(value.indexOf('/') >= 0 ? '/' : ' ').map((p) => p.trim());
+    if (parts.length !== 2 || !parts[0] || !parts[1] || parts[0].indexOf(' ') >= 0 || parts[1].indexOf(' ') >= 0) return null;
+    return parts[0] + '/' + parts[1];
+  }
+
+  /**
+   * The one request of every repository action: busy lock, answer into taskLast.repository_order (with customized),
+   * onAnswer(ok, data), message in announce, an error for 8 s, then the state again.
+   */
+  async function taskRepos(method, path, body, okLabel, onAnswer) {
     if (taskRepoBusy) return;
     taskRepoBusy = true;
     if (taskLast) renderTaskRepos(taskLast);
     let label = 'fehlgeschlagen';
+    let ok = false;
+    let data = null;
     try {
       const init = { method, headers: { 'content-type': 'application/json' } };
       if (body !== null) init.body = JSON.stringify(body);
-      const res = await fetch('/api/v1/settings/repositories', init);
-      let data = null;
+      const res = await fetch('/api/v1/settings/repositories' + path, init);
       try { data = await res.json(); } catch {}
-      label = res.ok ? (method === 'DELETE' ? 'auf .env zurückgesetzt' : 'gespeichert') : (data && data.error && data.error.message) || 'fehlgeschlagen (' + res.status + ')';
-      taskRepoError = res.ok ? '' : label;
-      if (res.ok && data && Array.isArray(data.repositories) && taskLast) {
-        taskLast.repository_order = { source: data.source, repositories: data.repositories };
+      ok = res.ok;
+      if (ok) {
+        try { label = typeof okLabel === 'function' ? okLabel(data) : okLabel; } catch { label = 'gespeichert'; }
+      } else {
+        const message = (data && data.error && data.error.message) || 'fehlgeschlagen (' + res.status + ')';
+        const check = data ? taskRepoCheckOf(data.check) : null;
+        label = check && check.access.reason ? 'kein Zugriff · ' + taskRepoReason(check.access.reason) + ' (' + message + ')' : message;
+      }
+      taskRepoError = ok ? '' : label;
+      if (ok && data && Array.isArray(data.repositories) && taskLast) {
+        taskLast.repository_order = { source: data.source, customized: data.customized === true, repositories: data.repositories };
       }
     } catch {
       taskRepoError = label;
+    }
+    if (typeof onAnswer === 'function') {
+      try { onAnswer(ok, data); } catch {}
     }
     taskRepoBusy = false;
     if (taskLast) renderTaskRepos(taskLast);
@@ -529,6 +634,14 @@ export const TASKS_JS = `
     return b;
   }
 
+  function taskRepoAct(text, ariaLabel, repo, act) {
+    const b = button(text, { size: 36, ariaLabel });
+    b.classList.add('task-repo-act');
+    b.dataset.repo = repo;
+    b.dataset.act = act;
+    return b;
+  }
+
   /** The order with repo moved one up, one down or to the top; null when nothing changes. */
   function taskRepoOrder(names, repo, move) {
     const from = names.indexOf(repo);
@@ -541,55 +654,255 @@ export const TASKS_JS = `
     return next;
   }
 
-  /** Rank 1..n with ↑, ↓ and "Nach oben" per repository; only with at least two repositories. */
+  /** The nodes of the result area under the form: access, board, labels and the outcome of "Fehlende Labels anlegen". */
+  function taskRepoResultNodes(repos) {
+    const result = taskRepoResult;
+    const check = result.check;
+    const nodes = [el('p', 'Prüfung von ' + result.repository + (check && check.checked_at ? ' · ' + taskHm(check.checked_at) : ''), 'task-repo-result-head')];
+    let missing = [];
+    if (!check) nodes.push(el('p', 'Keine Prüfung verfügbar'));
+    else {
+      const access = check.access;
+      nodes.push(access.ok === true
+        ? el('p', 'Zugriff: in Ordnung' + (access.permission ? ' (' + access.permission + ')' : ''), 'is-ok')
+        : el('p', 'Kein Zugriff: ' + taskRepoNoAccess(access), 'is-bad'));
+      const board = check.board && typeof check.board === 'object' ? check.board : null;
+      if (board && board.reachable === true) {
+        nodes.push(el('p', 'Board: ' + (board.title || 'erreichbar') + (board.has_issues === false ? ' · ' + TASK_REPO_HINTS.board_empty : ''), board.has_issues === false ? 'is-warn' : ''));
+      } else if (board) nodes.push(el('p', 'Board: nicht erreichbar', 'is-warn'));
+      if (check.labels && Array.isArray(check.labels.missing)) {
+        missing = check.labels.missing;
+        if (missing.length === 0) nodes.push(el('p', 'Labels: alle Standard-Labels vorhanden', 'is-ok'));
+        else {
+          nodes.push(el('p', 'Fehlende Labels (' + missing.length + '):', 'is-warn'));
+          const list = el('ul', null, 'task-repo-labels');
+          for (const name of missing) list.append(el('li', String(name)));
+          nodes.push(list);
+        }
+      }
+    }
+    if (result.labels) {
+      const created = result.labels.created;
+      const failures = Array.isArray(result.labels.failures) ? result.labels.failures : [];
+      nodes.push(el('p', created.length ? 'Angelegt: ' + created.join(', ') : 'Keine Labels angelegt', created.length ? 'is-ok' : ''));
+      if (failures.length) nodes.push(el('p', 'Fehlgeschlagen: ' + failures.join(', '), 'task-slot-error'));
+    }
+    if (missing.length > 0) {
+      const listed = repos.find((r) => taskRepoSame(r.name, result.repository));
+      if (taskAllowed && listed) {
+        const create = button('Fehlende Labels anlegen', { size: 36, ariaLabel: 'Fehlende Labels in ' + listed.name + ' anlegen' });
+        create.classList.add('task-repo-labels-create');
+        create.dataset.repo = listed.name;
+        if (taskRepoBusy) create.setAttribute('aria-disabled', 'true');
+        nodes.push(create);
+      } else nodes.push(el('p', 'Labels lassen sich anlegen, sobald das Repository in der Liste steht.'));
+    }
+    return nodes;
+  }
+
+  /** One wrapping row per repository: rank, name, source, pause, check status and (with control) the actions. */
   function renderTaskRepos(state) {
     const order = state.repository_order;
     const repos = order && Array.isArray(order.repositories) ? order.repositories : [];
     const box = taskById('task-repos');
-    box.hidden = repos.length < 2;
     // Link "Reihenfolge ändern" of the overview (#681): open the block once and scroll to it.
-    if (!taskRepoHashDone && !box.hidden && location.hash === '#task-repos') {
+    if (!taskRepoHashDone && location.hash === '#task-repos') {
       taskRepoHashDone = true;
       box.open = true;
       if (box.scrollIntoView) box.scrollIntoView({ block: 'start' });
     }
-    const source = repos.length < 2 ? '' : order.source === 'dashboard' ? '· im Dashboard festgelegt' : '· aus .env';
+    const source = repos.length === 0 ? '' : repos.length + (order.customized === true ? ' · im Dashboard geändert' : ' · aus .env');
     const sourceNode = taskById('task-repo-source');
     if (sourceNode.textContent !== source) sourceNode.textContent = source;
+    taskById('task-repo-empty').hidden = repos.length > 0;
     const list = taskById('task-repo-list');
+    list.hidden = repos.length === 0;
     list.classList.toggle('is-busy', taskRepoBusy);
     if (taskRepoBusy) list.setAttribute('aria-busy', 'true');
     else list.removeAttribute('aria-busy');
-    const nodes = repos.length < 2 ? [] : repos.map((r, i) => {
+    const many = repos.length >= 2;
+    const nodes = repos.map((r, i) => {
       const li = el('li', null, 'task-repo-item');
-      li.append(el('span', r.rank + '.', 'task-repo-rank'), el('span', r.name, 'task-repo-name'));
+      li.dataset.repo = r.name;
+      const name = el('span', r.name, 'task-repo-name');
+      name.title = r.name;
+      li.append(el('span', r.rank + '.', 'task-repo-rank'), name, el('span', r.source === 'dashboard' ? 'im Dashboard hinzugefügt' : 'aus .env', 'task-repo-origin'));
+      if (r.paused === true) li.append(el('span', 'pausiert', 'task-repo-paused'));
+      const status = taskRepoStatus(taskRepoCheckOf(r.check));
+      li.append(el('span', status.text, 'task-repo-check' + (status.tone ? ' ' + status.tone : '')));
+      if (status.hints.length) li.append(el('span', status.hints.join(' · '), 'task-repo-hints'));
       if (taskAllowed) {
-        li.append(taskRepoButton('↑', r.name + ' eine Position höher', r.name, 'up', i === 0));
-        li.append(taskRepoButton('↓', r.name + ' eine Position tiefer', r.name, 'down', i === repos.length - 1));
-        if (i > 0) li.append(taskRepoButton('Nach oben', r.name + ' an die erste Stelle', r.name, 'top', false));
+        const actions = el('span', null, 'task-repo-actions');
+        if (many) {
+          actions.append(taskRepoButton('↑', r.name + ' eine Position höher', r.name, 'up', i === 0));
+          actions.append(taskRepoButton('↓', r.name + ' eine Position tiefer', r.name, 'down', i === repos.length - 1));
+          if (i > 0) actions.append(taskRepoButton('Nach oben', r.name + ' an die erste Stelle', r.name, 'top', false));
+        }
+        actions.append(taskRepoAct('Prüfen', r.name + ' prüfen', r.name, 'check'));
+        actions.append(r.paused === true
+          ? taskRepoAct('Fortsetzen', r.name + ' fortsetzen', r.name, 'resume')
+          : taskRepoAct('Pausieren', r.name + ' pausieren', r.name, 'pause'));
+        const remove = taskRepoAct('Entfernen', r.name + ' entfernen', r.name, 'remove');
+        if (!many) {
+          remove.disabled = true;
+          remove.title = 'Das letzte Repository kann nicht entfernt werden: Ohne Liste würde die Instanz alle Repositories des Boards bedienen.';
+        }
+        actions.append(remove);
+        li.append(actions);
       }
       return li;
     });
     patchChildren(list, nodes);
     const resets = [];
-    if (taskAllowed && repos.length >= 2 && order.source === 'dashboard') {
-      const reset = button('Auf .env zurücksetzen', { size: 36 });
+    if (taskAllowed && order && order.customized === true) {
+      const reset = button('Auf .env zurücksetzen', { size: 36, ariaLabel: 'Repositories auf .env zurücksetzen' });
       reset.classList.add('task-repo-reset');
       resets.push(reset);
     }
     patchChildren(taskById('task-repo-reset'), resets);
+    // The form: the same node hangs in the host while control is allowed and repositories are listed.
+    if (!taskRepoFormNode) taskRepoFormNode = taskById('task-repo-form');
+    const host = taskById('task-repo-form-host');
+    const show = taskAllowed && repos.length > 0;
+    if (taskRepoFormNode) {
+      if (show && taskRepoFormNode.parentNode !== host) host.append(taskRepoFormNode);
+      if (!show && taskRepoFormNode.parentNode) taskRepoFormNode.remove();
+      for (const b of taskRepoFormNode.querySelectorAll('button')) {
+        if (taskRepoBusy) b.setAttribute('aria-disabled', 'true');
+        else b.removeAttribute('aria-disabled');
+      }
+    }
+    host.hidden = !show;
+    const resultHost = taskById('task-repo-result');
+    const resultNodes = show && taskRepoResult ? taskRepoResultNodes(repos) : [];
+    resultHost.hidden = resultNodes.length === 0;
+    patchChildren(resultHost, resultNodes);
     const notes = taskById('task-repo-notes');
     notes.hidden = !taskRepoError;
     patchChildren(notes, taskRepoError ? [el('span', taskRepoError, 'task-slot-error')] : []);
-    // A move redraws the rows: give the focus back to the same button of the moved repository, once.
+    // An action redraws the rows: give the focus back to a button of the same row (or the input after a removal), once.
     if (!taskRepoBusy && taskRepoFocus) {
-      const row = Array.from(list.children).find((li) => li.querySelector('.task-repo-name') && li.querySelector('.task-repo-name').textContent === taskRepoFocus.repo);
-      const buttons = row ? Array.from(row.querySelectorAll('button.task-repo-move')) : [];
-      const target = buttons.find((b) => b.dataset.move === taskRepoFocus.move && !b.disabled) || buttons.find((b) => !b.disabled);
-      if (target && typeof target.focus === 'function') target.focus();
+      const focus = taskRepoFocus;
       taskRepoFocus = null;
+      let target = null;
+      const row = focus.input ? null : Array.from(list.children).find((li) => taskRepoSame(li.dataset.repo, focus.repo));
+      if (focus.key === 'labels') target = resultHost.querySelector('button.task-repo-labels-create');
+      if (!target && row) {
+        const buttons = Array.from(row.querySelectorAll('button')).filter((b) => !b.disabled);
+        const key = focus.key === 'labels' ? 'check' : focus.key;
+        const other = key === 'pause' ? 'resume' : key === 'resume' ? 'pause' : null;
+        target = buttons.find((b) => b.dataset.move === key || b.dataset.act === key)
+          || (other ? buttons.find((b) => b.dataset.act === other) : null)
+          || buttons[0] || null;
+      }
+      if (!target && !row) target = taskById('task-repo-input');
+      if (target && typeof target.focus === 'function') target.focus();
     }
   }
+
+  /** Check, pause, resume or remove of one listed repository. */
+  function taskRepoAction(name, act) {
+    if (act === 'check') {
+      taskRepoFocus = { repo: name, key: 'check' };
+      taskRepos('POST', taskRepoPath(name, 'check'), null,
+        (data) => name + ' geprüft · ' + taskRepoStatus(taskRepoCheckOf(data && data.check)).text,
+        (ok, data) => {
+          const check = ok && data ? taskRepoCheckOf(data.check) : null;
+          if (check) taskRepoResult = { repository: name, check, labels: null };
+        });
+    } else if (act === 'pause' || act === 'resume') {
+      taskRepoFocus = { repo: name, key: act };
+      taskRepos('POST', taskRepoPath(name, act), null, name + (act === 'pause' ? ' pausiert' : ' fortgesetzt'));
+    } else if (act === 'remove') {
+      if (!window.confirm('Repository ' + name + ' entfernen? Laufende Agenten laufen zu Ende, Workspaces und Logs bleiben liegen.')) return;
+      taskRepoFocus = { repo: name, key: 'remove' };
+      taskRepos('DELETE', taskRepoPath(name, ''), null, name + ' entfernt', (ok) => {
+        if (ok && taskRepoResult && taskRepoSame(taskRepoResult.repository, name)) taskRepoResult = null;
+      });
+    }
+  }
+
+  /** Reads the input; an invalid name shows the error for 8 s and sends nothing. */
+  function taskRepoInput() {
+    const input = taskById('task-repo-input');
+    const name = input ? taskRepoName(input.value) : null;
+    if (name) return name;
+    taskRepoError = 'Bitte den Namen als owner/name eingeben';
+    if (taskLast) renderTaskRepos(taskLast);
+    taskById('announce').textContent = 'Repositories: ' + taskRepoError;
+    setTimeout(() => { taskRepoError = ''; taskLoad(); }, 8000);
+    if (input && typeof input.focus === 'function') input.focus();
+    return null;
+  }
+
+  /** "Prüfen" of the form: checks any repository, also one not in the list. */
+  function taskRepoCheckInput() {
+    const name = taskRepoInput();
+    if (!name) return;
+    taskRepoFocus = null;
+    taskRepos('POST', taskRepoPath(name, 'check'), null,
+      (data) => name + ' geprüft · ' + taskRepoStatus(taskRepoCheckOf(data && data.check)).text,
+      (ok, data) => {
+        const check = ok && data ? taskRepoCheckOf(data.check) : null;
+        if (check) taskRepoResult = { repository: check.repository || name, check, labels: null };
+      });
+  }
+
+  /** "Hinzufügen" (and Enter in the input): adds the repository; without access nothing is added, the input stays. */
+  function taskRepoAdd() {
+    const name = taskRepoInput();
+    if (!name) return;
+    taskRepoFocus = null;
+    taskRepos('POST', '', { name },
+      (data) => { const check = taskRepoCheckOf(data && data.check); return (check && check.repository ? check.repository : name) + ' hinzugefügt'; },
+      (ok, data) => {
+        const check = data ? taskRepoCheckOf(data.check) : null;
+        if (ok) {
+          const input = taskById('task-repo-input');
+          if (input) input.value = '';
+          taskRepoResult = { repository: check && check.repository ? check.repository : name, check, labels: null };
+        } else if (check) taskRepoResult = { repository: check.repository || name, check, labels: null };
+      });
+  }
+
+  /** "Fehlende Labels anlegen": creates the missing standard labels, then shows the new check and what was created. */
+  function taskRepoLabels(name) {
+    taskRepoFocus = { repo: name, key: 'labels' };
+    const before = taskRepoResult;
+    taskRepos('POST', taskRepoPath(name, 'labels'), null,
+      (data) => {
+        const labels = data && data.labels && Array.isArray(data.labels.created) ? data.labels : { created: [], failures: [] };
+        const failures = Array.isArray(labels.failures) ? labels.failures.length : 0;
+        return name + ': ' + labels.created.length + ' Labels angelegt' + (failures ? ', ' + failures + ' fehlgeschlagen' : '');
+      },
+      (ok, data) => {
+        if (!ok || !data || !data.labels || !Array.isArray(data.labels.created)) return;
+        const check = taskRepoCheckOf(data.check) || (before && taskRepoSame(before.repository, name) ? before.check : null);
+        taskRepoResult = { repository: name, check, labels: { created: data.labels.created, failures: Array.isArray(data.labels.failures) ? data.labels.failures : [] } };
+      });
+  }
+
+  /** "Auf .env zurücksetzen": asks first when added repositories drop out or pauses end. */
+  function taskRepoReset() {
+    const repos = taskLast && taskLast.repository_order && Array.isArray(taskLast.repository_order.repositories) ? taskLast.repository_order.repositories : [];
+    const dropped = repos.filter((r) => r.source === 'dashboard').map((r) => r.name);
+    const paused = repos.filter((r) => r.paused === true).map((r) => r.name);
+    if (dropped.length || paused.length) {
+      const question = 'Auf .env zurücksetzen?'
+        + (dropped.length ? ' Es entfallen: ' + dropped.join(', ') + ' (laufende Agenten laufen zu Ende).' : '')
+        + (paused.length ? ' Pausen enden: ' + paused.join(', ') + '.' : '');
+      if (!window.confirm(question)) return;
+    }
+    taskRepoFocus = null;
+    taskRepos('DELETE', '', null, 'auf .env zurückgesetzt', (ok) => { if (ok) taskRepoResult = null; });
+  }
+
+  document.addEventListener('submit', (event) => {
+    const form = event.target instanceof Element ? event.target.closest('#task-repo-form') : null;
+    if (!form) return;
+    event.preventDefault();
+    if (!taskRepoBusy) taskRepoAdd();
+  });
 
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -598,15 +911,18 @@ export const TASKS_JS = `
       const names = (taskLast.repository_order.repositories || []).map((r) => r.name);
       const order = taskRepoOrder(names, move.dataset.repo, move.dataset.move);
       if (order) {
-        taskRepoFocus = { repo: move.dataset.repo, move: move.dataset.move };
-        taskRepos('PUT', { order });
+        taskRepoFocus = { repo: move.dataset.repo, key: move.dataset.move };
+        taskRepos('PUT', '', { order }, 'gespeichert');
       }
     }
+    const act = target ? target.closest('button.task-repo-act') : null;
+    if (act && !act.disabled && !taskRepoBusy) taskRepoAction(act.dataset.repo, act.dataset.act);
+    const create = target ? target.closest('button.task-repo-labels-create') : null;
+    if (create && !taskRepoBusy) taskRepoLabels(create.dataset.repo);
+    if (target && target.closest('button#task-repo-check') && !taskRepoBusy) taskRepoCheckInput();
+    if (target && target.closest('button#task-repo-add') && !taskRepoBusy) taskRepoAdd();
     const repoReset = target ? target.closest('button.task-repo-reset') : null;
-    if (repoReset && !taskRepoBusy) {
-      taskRepoFocus = null;
-      taskRepos('DELETE', null);
-    }
+    if (repoReset && !taskRepoBusy) taskRepoReset();
     const step = target ? target.closest('button.task-slot-step') : null;
     if (step && !step.disabled) taskSlots('PUT', JSON.parse(step.dataset.body));
     const reset = target ? target.closest('button.task-slot-reset') : null;
@@ -782,11 +1098,24 @@ const PILL_HTML = `<div class="g task-pill" id="task-pill" role="group" aria-lab
 export const ORDER_NOTE =
   'Reihenfolge: Spalte (nur column_first) → Repository-Rang → Priorität → ältestes Issue. Fortsetzungen und fällige Retries stehen vor neuen Issues.';
 
-const REPOS_HTML = `<details class="g task-more" id="task-repos" hidden>
+const REPOS_HTML = `<details class="g task-more" id="task-repos">
       <summary>Repositories <span class="task-repo-source" id="task-repo-source"></span></summary>
       <div class="task-more-body">
-        <ol class="task-repo-list" id="task-repo-list" aria-label="Reihenfolge der Repositories"></ol>
+        <p class="task-empty" id="task-repo-empty" hidden>Diese Instanz bedient alle Repositories des Boards. Setze GITHUB_REPOSITORY, um Repositories hier zu verwalten.</p>
+        <ol class="task-repo-list" id="task-repo-list" aria-label="Repositories in ihrer Reihenfolge"></ol>
         <div id="task-repo-reset"></div>
+        <div class="task-repo-form-host" id="task-repo-form-host" hidden>
+          <form class="task-repo-form" id="task-repo-form">
+            <label class="task-repo-form-label" for="task-repo-input">Repository hinzufügen</label>
+            <div class="task-repo-form-row">
+              <input class="task-repo-input" id="task-repo-input" type="text" name="repository" placeholder="owner/name" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button type="button" class="ui-btn ui-btn-36" id="task-repo-check" aria-label="Eingegebenes Repository prüfen"><span class="ui-btn-label">Prüfen</span></button>
+              <button type="button" class="ui-btn ui-btn-36" id="task-repo-add" aria-label="Eingegebenes Repository hinzufügen"><span class="ui-btn-label">Hinzufügen</span></button>
+            </div>
+            <p class="task-col-note">Board-Spalten und Laravel Boost richtet <code>npm run repo-init</code> ein.</p>
+          </form>
+        </div>
+        <div class="task-repo-result" id="task-repo-result" role="region" aria-label="Ergebnis der Prüfung" hidden></div>
         <p class="task-slot-notes" id="task-repo-notes" role="status" hidden></p>
       </div>
     </details>`;
