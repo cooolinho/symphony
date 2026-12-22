@@ -1377,9 +1377,13 @@ lead to but that never gets a slot under the reservations, e.g. the test enginee
 and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
 `repository_order` is the repository rank of the [dispatch order](#dispatch-order):
-`{ source, repositories: [{ name, rank, open_issues }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or `dashboard` (set on
-the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. `open_issues` is the number of active issues of the repository (running, waiting, paused, blocked, also in a Blocked column; not Backlog or terminal columns), counted from `issues` and `blocked` with the repository name compared case-insensitively. It is only in the state; the answer of `PUT`/`DELETE /api/v1/settings/repositories` carries `{ name, rank }` only. Without configured repositories the list is
-empty; the Tasks page shows the block from two repositories on.
+`{ source, repositories: [{ name, rank, open_issues }] }`, `source` `env` (the order of `GITHUB_REPOSITORY`) or
+`dashboard` (set on the Tasks page or with `PUT /api/v1/settings/repositories`), `rank` from 1. `open_issues` counts
+the active issues of the repository: the rows of `issues` (running, waiting, retrying, paused) and of `blocked` (also
+issues in a Blocked column). Backlog and terminal columns do not count. The repository is matched by the name in the
+issue identifier, case-insensitively, and each issue counts once. `open_issues` is only in the state: the answer of
+`PUT` and `DELETE /api/v1/settings/repositories` carries `{ name, rank }` only. Without configured repositories the list
+is empty; the Tasks page shows the block from two repositories on.
 
 ```bash
 curl -s http://127.0.0.1:4000/api/v1/state
