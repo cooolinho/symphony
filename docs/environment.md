@@ -223,6 +223,7 @@ Not for `.env`: Symphony sets these for the workspace hooks and check scripts.
 | `SYMPHONY_WORKFLOW_DIR` | Directory of `WORKFLOW.md`; hooks call `$SYMPHONY_WORKFLOW_DIR/hooks/…`. |
 | `SYMPHONY_ISSUE_REPOSITORY` | The issue's own repository (`owner/name`), so one board can span several. |
 | `SYMPHONY_WORKSPACE`, `SYMPHONY_WORKSPACE_KEY` | Path and key of the issue's workspace (e.g. for the database names). |
+| `SYMPHONY_QUICK_CHECK` | `1` while `checks/laravel.sh` runs the repository's `.symphony/checks/quick.sh`; from there `laravel.sh` may only be called with `--full`. |
 | `SYMPHONY_HOOK`, `SYMPHONY_ISSUE_ID`, `SYMPHONY_ISSUE_IDENTIFIER`, `SYMPHONY_ISSUE_URL`, `SYMPHONY_ISSUE_BRANCH` | The running hook and the issue it runs for. |
 
 ← [Documentation](index.md) · Setup: [Installer](install.md), [Getting Started](getting-started.md), [Docker](docker.md)

@@ -1098,7 +1098,7 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
     const result = run(f);
     assert.equal(result.status, 0, result.out);
     assert.deepEqual(testRuns(f).sort(), ['modules/shop/tests/CTest.php', 'tests/SingleTest.php', 'tests/Unit/ATest.php']);
-    assert.match(result.out, /note: 3 changed \*Test\.php file\(s\) not run \(outside the test suites of phpunit\.xml, or an abstract class\):/);
+    assert.match(result.out, /note: 3 changed \*Test\.php file\(s\) not run \(outside the test suites of phpunit\.xml, or an abstract test class\):/);
     assert.equal(selectionLine(result.out), '3 changed test file(s), 3 not run');
     for (const file of ['tests/Browser/DTest.php', 'tests/Unit/Slow/BTest.php', 'app/ETest.php']) assert.ok(result.out.includes(`\n  ${file}\n`), file);
   });
@@ -1128,6 +1128,25 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
     assert.doesNotMatch(result.out, /no test file changed|no changed test file/);
     assert.match(result.out, /^tests: none of the 2 changed test file\(s\) against origin\/main can run here$/m);
     assert.equal(selectionLine(result.out), 'none, 2 changed test file(s) not run');
+  });
+
+  it('leaves out an abstract class only when the file is named after it', () => {
+    const cases: [string, string, boolean][] = [
+      ['BaseTest.php', 'abstract class BaseTest extends TestCase {}', false],
+      ['BaseTest.php', '  abstract  class basetest\r\n{}', false],
+      ['BaseTest.php', 'abstract class BaseTest{}', false],
+      ['ÜberTest.php', 'abstract class ÜberTest {}', false],
+      ['ShapeTest.php', 'abstract class AbstractShape {}\nclass ShapeTest extends TestCase {}', true],
+      ['ShapeTest.php', 'abstract class ShapeTestCase {}\nclass ShapeTest extends ShapeTestCase {}', true],
+      ["It's [v2] Test.php", 'abstract class Test {}', true],
+      ['.*Test.php', 'abstract class AnyTest {}', true],
+    ];
+    for (const [name, code, runs] of cases) {
+      const f = fixture({ branch: { [`tests/Unit/${name}`]: `<?php\n${code}\n` } });
+      const result = run(f);
+      assert.equal(result.status, 0, result.out);
+      assert.equal(testRuns(f).length, runs ? 1 : 0, `${name}: ${code}\n${result.out}`);
+    }
   });
 
   it('names a changed global file, and still runs only the selected tests', () => {

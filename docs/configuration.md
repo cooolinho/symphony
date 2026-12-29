@@ -1619,7 +1619,9 @@ selection.
 `phpunit.xml` or `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites: everything below `tests/`)
 run after `php artisan config:clear`, each in a call of its own: several paths in one call fail with `--parallel`, and
 PHPUnit 9 silently reads only the first. All of them run, also after a failure. Deleted files do not run; changed
-`*Test.php` files outside the suites or with an abstract class are named, not run. Without a changed test file no test runs and the step passes.
+`*Test.php` files outside the suites are named, not run, and so is a file whose own class is abstract (`BaseTest.php`
+with `abstract class BaseTest`; an abstract helper beside the tests does not matter). Without a changed test file no test
+runs and the step passes.
 The output says what was chosen, with the files (at most 30), and so does the step line `test selection`:
 
 ```text

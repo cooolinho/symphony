@@ -196,7 +196,9 @@ Do not rely on a server in `.mcp.json` being available to an agent.
 ## The fast gate (`.symphony/checks/quick.sh`)
 
 Before `Testing` and `Agent review`, `checks/laravel.sh` runs style, static analysis and the changed test files, each
-with `php artisan test <file>` (see [check scripts](configuration.md#check-scripts-checkslaravelsh)). A repository
+with `php artisan test <file>` (see [check scripts](configuration.md#check-scripts-checkslaravelsh)). Without a changed
+test file no test runs. A change to `composer.lock`, `phpunit.xml`, `tests/TestCase.php` or `tests/Pest.php` adds only a
+note to the output; the full suite runs in `ci` before the merge. A repository
 whose tests start differently, that keeps tests outside the suites of `phpunit.xml`, or that wants its own choice
 (a group of smoke tests, the tests of the touched module) adds `.symphony/checks/quick.sh`. It replaces the test step
 only, and is read from the **base branch**: it takes effect once it is merged.

@@ -317,6 +317,13 @@ run_test_files() {
   return 1
 }
 
+# Whether the class the file is named after is abstract. PHPUnit 9 fails when it is given such a file, though the suite
+# passes over it. An abstract helper beside the tests does not count. PHP ignores the case of ASCII letters in class names.
+is_abstract_test() {
+  LC_ALL=C sed -nE 's/^[[:space:]]*abstract[[:space:]]+class[[:space:]]+([^[:space:]{]+).*/\1/p' "$1" \
+    | LC_ALL=C grep -ixF -- "$(basename "$1" .php)" > /dev/null
+}
+
 run_quick_script() {
   cd "$(git rev-parse --show-toplevel)" || return 2
   SYMPHONY_BASE_BRANCH="$base" SYMPHONY_LARAVEL_APP_PATH="$app" SYMPHONY_QUICK_CHECK=1 bash "$work/quick.sh"
@@ -358,8 +365,7 @@ else
   left_out=()
   for file in ${changed[@]+"${changed[@]}"}; do
     [[ "$file" == *Test.php ]] || continue
-    # PHPUnit 9 fails when it is given an abstract class, though the suite passes over it.
-    if in_test_suite "$file" && ! grep -qE '^[[:space:]]*abstract[[:space:]]+class[[:space:]]' "$file"; then
+    if in_test_suite "$file" && ! is_abstract_test "$file"; then
       tests+=("$file")
     else
       left_out+=("$file")
@@ -384,7 +390,7 @@ else
     chosen="none (no changed test file)"
   fi
   if [ "${#left_out[@]}" -gt 0 ]; then
-    echo "tests: note: ${#left_out[@]} changed *Test.php file(s) not run (outside the test suites of phpunit.xml, or an abstract class):"
+    echo "tests: note: ${#left_out[@]} changed *Test.php file(s) not run (outside the test suites of phpunit.xml, or an abstract test class):"
     list_files "${left_out[@]}"
   fi
   if [ -n "$global" ]; then
