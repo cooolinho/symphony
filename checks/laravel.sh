@@ -16,6 +16,8 @@
 #   laravel.sh --full   the project's CI: Pint on every file, static analysis, migrations and all tests; with
 #                       SYMPHONY_CI_DB=mysql against a MySQL database of its own (SYMPHONY_MYSQL_*), dropped afterwards;
 #                       with SYMPHONY_CI_PARALLEL=<n> in n processes (php artisan test --parallel, needs paratest).
+#                       A composer "test" script gets the parallel arguments only when it ends in "@php artisan test"
+#                       (see test_script_plan); else it runs unchanged and the output says why the variable is ignored.
 #                       Takes no lock: it runs under the one of repo.sh --lock ci.
 #
 # quick.sh replaces only the test step. It runs from the repository root with SYMPHONY_BASE_BRANCH,
@@ -230,11 +232,43 @@ if $full && [ "${SYMPHONY_CI_DB:-}" = mysql ]; then
   run "php artisan migrate" php artisan migrate --force --no-interaction
 fi
 
+# How the composer script "test" can get --parallel: "composer" (composer run-script test -- <arguments>), "direct"
+# (then one "artisan ..." line per step, run with php here) or "no:<reason>". Composer appends the arguments to every
+# step not marked @no_additional_args, so Laravel's default script (config:clear, then artisan test) is run step by step.
+test_script_plan() {
+  command -v jq >/dev/null 2>&1 || { echo "no:cannot be read without jq"; return; }
+  jq -r '
+    def marked: test("(^| )@no_additional_args( |$)");
+    def unmarked: [splits(" +") | select(. != "" and . != "@no_additional_args" and . != "@additional_args")] | join(" ");
+    def plain: ltrimstr("@") | test("^[A-Za-z0-9_=.,:/+ -]*$");
+    def artisan($command): unmarked | plain and test("^@?php artisan " + $command + "( |$)");
+    def parallel_itself:
+      test("(artisan +test|pest|phpunit|paratest)( |$)") and test("(^| )(--parallel|--processes|-p)([= 0-9]|$)");
+    (.scripts.test | if type == "string" then [.] elif type == "array" and all(.[]; type == "string") then . else error("test") end)
+    | map(select(ltrimstr("\\") != "Composer\\Config::disableProcessTimeout"))
+    | if length == 0 then "no:runs no command"
+      elif any(.[]; parallel_itself) then "no:sets the parallelism itself"
+      else
+        .[:-1] as $before | .[-1] as $last | ($last | unmarked) as $command
+        | if ($command | test("^@?php artisan test( |$)") | not) then "no:does not end in @php artisan test"
+          elif ($last | marked) then "no:takes no additional arguments (@no_additional_args)"
+          elif ($command | plain | not) then "no:uses shell syntax, quotes or variables"
+          elif ($command | test(" --( |$)")) then "no:passes arguments after --"
+          elif all($before[]; marked) then "composer"
+          elif all($before[]; artisan("config:clear")) then "direct", (($before + [$last])[] | unmarked | sub("^@?php "; ""))
+          else "no:runs other commands before artisan test"
+          end
+      end
+  ' composer.json 2>/dev/null || echo "no:cannot be read from composer.json"
+}
+
 # 7b. --full with SYMPHONY_CI_PARALLEL=<n>: the tests in n processes (php artisan test --parallel, needs paratest). A
 # paratest the project requires but the workspace lacks (vendor/ installed before it was added) is installed when
 # composer.lock is not tracked, so the tree stays clean. With MySQL every process gets a database of its own
 # (<database>_test_<n>), dropped afterwards.
 parallel=()
+test_plan=""
+test_steps=()
 parallel_n=${SYMPHONY_CI_PARALLEL:-}
 if $full && [ -n "$parallel_n" ]; then
   case "$parallel_n" in *[!0-9]*) env_problem "SYMPHONY_CI_PARALLEL must be a number of processes (got '$parallel_n')" ;; esac
@@ -242,12 +276,20 @@ if $full && [ -n "$parallel_n" ]; then
   if [ ! -x vendor/bin/paratest ] && grep -q '"brianium/paratest"' composer.json 2>/dev/null && ! git ls-files --error-unmatch composer.lock >/dev/null 2>&1; then
     run "composer update brianium/paratest" composer update brianium/paratest --no-interaction --no-progress --no-scripts
   fi
-  if [ -x vendor/bin/paratest ]; then
-    parallel=(--parallel --processes="$parallel_n" --drop-databases)
-    parallel_n_used=$((10#$parallel_n))
-    echo "tests in $parallel_n parallel processes"
-  else
+  if [ ! -x vendor/bin/paratest ]; then
     echo "SYMPHONY_CI_PARALLEL is set, but the project has no brianium/paratest: the tests run in one process"
+  else
+    if has_script test; then
+      { IFS= read -r test_plan; while IFS= read -r line; do test_steps+=("$line"); done; } < <(test_script_plan)
+    fi
+    case "$test_plan" in
+      no:*) echo "SYMPHONY_CI_PARALLEL is ignored: the composer script test ${test_plan#no:}" ;;
+      *)
+        parallel=(--parallel --processes="$parallel_n" --drop-databases)
+        parallel_n_used=$((10#$parallel_n))
+        echo "tests in $parallel_n parallel processes"
+        ;;
+    esac
   fi
 fi
 
@@ -339,11 +381,27 @@ selection() { step_begin "test selection"; step_end "$1"; }
 
 # 7. Tests
 if $full; then
-  echo "tests: ${parallel_n_used:-1} process(es), database ${DB_CONNECTION:-sqlite}"
-  if has_script test; then
-    run "composer test" composer run-script test
-  else
+  # A composer script without the arguments decides itself how many processes it uses: name no number.
+  tests_run="${parallel_n_used:-1} process(es)"
+  if has_script test && [ -z "${parallel_n_used:-}" ]; then tests_run="composer script test"; fi
+  echo "tests: $tests_run, database ${DB_CONNECTION:-sqlite}"
+  if ! has_script test; then
     run "php artisan test" php artisan test ${parallel[@]+"${parallel[@]}"}
+  elif [ "$test_plan" = composer ]; then
+    run "composer test" composer run-script test -- "${parallel[@]}"
+  elif [ "$test_plan" = direct ]; then
+    # Without eval: test_script_plan allows no quotes, variables or globs, so splitting at blanks is what a shell would do.
+    last=$((${#test_steps[@]} - 1))
+    for i in "${!test_steps[@]}"; do
+      read -ra words <<<"${test_steps[$i]}"
+      if [ "$i" -lt "$last" ]; then
+        run "php ${words[0]} ${words[1]}" php "${words[@]}"
+      else
+        run "composer test" php "${words[@]}" "${parallel[@]}"
+      fi
+    done
+  else
+    run "composer test" composer run-script test
   fi
 elif git show "origin/$base:.symphony/checks/quick.sh" > "$work/quick.sh" 2>/dev/null; then
   # The repository's own choice, read from the base branch: a pull request cannot weaken its own gate.

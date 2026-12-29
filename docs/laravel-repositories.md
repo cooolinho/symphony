@@ -75,7 +75,10 @@ The script runs these steps in order and stops at the first failure. Without `--
    or `phpstan.neon.dist` exists.
 5. The tests. The fast gate runs only the new and changed test files of the suites in `phpunit.xml`, or the repository's
    [`.symphony/checks/quick.sh`](#the-fast-gate-symphonychecksquicksh); it does not use the `test` script. `--full` runs
-   `composer run-script test`, or `php artisan test` without that script.
+   `composer run-script test`, or `php artisan test` without that script. With
+   `SYMPHONY_CI_PARALLEL` set and paratest installed, it tests in that many processes: a script that ends in
+   `@php artisan test` gets the arguments (the example above runs its steps one by one), other scripts run unchanged and
+   the output says why ([details](configuration.md#check-scripts-checkslaravelsh)).
 
 Exit code 1 means the code must be fixed (the output goes to the agent); anything else, such as a missing `vendor/` or
 `php`, is an environment problem. Enable the script for a column in `WORKFLOW.md`

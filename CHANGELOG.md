@@ -15,6 +15,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 - `.symphony/checks/quick.sh`: eigene Testauswahl eines Repositorys für die Schnellprüfung, gelesen aus dem Basis-Branch; nötig, wenn Tests nicht über `php artisan test <Datei>` laufen oder außerhalb der Suites von `phpunit.xml` liegen (#705)
 
+### Fixed
+- `checks/laravel.sh`: `SYMPHONY_CI_PARALLEL` (`--full`) wirkt jetzt auch mit einem Composer-Skript `test`, das auf `@php artisan test` endet (auch Laravels Standardskript mit `config:clear` davor; dann führt die Prüfung die Schritte selbst aus). Bisher meldete sie `tests in N parallel processes`, ohne die Argumente zu übergeben. Andere Skripte laufen unverändert, die Ausgabe nennt den Grund und keine Prozesszahl (#704)
+
 ## [1.12.0] - 2026-12-22
 
 ### Changed
