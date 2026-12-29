@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-29
+
 ### Added
 - `.symphony/checks/quick.sh`: eigene Testauswahl eines Repositorys für die Schnellprüfung, gelesen aus dem Basis-Branch; nötig, wenn Tests nicht über `php artisan test <Datei>` laufen oder außerhalb der Suites von `phpunit.xml` liegen (#705)
 - Läuft die Eingangsprüfung zweimal in Folge auf demselben Commit in die Zeitgrenze (`check_timeout`), pausiert Symphony das Issue sofort: kein dritter Prüflauf, keine weitere Sitzung. Das Issue bekommt `needs-human` und genau einen Kommentar mit Spalte, Prüfung, Dauer, abgebrochenem Schritt, Host-Last und Zahl paralleler Prüfungen je Versuch. Er erwähnt `checks.timeout_mention` (`SYMPHONY_CHECK_TIMEOUT_MENTION`), sonst den Besitzer des Boards. Resume, Retry now, Start now, eine Änderung am Board oder ein neuer Commit heben die Pause auf; Exit 75 zählt nicht. Die Seiten und die API nennen den Grund (`paused.source` `check_timeout`) (#706)
