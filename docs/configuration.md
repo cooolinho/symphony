@@ -367,8 +367,8 @@ reservations add up to the whole limit, as with the example above at 2 slots:
 
 So with 2 slots every stage gets its turn, but a developer and a reviewer are not sure to run side by side: two
 developers can take both slots, and the [dispatch order](usage.md#dispatch-order) decides who is next. From 3 slots on
-the example's reservations work as in the first table. A reservation of `0` set on the Tasks page removes one from
-`WORKFLOW.md`. `limits.slot_problems` of the API is kept for clients and always `[]`.
+the example's reservations work as in the first table. Setting a reservation to `0` on the Tasks page removes it, as
+before. `limits.slot_problems` of the API is kept for clients and always `[]`.
 
 #### Agent slots set on the dashboard
 

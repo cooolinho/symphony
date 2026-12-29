@@ -127,10 +127,10 @@ script: a skipped stage moves the issue without a workspace and cannot run the c
 check the preflight rejects it. `skip` also leaves the `Testing` column itself on the board, because it only changes
 `next`.
 
-Slots: the test engineer has no reserved slot and shares the slots beyond the reservations with the issue analyst. With
-the default of 3 agent slots both take turns on the one open slot; with 4 (`SYMPHONY_MAX_CONCURRENT_AGENTS=4`) they run
-side by side. With 2 slots every stage takes its turn, since reservations hold at most one of them (see
-[Reserved slots](configuration.md#reserved-slots)). `agent.max_concurrent_agents_by_state.Testing` is 1.
+Slots: the test engineer has no reserved slot and shares the slot that is always open (see
+[Reserved slots](configuration.md#reserved-slots)) with the issue analyst. With the default of 3 agent slots both take
+turns on that one open slot; with 4 (`SYMPHONY_MAX_CONCURRENT_AGENTS=4`) they run side by side. With 2 slots every stage
+still gets its turn. `agent.max_concurrent_agents_by_state.Testing` is 1.
 
 ### Features and refactorings: the feature and refactor profiles
 
