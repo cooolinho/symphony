@@ -1,5 +1,5 @@
 import { normalizeStateName, type AgentConfig, type ServiceConfig, type TrackerConfig } from '../workflow/config.ts';
-import { NEXT_STAGE, resultTargets, type RoleConfig } from '../workflow/roles.ts';
+import { type RoleConfig } from '../workflow/roles.ts';
 import { isActiveState } from './eligibility.ts';
 
 /** Highest agent slot count (total and per column) the dashboard accepts. */
@@ -71,68 +71,46 @@ function reservedText(reserved: ReadonlyMap<string, number>): string {
  * Why the reservations are ignored: their sum exceeds the total. Null while they fit, and at a total of 0 (it pauses
  * new dispatches anyway).
  */
-export function reservationProblem(limits: AgentLimits): string | null {
+export function reservationProblem(limits: Pick<AgentLimits, 'maxConcurrentAgents' | 'reservedSlotsByRole'>): string | null {
   const sum = reservedSum(limits.reservedSlotsByRole);
   if (limits.maxConcurrentAgents === 0 || sum <= limits.maxConcurrentAgents) return null;
   return `reserved slots ignored: the reservations (${reservedText(limits.reservedSlotsByRole)}) exceed the limit of ${slotWord(limits.maxConcurrentAgents)}`;
 }
 
 /** The reservations the dispatch applies: none while `reservationProblem` names one. */
-export function activeReservations(limits: AgentLimits): ReadonlyMap<string, number> {
+function activeReservations(limits: Pick<AgentLimits, 'maxConcurrentAgents' | 'reservedSlotsByRole'>): ReadonlyMap<string, number> {
   return reservationProblem(limits) === null ? limits.reservedSlotsByRole : new Map();
 }
 
 /**
- * The slots a session of `role` must leave free: the unused reservations of every other role
- * (Σ max(0, reserved − running)), and those roles in reservation order.
+ * The slots a session of `role` must leave free: the unused reservations of the other roles (Σ max(0, reserved − running)),
+ * capped so that the reservations, used and held together, take at most `maxConcurrentAgents − 1` slots. One slot is thus
+ * open to every role, and no reservation keeps a role from ever starting. `own` takes the unused reservation of `role`
+ * itself out of that budget: otherwise, with 2 slots and a role without reservation running, the developer and the
+ * reviewer would hold the second slot against each other. `roles` lists the other roles with an unused reservation, in
+ * reservation order.
  */
 export function heldForOtherRoles(
   role: string,
-  reserved: ReadonlyMap<string, number>,
+  limits: Pick<AgentLimits, 'maxConcurrentAgents' | 'reservedSlotsByRole'>,
   running: ReadonlyMap<string, number>,
 ): { slots: number; roles: string[] } {
-  let slots = 0;
+  let others = 0;
+  let used = 0;
+  let own = 0;
   const roles: string[] = [];
-  for (const [other, count] of reserved) {
-    const unused = count - (running.get(other) ?? 0);
-    if (other === role || unused <= 0) continue;
-    slots += unused;
-    roles.push(other);
+  for (const [name, count] of activeReservations(limits)) {
+    const active = running.get(name) ?? 0;
+    used += Math.min(active, count);
+    if (active >= count) continue;
+    if (name === role) {
+      own = 1;
+      continue;
+    }
+    others += count - active;
+    roles.push(name);
   }
-  return { slots, roles };
-}
-
-/**
- * Roles that results lead issues to (the `on_result`, `on_check_failed`, `on_missing_result` and `on_round_limit` targets
- * of any role and of every workflow profile) but that never start a session: the reservations of the other roles keep every slot free, so an issue
- * waits in the column forever. That is the test engineer with the shipped 2 slots, reserved for the developer and
- * the reviewer (bug issues reach it through the `bugfix` profile). One line per role. None while the reservations are ignored (`reservationProblem`) and at a limit of 0,
- * which pauses new dispatches anyway.
- */
-export function slotProblems(config: Pick<ServiceConfig, 'roles' | 'tracker' | 'pipeline'>, limits: AgentLimits): string[] {
-  const { roles } = config;
-  const total = limits.maxConcurrentAgents;
-  if (roles === null || total === 0 || reservationProblem(limits) !== null) return [];
-  const columns = activeColumns(config.tracker);
-  const problems: string[] = [];
-  const reported = new Set<string>();
-  const profileTargets = [...config.pipeline.profiles.values()].flatMap((profile) => Object.values(profile.onResult).flatMap((targets) => Object.values(targets)));
-  const targets = new Set([...roles.flatMap((role) => resultTargets(role)), ...profileTargets.filter((target) => target !== NEXT_STAGE)]);
-  for (const target of targets) {
-    const key = normalizeStateName(target);
-    const role = roles.find((candidate) => candidate.commands === null && candidate.states.includes(key));
-    const column = columns.get(key);
-    if (role === undefined || column === undefined || reported.has(role.name)) continue;
-    const held = heldForOtherRoles(role.name, limits.reservedSlotsByRole, new Map());
-    if (held.slots < total) continue;
-    reported.add(role.name);
-    const others = new Map([...limits.reservedSlotsByRole].filter(([name]) => name !== role.name && held.roles.includes(name)));
-    problems.push(
-      `role ${role.name} never starts in ${column}: the reservations of the other roles (${reservedText(others)}) take every one of the ${slotWord(total)}; ` +
-        `raise the limit or reserve a slot for ${role.name}`,
-    );
-  }
-  return problems;
+  return { slots: Math.min(others, Math.max(0, limits.maxConcurrentAgents - 1 - used - own)), roles };
 }
 
 /** The active columns by normalized name, spelled as in `WORKFLOW.md`. */
@@ -154,7 +132,7 @@ interface LimitValue {
  * The `limits` key of the snapshot: total and per active column, each with the effective value, the `WORKFLOW.md`
  * value and the dashboard override. A column without a limit of its own has `effective: null` (only the total applies).
  * `reserved_slots_by_role` lists every configured role with its running sessions (`running`, by role name);
- * `reservation_problem` says why the reservations are ignored; `slot_problems` names the roles that never get a slot.
+ * `reservation_problem` says why the reservations are ignored; `slot_problems` is always empty.
  */
 export function limitsJson(config: ServiceConfig, override: AgentLimitOverride, running: ReadonlyMap<string, number> = new Map()) {
   const effective = effectiveAgentLimits(config, override);
@@ -184,7 +162,8 @@ export function limitsJson(config: ServiceConfig, override: AgentLimitOverride, 
     by_state: byState,
     reserved_slots_by_role: reserved,
     reservation_problem: reservationProblem(effective),
-    slot_problems: slotProblems(config, effective),
+    // Kept for API clients: since one slot stays open to every role, no reservation keeps a role from starting.
+    slot_problems: [] as string[],
     override_active: hasLimitOverride(override),
     max: MAX_SLOTS,
   };

@@ -77,6 +77,18 @@ import { internalResult, panelVoteCounts, renderResultComment, severeCategoryCou
 import type { EffectiveWorkflow, WorkflowLoadError } from '../workflow/store.ts';
 import { skipCheckProblems, skipReason, stageSkip, type StageSkip } from './skip.ts';
 import { checkTimeoutBackoffMs } from './check-backoff.ts';
+import {
+  attemptOf,
+  CHECK_TIMEOUT_HEAD_POLL_MS,
+  CHECK_TIMEOUT_LIMIT,
+  CHECK_TIMEOUT_MAX_HEADS,
+  CHECK_TIMEOUT_SETTLE_MS,
+  CHECK_TIMEOUT_SETTLE_TICK_MS,
+  renderCheckTimeoutComment,
+  sameStand,
+  type CheckTimeoutHooks,
+  type CheckTimeoutState,
+} from './check-timeouts.ts';
 import { nextStageProblems, unknownBoardColumns, validateDispatch } from '../workflow/validate.ts';
 import {
   CONTINUATION_DELAY_MS,
@@ -98,7 +110,6 @@ import { planDispatch, type PlanIssue, type PlanItem, type PlanRetry } from './d
 import { createGuard, entryChecksFor, type CheckCache, type CheckRecord, type GateRun } from './guard.ts';
 import { IssueArchive, type ArchivedIssue } from './issue-archive.ts';
 import {
-  activeReservations,
   applyLimitUpdate,
   effectiveAgentLimits,
   hasLimitOverride,
@@ -108,20 +119,19 @@ import {
   NO_LIMIT_OVERRIDE,
   reservationProblem,
   sameLimitOverride,
-  slotProblems,
   withAgentLimits,
   type AgentLimitOverride,
 } from './limits.ts';
 import { LabelSyncStore, planLabelSync } from './label-sync.ts';
 import { parseLabelsLine } from '../workflow/labels-line.ts';
 import { isCreatableLabel } from '../tracker/github-project/labels.ts';
-import { RuntimeStateStore, runtimeStateFile, type ModelHold, type OperatorHold } from './runtime-state.ts';
+import { RuntimeStateStore, runtimeStateFile, type IssueCounters, type ModelHold, type OperatorHold, type PersistedPause, type RuntimeState } from './runtime-state.ts';
 import { buildTeamView, type TeamSubagent, type TeamView } from '../http/team.ts';
 import { buildStageHistory, criterionRows, resultRows, type PersistedResult } from './stage-history.ts';
 import { blockedBucketColumns, derivePipeline, type PipelineStage, type StageSession } from './pipeline.ts';
 import { applySubagent, closeSubagents, copyOf, emptySubagents, subagentJson, subagentsJson, type SubagentBoard } from './subagents.ts';
 import { copyToolUsage, countToolUse, emptyToolUsage, integrationJson, integrationUsage, type ToolUsage } from './tool-usage.ts';
-import { checkStatusReporter, runAgentAttempt, type RunPhase, type WorkerOutcome } from './worker.ts';
+import { checkStatusReporter, readGitHead, runAgentAttempt, type RunPhase, type WorkerOutcome } from './worker.ts';
 import { interruptedLabels, interruptedTransition, statusUpdatedAt, type InterruptedTransition } from './recovery.ts';
 import { applyTransitionLabels, RESULT_TOOL } from './result-tool.ts';
 import { securityBaseRef } from './security.ts';
@@ -313,6 +323,8 @@ interface RunningEntry {
   sessionSkills: string[] | null;
   headSha: string | null;
   branch: string | null;
+  /** Set while an entry check runs: how many ran at the same time at most. */
+  checkGate: CheckGateToken | null;
   controller: AbortController;
   stop: StopRequest | null;
   done: Promise<void>;
@@ -441,6 +453,7 @@ function formatUsd(value: number): string {
 function pausedBecause(paused: PausedEntry): string {
   if (paused.source === 'operator') return 'by the operator';
   if (paused.source === 'budget') return 'because its cost budget was used up';
+  if (paused.source === 'check_timeout') return 'because its entry check timed out twice on the same commit';
   return `after ${paused.continuations} continuation session(s)`;
 }
 
@@ -612,7 +625,8 @@ function mcpServerOf(tool: string): string | null {
 /**
  * A paused issue: claimed, but not running or retrying. `continuations`: held back after agent.max_continuations,
  * lifted by any change on the board. `operator`: paused from the dashboard, lifted only by Resume, a terminal state or
- * leaving the board; persisted in the runtime state file.
+ * leaving the board. `check_timeout`: the entry check timed out twice in a row on the same commit; lifted by Resume, a
+ * change on the board or a new commit (#706). All but `budget` are persisted in the runtime state file.
  */
 interface PausedEntry {
   issueId: string;
@@ -624,7 +638,22 @@ interface PausedEntry {
   continuations: number;
   pausedAt: Date;
   /** `budget`: the issue's cost reached agent.max_issue_cost_usd. */
-  source: 'continuations' | 'operator' | 'budget';
+  source: 'continuations' | 'operator' | 'budget' | 'check_timeout';
+  /**
+   * Monotonic end of the window in which `updated_at` is adopted instead of compared, because Symphony's own label and
+   * comment change it; Infinity while they are written, null = the pause compares.
+   */
+  settleUntilMs: number | null;
+  /** The comment of a `check_timeout` pause; `pending` also after a failed one (a restart tries again). */
+  notice: 'none' | 'pending' | 'sent';
+  /** When the comment was posted; null when it was not. */
+  noticeAt: Date | null;
+  /** This process already tried to write the comment. */
+  noticeStarted: boolean;
+  /** HEAD of the pull request when the issue was paused; null when unknown. */
+  remoteHead: string | null;
+  /** When the HEADs of a `check_timeout` pause were last looked up (monotonic). */
+  remoteCheckedAtMs: number | null;
   /** Retry attempt of the claim when it was paused; Resume starts with it. */
   attempt: number | null;
   /** Cost and cap of a `budget` pause. */
@@ -733,6 +762,13 @@ function tokensJson(usage: TokenUsage) {
   return { input_tokens: usage.inputTokens, output_tokens: usage.outputTokens, total_tokens: usage.totalTokens };
 }
 
+/** A running entry gate; `peak` is the most gates that ran at the same time meanwhile, this one included. */
+interface CheckGateToken {
+  peak: number;
+}
+
+type IssueState = Pick<RuntimeState, 'pausedIssues' | 'issueCounters'>;
+
 /** What a tracker needs to complete an interrupted transition (`#recoverTransition`). */
 type RecoveryAdapter = TrackerAdapter & Required<Pick<TrackerAdapter, 'readResults' | 'setStatus' | 'addLabels' | 'removeLabels'>>;
 
@@ -779,6 +815,18 @@ export class Orchestrator {
   #changes: ChangeStore;
   #records = new Map<string, IssueRecord>();
   #paused = new Map<string, PausedEntry>();
+  /** Entry-check timeouts in a row on the same commit, by issue id; persisted in the runtime state file (#706). */
+  #checkTimeouts = new Map<string, CheckTimeoutState & { identifier: string }>();
+  /** Continuation counts of the runtime state file whose issue has no record yet, by issue id. */
+  #restoredContinuations = new Map<string, { identifier: string; continuations: number }>();
+  /** Refreshes that close the settle window of a `check_timeout` pause. */
+  #settleTimers = new Set<unknown>();
+  /** Entry gates running now, of sessions and transition recoveries. */
+  #gatesRunning = new Set<CheckGateToken>();
+  /** The pause and counter block last written, as JSON: `#persistIssueState` writes only changes. */
+  #lastIssueState = '';
+  /** The block as it was when the shutdown began: stopping workers release their issues, which must not lose it. */
+  #frozenIssueState: IssueState | null = null;
   /** Cap of the budget comment already posted per issue, so a Resume that pauses again does not comment twice. */
   #budgetNotified = new Map<string, number>();
   /** Issues whose workspace this process created or used; checked for terminal states after release. */
@@ -793,7 +841,6 @@ export class Orchestrator {
   #loggedGate: DispatchGate | null = null;
   /** Why the reservations were ignored at the last tick, to log it once. */
   #loggedReservationProblem: string | null = null;
-  #loggedSlotProblems = '';
   /** Models on hold after a model-scoped usage limit, by family; persisted in the runtime state file. */
   #modelHolds = new Map<string, ModelHold>();
   /** Models the operator paused, by family; no end of their own, persisted in the runtime state file. */
@@ -897,17 +944,34 @@ export class Orchestrator {
         issueId: pause.issueId,
         identifier: pause.identifier,
         url: pause.url,
-        title: null,
-        state: '',
-        updatedAtMs: null,
-        continuations: 0,
+        title: pause.title,
+        state: pause.state ?? '',
+        updatedAtMs: pause.updatedAtMs,
+        continuations: pause.continuations,
         pausedAt: pause.since,
-        source: 'operator',
-        attempt: null,
+        source: pause.source,
+        // Without a stored `updated_at` the next reconcile adopts the board's.
+        settleUntilMs: pause.source === 'operator' || pause.updatedAtMs !== null ? null : 0,
+        notice: pause.source !== 'check_timeout' ? 'none' : pause.notified ? 'sent' : 'pending',
+        noticeAt: pause.notifiedAt,
+        noticeStarted: false,
+        remoteHead: pause.remoteHead,
+        remoteCheckedAtMs: null,
+        attempt: pause.attempt,
       });
       this.#claimed.add(pause.issueId);
-      this.#logger.info('issue paused by the operator (restored)', { issue_id: pause.issueId, issue_identifier: pause.identifier });
+      this.#logger.info(pause.source === 'operator' ? 'issue paused by the operator (restored)' : 'paused issue restored', {
+        issue_id: pause.issueId,
+        issue_identifier: pause.identifier,
+        ...(pause.source === 'operator' ? {} : { source: pause.source }),
+      });
     }
+    for (const counters of restored.issueCounters) {
+      const { issueId, identifier, continuations, checkTimeouts } = counters;
+      if (continuations > 0) this.#restoredContinuations.set(issueId, { identifier, continuations });
+      if (checkTimeouts !== null) this.#checkTimeouts.set(issueId, { ...checkTimeouts, identifier });
+    }
+    this.#lastIssueState = JSON.stringify(this.#issueState());
     if (adoptedOrder) this.#saveRuntimeState();
   }
 
@@ -927,11 +991,15 @@ export class Orchestrator {
   /** Stops dispatching, cancels retries and stops running workers (bounded wait). */
   shutdown(timeoutMs: number): Promise<void> {
     this.#shutdown ??= (async () => {
+      this.#persistIssueState();
+      this.#frozenIssueState = this.#issueState();
       this.#stopping = true;
       if (this.#tickTimer !== null) this.#timers.clearTimeout(this.#tickTimer);
       this.#tickTimer = null;
       for (const retry of this.#retries.values()) this.#timers.clearTimeout(retry.timer);
       this.#retries.clear();
+      for (const timer of this.#settleTimers) this.#timers.clearTimeout(timer);
+      this.#settleTimers.clear();
       const entries = [...this.#running.values()];
       for (const entry of entries) {
         this.#requestStop(entry, { kind: 'shutdown', cleanupWorkspace: false, reason: 'orchestrator shutting down' });
@@ -1001,22 +1069,27 @@ export class Orchestrator {
 
   /** Counters reset, pause lifted, and an immediate retry (`#onRetryTimer` re-checks eligibility and slots). */
   #restartClaim(issueId: string, identifier: string, url: string | null, attempt: number, error: string): IssueRecord | undefined {
-    const record = this.#records.get(issueId);
-    if (record !== undefined) {
-      record.sessionLimitHits = 0;
-      record.continuations = 0;
-    }
+    const record = this.#resetCounters(issueId);
     this.#unpause(issueId);
     this.#scheduleRetry(issueId, attempt, { identifier, url, kind: 'failure', error, limit: null }, 0);
     return record;
   }
 
-  /** Drops a pause; an operator pause also leaves the runtime state file (kept there while shutting down). */
+  /** An operator's restart: session limits, continuations and entry-check timeouts count from zero again. */
+  #resetCounters(issueId: string): IssueRecord | undefined {
+    this.#checkTimeouts.delete(issueId);
+    this.#restoredContinuations.delete(issueId);
+    const record = this.#records.get(issueId);
+    if (record !== undefined) {
+      record.sessionLimitHits = 0;
+      record.continuations = 0;
+    }
+    return record;
+  }
+
+  /** Drops a pause, also from the runtime state file (kept there while shutting down). */
   #unpause(issueId: string): void {
-    const paused = this.#paused.get(issueId);
-    if (paused === undefined) return;
-    this.#paused.delete(issueId);
-    if (paused.source === 'operator' && !this.#stopping) this.#saveRuntimeState();
+    if (this.#paused.delete(issueId)) this.#persistIssueState();
   }
 
   /**
@@ -1050,11 +1123,17 @@ export class Orchestrator {
         continuations: this.#records.get(issueId)?.continuations ?? 0,
         pausedAt: now,
         source: 'operator',
+        settleUntilMs: null,
+        notice: 'none',
+        noticeAt: null,
+        noticeStarted: false,
+        remoteHead: null,
+        remoteCheckedAtMs: null,
         attempt,
       });
       if (existing !== undefined) {
         previous = 'paused';
-        paused = { ...existing, source: 'operator', pausedAt: now };
+        paused = { ...existing, source: 'operator', pausedAt: now, settleUntilMs: null, notice: 'none', noticeAt: null };
       } else if (entry !== undefined) {
         previous = 'running';
         paused = base(entry.issueId, entry.identifier, entry.issue.url, entry.issue.title, entry.issue.state, entry.attempt);
@@ -1214,11 +1293,7 @@ export class Orchestrator {
         return { ok: false, reason: 'model_held', message, model: hold.model };
       }
 
-      const record = this.#records.get(issueId);
-      if (record !== undefined) {
-        record.sessionLimitHits = 0;
-        record.continuations = 0;
-      }
+      this.#resetCounters(issueId);
       this.#unpause(issueId);
       this.#cancelRetry(issueId);
       const attempt = retry?.attempt ?? paused?.attempt ?? null;
@@ -1833,6 +1908,7 @@ export class Orchestrator {
         candidates: candidates.map(strip),
         parked: listed.filter((issue) => !isActiveState(issue.state, config.tracker)).map(strip),
       };
+      this.#dropOrphanCounters(candidates);
       if (watch !== null) this.#retryMerges(watch, fetched, adapter);
 
       const byId = new Map(candidates.map((issue) => [issue.id, issue]));
@@ -2161,12 +2237,6 @@ export class Orchestrator {
       else this.#logger.info('reserved slots apply again');
       this.#loggedReservationProblem = problem;
     }
-    const starved = slotProblems(config, limits);
-    const key = starved.join('\n');
-    if (key === this.#loggedSlotProblems) return;
-    for (const line of starved) this.#logger.warn(line);
-    if (starved.length === 0) this.#logger.info('every role that results lead to gets a slot again');
-    this.#loggedSlotProblems = key;
   }
 
   /** Running sessions that hold a slot: all but the forced ones, which run in an extra slot each. */
@@ -2194,7 +2264,7 @@ export class Orchestrator {
       if (normalizeStateName(entry.issue.state) === normalized) inState++;
     }
     const limits = effectiveAgentLimits(config, this.#limitOverride);
-    const held = heldForOtherRoles(roleName(roleFor(issue, config.roles)), activeReservations(limits), this.#runningByRole());
+    const held = heldForOtherRoles(roleName(roleFor(issue, config.roles)), limits, this.#runningByRole());
     const free = limits.maxConcurrentAgents - slotted.length - held.slots;
     return Math.max(Math.min(free, stateLimit(issue.state, limits) - inState), 0);
   }
@@ -2413,13 +2483,62 @@ export class Orchestrator {
     if (changed) this.#saveRuntimeState();
   }
 
+  /** The part of the runtime state that is about issues: pauses and counters (#706). */
+  #issueState(): IssueState {
+    const pausedIssues: PersistedPause[] = [];
+    for (const paused of this.#paused.values()) {
+      if (paused.source === 'budget') continue;
+      // An operator pause ignores the board, so nothing of it is stored.
+      const operator = paused.source === 'operator';
+      pausedIssues.push({
+        issueId: paused.issueId,
+        identifier: paused.identifier,
+        url: paused.url,
+        since: paused.pausedAt,
+        source: paused.source,
+        title: operator ? null : paused.title,
+        state: operator ? null : paused.state,
+        updatedAtMs: operator || paused.settleUntilMs !== null ? null : paused.updatedAtMs,
+        continuations: paused.continuations,
+        attempt: operator ? null : paused.attempt,
+        remoteHead: paused.remoteHead,
+        notified: paused.notice === 'sent',
+        notifiedAt: paused.noticeAt,
+      });
+    }
+    const counters = new Map<string, IssueCounters>();
+    const counter = (issueId: string, identifier: string): IssueCounters => {
+      const known = counters.get(issueId) ?? { issueId, identifier, continuations: 0, checkTimeouts: null };
+      counters.set(issueId, known);
+      return known;
+    };
+    for (const [id, restored] of this.#restoredContinuations) counter(id, restored.identifier).continuations = restored.continuations;
+    for (const [id, record] of this.#records) if (record.continuations > 0) counter(id, record.identifier).continuations = record.continuations;
+    for (const [id, { identifier, ...state }] of this.#checkTimeouts) counter(id, identifier).checkTimeouts = state;
+    return { pausedIssues, issueCounters: [...counters.values()] };
+  }
+
+  /** Writes pauses and counters when they changed; never while shutting down (see `#frozenIssueState`). */
+  #persistIssueState(): void {
+    if (this.#stopping || JSON.stringify(this.#issueState()) === this.#lastIssueState) return;
+    this.#saveRuntimeState();
+  }
+
+  /** Counters of issues that are neither claimed nor waiting in an active column belong to work that ended. */
+  #dropOrphanCounters(candidates: readonly Issue[]): void {
+    const listed = new Set(candidates.map((issue) => issue.id));
+    for (const counters of [this.#checkTimeouts, this.#restoredContinuations]) {
+      for (const id of counters.keys()) if (!this.#claimed.has(id) && !listed.has(id)) counters.delete(id);
+    }
+  }
+
   #saveRuntimeState(): void {
+    const issueState = this.#frozenIssueState ?? this.#issueState();
+    this.#lastIssueState = JSON.stringify(issueState);
     this.#runtimeState.save({
       modelHolds: [...this.#modelHolds.values()],
       operatorHolds: [...this.#operatorHolds.values()],
-      pausedIssues: [...this.#paused.values()]
-        .filter((paused) => paused.source === 'operator')
-        .map((paused) => ({ issueId: paused.issueId, identifier: paused.identifier, url: paused.url, since: paused.pausedAt })),
+      ...issueState,
       settings: this.#limitOverride,
       repositories: this.#repositoryOverrides,
     }, this.#configuredRepositories(this.#deps.workflow.current.config));
@@ -2526,6 +2645,20 @@ export class Orchestrator {
    * (`force`) never comes here: it always runs the stage.
    */
   async #start(issue: Issue, attempt: number | null, workflow: EffectiveWorkflow, adapter: TrackerAdapter, continuation: boolean): Promise<void> {
+    if (this.#checkTimeouts.has(issue.id)) {
+      const head = await this.#workspaceHead(issue.identifier, workflow);
+      if (this.#stopping) {
+        this.#release(issue.id);
+        return;
+      }
+      if (this.#checkTimeoutDue(issue.id, issue.state, head)) {
+        const record = this.#record(issue);
+        record.repo ??= this.#repositoryOf(issue);
+        record.meta = issueMeta(issue, this.#deps.workflow.current.config.pipeline.criteriaHeadings);
+        this.#pauseForCheckTimeout({ issueId: issue.id, identifier: issue.identifier, url: issue.url, title: issue.title, state: issue.state, attempt });
+        return;
+      }
+    }
     const role = roleFor(issue, workflow.config.roles);
     let tracked: TrackedResult[] | null = null;
     if (role?.result != null && statusUpdatedAt(issue) !== null && canRecover(adapter)) {
@@ -2612,6 +2745,7 @@ export class Orchestrator {
         this.#watched.set(issue.id, issue.identifier);
       }
       let check: CheckRecord | null = null;
+      const gate = this.#enterGate();
       const guard = createGuard({
         role,
         config,
@@ -2629,8 +2763,9 @@ export class Orchestrator {
           record.gate = gate;
         },
         ...checkStatusReporter(config, adapter, issue),
+        timeouts: this.#timeoutHooks(issue.id, issue.identifier, () => issue.state, () => workspace?.path ?? null, () => gate.peak, () => this.#pullRequestHead(issue, adapter)),
       });
-      const decision = await guard(target, RESULT_TOOL);
+      const decision = await guard(target, RESULT_TOOL).finally(() => this.#gatesRunning.delete(gate));
       if (!decision.allow) {
         const reason = `${decision.category}: ${decision.message}`;
         return decision.category === 'transition_denied' || decision.category === 'check_failed' ? { kind: 'declined', reason } : { kind: 'failed', reason };
@@ -2770,6 +2905,7 @@ export class Orchestrator {
       sessionSkills: null,
       headSha: null,
       branch: null,
+      checkGate: null,
       controller,
       stop: null,
       done: Promise.resolve(),
@@ -2780,7 +2916,10 @@ export class Orchestrator {
     const record = this.#record(issue);
     record.runs++;
     record.gate = null;
-    if (continuation) record.continuations++;
+    if (continuation) {
+      record.continuations++;
+      this.#persistIssueState();
+    }
     record.repo = entry.repo;
     record.meta = issueMeta(issue, this.#deps.workflow.current.config.pipeline.criteriaHeadings);
     // A "Model: <model>" label picks the model for this run, else model_by_complexity, else the role's claude.model, else claude.model.
@@ -2881,6 +3020,7 @@ export class Orchestrator {
         logger: log,
         signal: controller.signal,
         checkCache: record.checkCache,
+        checkTimeouts: this.#timeoutHooks(issue.id, issue.identifier, () => entry.issue.state, () => entry.workspacePath, () => entry.checkGate?.peak ?? 1, () => this.#pullRequestHead(entry.issue, adapter)),
         transcriptDir: this.#deps.logDir === null ? null : path.join(this.#deps.logDir, 'sessions'),
         brainAccess: this.#brainAccess,
         onBrainCommit: (vault, sha, paths) => this.#recordBrainCommit(vault, sha, paths),
@@ -2914,6 +3054,8 @@ export class Orchestrator {
               });
             }
             if (phase === 'Finishing') closeSubagents(entry.subagents, this.#clock.now());
+            if (phase === 'RunningChecks') entry.checkGate ??= this.#enterGate();
+            else this.#leaveGate(entry);
             entry.phase = phase;
           },
           transcript: (file) => {
@@ -3050,6 +3192,9 @@ export class Orchestrator {
   #onWorkerExit(entry: RunningEntry, outcome: WorkerOutcome): void {
     if (this.#running.get(entry.issueId) !== entry) return;
     this.#running.delete(entry.issueId);
+    this.#leaveGate(entry);
+    // Drops the count when the session ended in another column or on another commit; `#scheduleRetry` acts on the rest.
+    this.#checkTimeoutDue(entry.issueId, entry.issue.state, entry.headSha);
     const agentSeconds = (this.#clock.monotonicMs() - entry.startedAtMs) / 1000;
     this.#totals.endedSeconds += agentSeconds;
     const result = this.#runResult(entry, outcome);
@@ -3420,6 +3565,12 @@ export class Orchestrator {
       this.#release(issueId);
       return;
     }
+    // The one place every retry and continuation passes: a third run of the check is never scheduled.
+    const known = this.#records.get(issueId);
+    if (this.#checkTimeoutDue(issueId, known?.meta?.state ?? null, null)) {
+      this.#pauseForCheckTimeout({ issueId, identifier: info.identifier, url: info.url, title: known?.title ?? null, state: known?.meta?.state ?? '', attempt });
+      return;
+    }
     this.#cancelRetry(issueId);
     const delay =
       delayMs ??
@@ -3624,7 +3775,10 @@ export class Orchestrator {
     const record = this.#records.get(issueId);
     if (record !== undefined && record.runs > 0) this.#archive.save(this.#archivedOf(issueId, record, true));
     this.#records.delete(issueId);
-    this.#unpause(issueId);
+    // The timeouts stay until a tick finds the issue neither claimed nor in an active column (`#dropOrphanCounters`).
+    this.#restoredContinuations.delete(issueId);
+    this.#paused.delete(issueId);
+    this.#persistIssueState();
   }
 
   /** The issue's debugging context in the archive's JSON shape. */
@@ -3701,9 +3855,16 @@ export class Orchestrator {
       continuations,
       pausedAt: this.#clock.now(),
       source: 'continuations',
+      settleUntilMs: null,
+      notice: 'none',
+      noticeAt: null,
+      noticeStarted: false,
+      remoteHead: null,
+      remoteCheckedAtMs: null,
       attempt: null,
     });
     this.#claimed.add(issue.id);
+    this.#persistIssueState();
     const record = this.#records.get(issue.id);
     if (record !== undefined) {
       this.#trace(record, {
@@ -3761,6 +3922,12 @@ export class Orchestrator {
       continuations: record.continuations,
       pausedAt: this.#clock.now(),
       source: 'budget',
+      settleUntilMs: null,
+      notice: 'none',
+      noticeAt: null,
+      noticeStarted: false,
+      remoteHead: null,
+      remoteCheckedAtMs: null,
       attempt,
       budget,
     });
@@ -3804,6 +3971,239 @@ export class Orchestrator {
       this.#budgetNotified.delete(issue.id);
       this.#issueLogger(issue).warn('budget comment failed', { error: errorMessage(error) });
     });
+  }
+
+  // ---------------------------------------------------------------- repeated entry-check timeouts (#706)
+
+  #enterGate(): CheckGateToken {
+    const token: CheckGateToken = { peak: 1 };
+    this.#gatesRunning.add(token);
+    for (const running of this.#gatesRunning) running.peak = Math.max(running.peak, this.#gatesRunning.size);
+    return token;
+  }
+
+  #leaveGate(entry: RunningEntry): void {
+    if (entry.checkGate === null) return;
+    this.#gatesRunning.delete(entry.checkGate);
+    entry.checkGate = null;
+  }
+
+  /** What the guard and the turn loop of the issue tell the count, and ask it. */
+  #timeoutHooks(issueId: string, identifier: string, column: () => string, workspacePath: () => string | null, parallel: () => number, pullRequestHead: () => Promise<string | null>): CheckTimeoutHooks {
+    let remoteHead: string | null = null;
+    return {
+      started: () => {
+        // Not awaited: the check outlasts this lookup, and an unknown HEAD is adopted later.
+        remoteHead = null;
+        void pullRequestHead().then((sha) => (remoteHead = sha));
+      },
+      head: async () => {
+        const at = workspacePath();
+        return at === null ? null : ((await readGitHead(at))?.headSha ?? null);
+      },
+      blocked: (head) => this.#checkTimeoutDue(issueId, column(), head),
+      integrated: (sha) => {
+        const state = this.#checkTimeouts.get(issueId);
+        // Without a known HEAD every commit counts as the same one; a merge must not narrow that.
+        if (state === undefined || state.heads.length === 0) return;
+        this.#rememberHead(state, sha);
+        this.#persistIssueState();
+      },
+      timedOut: (check, head) => {
+        this.#checkTimeoutDue(issueId, column(), head);
+        const state = this.#checkTimeouts.get(issueId) ?? { identifier, column: normalizeStateName(column()), heads: [], attempts: [], remoteHead };
+        if (head !== null) this.#rememberHead(state, head);
+        const attempt = attemptOf(check, parallel());
+        state.attempts.push(attempt);
+        this.#checkTimeouts.set(issueId, state);
+        const count = state.attempts.length;
+        const message = `entry check timed out ${count} of ${CHECK_TIMEOUT_LIMIT} times in a row on the same commit`;
+        const detail = { target: check.target, name: check.name, sha: head, count, limit: CHECK_TIMEOUT_LIMIT, step: attempt.step, load: attempt.load, parallel: attempt.parallel };
+        const record = this.#records.get(issueId);
+        if (record !== undefined) {
+          this.#trace(record, { kind: 'lifecycle', event: 'check_timeout_counted', level: 'warn', message, run: this.#running.get(issueId)?.runId ?? null, turn: null, detail });
+        }
+        this.#logger.warn(message, { issue_id: issueId, issue_identifier: identifier, ...detail });
+        this.#persistIssueState();
+        return count >= CHECK_TIMEOUT_LIMIT;
+      },
+      passed: () => {
+        if (this.#checkTimeouts.delete(issueId)) this.#persistIssueState();
+      },
+      reached: () => (this.#checkTimeouts.get(issueId)?.attempts.length ?? 0) >= CHECK_TIMEOUT_LIMIT,
+    };
+  }
+
+  #rememberHead(state: CheckTimeoutState, sha: string): void {
+    if (state.heads.includes(sha)) return;
+    state.heads.push(sha);
+    if (state.heads.length > CHECK_TIMEOUT_MAX_HEADS) state.heads.shift();
+  }
+
+  /**
+   * True when the entry check of the issue timed out {@link CHECK_TIMEOUT_LIMIT} times in a row. A known other column or
+   * another commit ends the count (null = unknown, which never does).
+   */
+  #checkTimeoutDue(issueId: string, column: string | null, head: string | null): boolean {
+    const state = this.#checkTimeouts.get(issueId);
+    if (state === undefined) return false;
+    if ((column !== null && normalizeStateName(column) !== state.column) || !sameStand(state, head)) {
+      this.#checkTimeouts.delete(issueId);
+      this.#persistIssueState();
+      return false;
+    }
+    return state.attempts.length >= CHECK_TIMEOUT_LIMIT;
+  }
+
+  async #workspaceHead(identifier: string, workflow: EffectiveWorkflow): Promise<string | null> {
+    try {
+      const { path: workspacePath } = await this.#workspaces(workflow).pathFor(identifier);
+      return (await readGitHead(workspacePath))?.headSha ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Holds an issue whose entry check timed out twice in a row on the same commit. The next reconcile labels and comments
+   * it (`#notifyCheckTimeout`). Resume, a change on the board or a new commit lifts the pause.
+   */
+  #pauseForCheckTimeout(issue: { issueId: string; identifier: string; url: string | null; title: string | null; state: string; attempt: number | null }): void {
+    const { issueId, identifier } = issue;
+    const timeouts = this.#checkTimeouts.get(issueId);
+    const last = timeouts?.attempts.at(-1);
+    this.#cancelRetry(issueId);
+    this.#paused.set(issueId, {
+      ...issue,
+      updatedAtMs: null,
+      continuations: this.#records.get(issueId)?.continuations ?? 0,
+      pausedAt: this.#clock.now(),
+      source: 'check_timeout',
+      settleUntilMs: 0,
+      notice: 'pending',
+      noticeAt: null,
+      noticeStarted: false,
+      remoteHead: timeouts?.remoteHead ?? null,
+      remoteCheckedAtMs: null,
+    });
+    this.#claimed.add(issueId);
+    const count = timeouts?.attempts.length ?? CHECK_TIMEOUT_LIMIT;
+    const facts = { source: 'check_timeout', state: issue.state, timeouts: count, target: last?.target ?? null, check: last?.name ?? null };
+    const record = this.#records.get(issueId);
+    if (record !== undefined) {
+      this.#trace(record, {
+        kind: 'lifecycle',
+        event: 'issue_paused',
+        level: 'warn',
+        message: `paused: the entry check${last === undefined ? '' : ` for "${last.target}"`} timed out twice in a row on the same commit; press Resume, change the issue on the board or push a new commit`,
+        run: null,
+        turn: null,
+        detail: facts,
+      });
+    }
+    this.#deps.history?.note(record?.repo ?? 'unknown', 'issue_paused', { issue: identifier, title: issue.title, ...facts });
+    this.#logger.warn('issue paused: its entry check timed out twice in a row on the same commit; press Resume, change it on the board or push a new commit', {
+      issue_id: issueId,
+      issue_identifier: identifier,
+      ...facts,
+    });
+    this.#persistIssueState();
+    this.#notify();
+    this.requestRefresh();
+  }
+
+  /**
+   * Label and comment of a `check_timeout` pause. A failure is only logged, the pause stays. Both change the issue on the
+   * board, so `updated_at` is adopted, not compared, until {@link CHECK_TIMEOUT_SETTLE_MS} after them.
+   */
+  #notifyCheckTimeout(issue: Issue, adapter: TrackerAdapter, paused: PausedEntry, config: ServiceConfig): void {
+    paused.noticeStarted = true;
+    paused.settleUntilMs = Number.POSITIVE_INFINITY;
+    const log = this.#issueLogger(issue);
+    const timeouts = this.#checkTimeouts.get(issue.id);
+    const body = (head: string | null) =>
+      renderCheckTimeoutComment({
+        mention: config.checks.timeoutMention ?? adapter.boardOwner?.() ?? null,
+        column: issue.state === '' ? null : issue.state,
+        attempts: timeouts?.attempts ?? [],
+        head,
+      });
+    const work = (async () => {
+      const label = config.pipeline.limitLabel;
+      try {
+        const result = await adapter.addLabels?.(issue, [label], { create: true });
+        if (result === undefined) log.warn('label of the entry-check pause not set: the tracker has no labels', { label });
+        else if (result.unknown.length > 0) log.warn('label of the entry-check pause not set: it does not exist', { label });
+      } catch (error) {
+        log.warn('label of the entry-check pause failed', { label, error: errorMessage(error) });
+      }
+      if (adapter.commentOnIssue === undefined) {
+        log.warn('comment of the entry-check pause not written: the tracker cannot comment');
+        return;
+      }
+      try {
+        await adapter.commentOnIssue(issue, body(timeouts?.heads.at(-1) ?? timeouts?.attempts.at(-1)?.sha ?? null));
+        paused.notice = 'sent';
+        paused.noticeAt = this.#clock.now();
+        this.#noticeSent(issue.id, paused.noticeAt);
+      } catch (error) {
+        log.warn('comment of the entry-check pause failed', { error: errorMessage(error) });
+      }
+    })().finally(() => {
+      paused.settleUntilMs = this.#clock.monotonicMs() + CHECK_TIMEOUT_SETTLE_MS;
+      this.#persistIssueState();
+      if (this.#stopping) return;
+      const timer = this.#timers.setTimeout(() => {
+        this.#settleTimers.delete(timer);
+        this.requestRefresh();
+      }, CHECK_TIMEOUT_SETTLE_TICK_MS);
+      this.#settleTimers.add(timer);
+    });
+    this.#skips.add(work);
+    void work.finally(() => this.#skips.delete(work));
+  }
+
+  /** A comment that went out while shutting down still reaches the runtime state: the next start must not repeat it. */
+  #noticeSent(issueId: string, at: Date): void {
+    const frozen = this.#frozenIssueState?.pausedIssues.find((pause) => pause.issueId === issueId && pause.source === 'check_timeout');
+    if (frozen === undefined) return;
+    frozen.notified = true;
+    frozen.notifiedAt = at;
+    frozen.updatedAtMs = null;
+    this.#saveRuntimeState();
+  }
+
+  async #pullRequestHead(issue: Issue, adapter: TrackerAdapter): Promise<string | null> {
+    try {
+      return (await adapter.branchPullRequest?.(issue))?.head_sha ?? null;
+    } catch (error) {
+      this.#issueLogger(issue).debug('pull request of a paused issue not read', { error: errorMessage(error) });
+      return null;
+    }
+  }
+
+  /** Paused issues (`check_timeout`) that got a new commit, in the workspace or on the pull request; looked up once a minute. */
+  async #movedTimeoutPauses(byId: ReadonlyMap<string, Issue>, adapter: TrackerAdapter, workflow: EffectiveWorkflow): Promise<ReadonlySet<string>> {
+    const moved = new Set<string>();
+    const now = this.#clock.monotonicMs();
+    const due = this.#pausedEntries().filter(
+      (paused) => paused.source === 'check_timeout' && (paused.remoteCheckedAtMs === null || now - paused.remoteCheckedAtMs >= CHECK_TIMEOUT_HEAD_POLL_MS),
+    );
+    await Promise.all(
+      due.map(async (paused) => {
+        const issue = byId.get(paused.issueId);
+        if (issue === undefined) return;
+        paused.remoteCheckedAtMs = now;
+        const [workspaceHead, remoteHead] = await Promise.all([this.#workspaceHead(issue.identifier, workflow), this.#pullRequestHead(issue, adapter)]);
+        const heads = this.#checkTimeouts.get(paused.issueId);
+        if (heads !== undefined && !sameStand(heads, workspaceHead)) moved.add(paused.issueId);
+        if (remoteHead === null) return;
+        if (paused.remoteHead === null) paused.remoteHead = remoteHead;
+        else if (paused.remoteHead !== remoteHead && heads?.heads.includes(remoteHead) !== true) moved.add(paused.issueId);
+      }),
+    );
+    this.#persistIssueState();
+    return moved;
   }
 
   // ---------------------------------------------------------------- reconciliation
@@ -3910,6 +4310,8 @@ export class Orchestrator {
       }
     }
 
+    const moved = await this.#movedTimeoutPauses(byId, adapter, workflow);
+    if (this.#stopping) return;
     for (const id of pausedIds) {
       const paused = this.#paused.get(id);
       if (paused === undefined) continue;
@@ -3943,10 +4345,29 @@ export class Orchestrator {
           paused.budget = budget;
         }
       } else {
+        const column = normalizeStateName(paused.state);
+        if (paused.settleUntilMs !== null) {
+          // Symphony's own label and comment, or a restored pause without `updated_at`: adopt what the board says, but
+          // not a change made while Symphony was down, after the window.
+          const missed = paused.settleUntilMs === 0 && paused.noticeAt !== null && (issue.updated_at?.getTime() ?? 0) > paused.noticeAt.getTime() + CHECK_TIMEOUT_SETTLE_MS;
+          if (!missed) paused.updatedAtMs = issue.updated_at?.getTime() ?? null;
+          if (column === '') paused.state = issue.state;
+          if (now >= paused.settleUntilMs) paused.settleUntilMs = null;
+        }
+        const changed = (column !== '' && normalizeStateName(issue.state) !== column) || (issue.updated_at?.getTime() ?? null) !== paused.updatedAtMs;
+        if (paused.source === 'check_timeout') {
+          paused.title = issue.title;
+          paused.url = issue.url;
+          if (changed || moved.has(id)) {
+            log.info('resuming paused issue', { reason: changed ? 'issue changed on the tracker' : 'new commit' });
+            this.#checkTimeouts.delete(id);
+            this.#release(id);
+          } else if (paused.notice === 'pending' && !paused.noticeStarted) {
+            this.#notifyCheckTimeout(issue, adapter, paused, config);
+          }
+          continue;
+        }
         const limit = config.agent.maxContinuations;
-        const changed =
-          normalizeStateName(issue.state) !== normalizeStateName(paused.state) ||
-          (issue.updated_at?.getTime() ?? null) !== paused.updatedAtMs;
         if (changed || limit === null || paused.continuations < limit) {
           // Releasing makes it a fresh candidate for this tick's dispatch pass.
           log.info('resuming paused issue', { reason: changed ? 'issue changed on the tracker' : 'agent.max_continuations raised' });
@@ -4121,6 +4542,8 @@ export class Orchestrator {
   #record(issue: Issue): IssueRecord {
     let record = this.#records.get(issue.id);
     if (record === undefined) {
+      const continuations = this.#restoredContinuations.get(issue.id)?.continuations ?? 0;
+      this.#restoredContinuations.delete(issue.id);
       record = {
         identifier: issue.identifier,
         url: issue.url,
@@ -4128,7 +4551,7 @@ export class Orchestrator {
         repo: null,
         workspacePath: null,
         runs: 0,
-        continuations: 0,
+        continuations,
         sessionLimitHits: 0,
         checkTimeoutHits: 0,
         lastError: null,
@@ -4322,6 +4745,7 @@ export class Orchestrator {
   }
 
   #notify(): void {
+    this.#persistIssueState();
     for (const listener of this.#listeners) {
       try {
         listener();
@@ -4394,6 +4818,8 @@ export class Orchestrator {
   }
 
   #pausedRow(paused: PausedEntry) {
+    const timeouts = paused.source === 'check_timeout' ? this.#checkTimeouts.get(paused.issueId) : undefined;
+    const last = timeouts?.attempts.at(-1);
     return {
       issue_id: paused.issueId,
       issue_identifier: paused.identifier,
@@ -4403,6 +4829,9 @@ export class Orchestrator {
       continuations: paused.continuations,
       paused_at: paused.pausedAt.toISOString(),
       ...(paused.budget !== undefined ? { cost_usd: round4(paused.budget.costUsd), max_issue_cost_usd: paused.budget.limitUsd } : {}),
+      ...(paused.source === 'check_timeout'
+        ? { check_timeout: { count: timeouts?.attempts.length ?? CHECK_TIMEOUT_LIMIT, target: last?.target ?? null, check: last?.name ?? null } }
+        : {}),
     };
   }
 

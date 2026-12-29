@@ -173,7 +173,8 @@ checks:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `timeout_ms` | `hooks.timeout_ms` | Limit per script run; must be below `claude.turn_timeout_ms`. A timed-out or aborted script's whole process group is killed; a timeout returns `check_timeout`. May come from a variable, e.g. `${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}`. |
+| `timeout_ms` | `hooks.timeout_ms` | Limit per script run, without the [wait for a lock](#repository-checks-checksreposh); must be below `claude.turn_timeout_ms`. A timed-out or aborted script's whole process group is killed; a timeout returns `check_timeout`. May come from a variable, e.g. `${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}`. The second timeout in a row on the same commit pauses the issue ([repeated entry-check timeouts](usage.md#repeated-entry-check-timeouts)). |
+| `timeout_mention` | owner of the board | Whom the comment of that pause mentions: a GitHub login or `org/team`, with or without `@`. |
 | `retries` | `0` | Extra attempts after a failed check, `0`–`3`. |
 | `on_enter` | `{}` | Map of column name (matched trimmed and case-insensitively) to what must pass to enter it: a bash script, a [named check](#named-checks), or a list of either, run in order. |
 | `report_status` | `false` | Report named checks to the tracker; GitHub: commit statuses `symphony/<name>` (see [named checks](#named-checks)). |
@@ -201,13 +202,13 @@ checks:
 |---|---|
 | `name` | Lowercase letters, digits, `.`, `_`, `-` (at most 50), unique per column. The script sees it as `SYMPHONY_CHECK_NAME`. |
 | `command` | The bash script, run like a plain one. |
-| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`. |
+| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`; what is left, minus 60 s, is their budget for [waiting for locks](#repository-checks-checksreposh). |
 
 - **Order and failures.** The checks run one after the other. A failing check (exit 1) does not stop the others: the
   agent gets every failure in one answer, each under a header `== <name>: failed (exit 1, 6m12s) ==`, sharing the
   6000 characters. A timeout or an environment problem stops at once.
 - **Exit 75** means the check did not run because a shared resource stayed busy (`checks/repo.sh --lock`, see
-  below): like a timeout, `check_timeout`, the issue stays in its column, and the agent ends its turn without calling
+  below, or the [fast gate](#check-scripts-checkslaravelsh)): like a timeout, `check_timeout`, the issue stays in its column, and the agent ends its turn without calling
   again; the status reads `busy, not run`.
 - **Exit 78** means the check does not apply here (no such script in the repository, no Laravel app): it passes as
   `skipped` and reports no status.
@@ -252,10 +253,19 @@ without one it exits 78. First it requires a clean tree with everything pushed, 
   (the shipped `ci` and `prod-smoke`). `SYMPHONY_CHECK_LOCK_SCOPE=host` makes it one per host, across repositories;
   `host-all` makes it one locked check of any name per host, so `ci` and `prod-smoke` of different issues never run
   side by side either (for a host that one CI run fills).
-  The wait is bounded so the run keeps its time: at most `SYMPHONY_CHECK_LOCK_WAIT_S` seconds (default `900`) and
-  never more than half of the check's `timeout_ms`. A wait that ends without the lock exits **75** (busy): the check
-  did not run, the agent ends its turn, and Symphony continues the issue after a backoff (see below).
-  While the lock is held the run itself still counts against `timeout_ms`; size it for wait plus run.
+  The fast gate `checks/laravel.sh` takes the same kind of lock under the name `quick`: with `host-all` it also waits
+  for `ci` and `prod-smoke`. A check started under a lock never waits for that same lock again.
+  **`timeout_ms` measures the run after the lock; the wait has its own limit.** A run waits at most
+  `SYMPHONY_CHECK_LOCK_WAIT_S` seconds (default `900`), never more than half of the check's `timeout_ms`, and never
+  more than the column's waiting budget: `claude.turn_timeout_ms` minus the sum of the column's `timeout_ms` minus 60
+  seconds, shared by its checks. With the shipped values (1200 s + 1800 s of 3600 s) that is 540 s for `ci` and
+  `prod-smoke` together. A column whose limits leave nothing of `turn_timeout_ms` does not wait at all. A wait that
+  ends without the lock exits **75** (busy): the check did not run, the agent ends its turn, and Symphony continues the
+  issue after a backoff (see below). A run that gets the lock has its whole `timeout_ms`; if it exceeds that, it is a
+  `check_timeout` like any other.
+  The script gets the budget as `SYMPHONY_CHECK_WAIT_BUDGET_MS` and reports the lock with the line `locked` on the
+  descriptor `SYMPHONY_CHECK_LOCK_FD`; the time limit restarts once, and the descriptor is closed before the
+  repository's check runs. A locking script of your own can do the same.
 - With `SYMPHONY_CI_DOCKER_HOST` (the compose profile `ci`, see [docker.md](docker.md)) the script gets
   `DOCKER_HOST`, `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` for the CI Docker daemon, and `SYMPHONY_DOCKER_HOST_IP`,
   the address of ports that daemon publishes. Agents never get these variables.
@@ -283,8 +293,8 @@ touched. The guard decides on the run's role and the target column only, in this
 |---|---|---|
 | `0` | The issue is moved; the tool result carries `note: "Checks passed — end your turn now."` (`report_result` keeps its own note, `"Result recorded — end your turn now."`) | End the turn, so the next role takes over. |
 | `1` | Tool error `check_failed`; the column is unchanged | The last 6000 characters of the output; fix the problems and call `set_status` (or `report_result`) again. |
-| none, `checks.timeout_ms` reached | Tool error `check_timeout`; the column is unchanged | A runtime limit, not the change: do not change code and do not move the issue to `Blocked`; call `set_status` once more, and if that times out too, comment and end the turn without a status change. Symphony picks the issue up again later. |
-| `75` (busy) | Tool error `check_timeout`; the column is unchanged | The check did not run (its lock stayed taken): do not change code, do not move to `Blocked`, do not call again now; comment and end the turn. |
+| none, `checks.timeout_ms` reached | Tool error `check_timeout`; the column is unchanged | A runtime limit, not the change: do not change code and do not move the issue to `Blocked`; call `set_status` once more, and if that times out too, end the turn without a comment or a status change. The second timeout in a row on the same commit [pauses the issue](usage.md#repeated-entry-check-timeouts); further calls answer `check_timeout` without running the check. |
+| `75` (busy) | Tool error `check_timeout`; the column is unchanged | The check did not run (its lock stayed taken): do not change code, do not move to `Blocked`, do not call again now; comment and end the turn. It is no timeout for the pause above: it neither counts nor resets the count. |
 | other, aborted, or the check cannot start | Tool error `check_error`; the column is unchanged | Do not change code; describe the problem in an issue comment and move the issue to `Blocked` (`report_result`: end the turn instead). |
 
 **Backoff after a timed-out hand-off.** A result-driven run (`report_result`) whose hand-off check timed out or was
@@ -321,14 +331,14 @@ write a `transition_denied` line.
 |---|---|---|
 | `max_concurrent_agents` | `10` | `0` pauses new dispatches; running agents continue. |
 | `max_turns` | `20` | Turns per agent session; between turns Symphony re-reads the issue and stops if it left the active states or moved to a column served by another [role](#roles). |
-| `max_continuations` | unlimited | After a session ends normally while the issue is still active, Symphony starts another one (a *continuation session*). With a limit, an issue that is still active after that many continuation sessions is **paused**: it stays claimed and nothing new starts. It resumes as soon as it changes on the tracker (status, comment, labels, edit), leaves the active states, the limit is raised or removed, or an operator restarts it (`POST /api/v1/<identifier>/retry`, which also restarts workers waiting in the retry queue). `0` = pause right after the first session. A switch to another [role](#roles) also ends the session and counts as a continuation; a session that hands the issue on with a recorded [result](results.md) starts the count again, unless the move after the result failed. |
+| `max_continuations` | unlimited | After a session ends normally while the issue is still active, Symphony starts another one (a *continuation session*). With a limit, an issue that is still active after that many continuation sessions is **paused**: it stays claimed and nothing new starts. It resumes as soon as it changes on the tracker (status, comment, labels, edit), leaves the active states, the limit is raised or removed, or an operator restarts it (`POST /api/v1/<identifier>/retry`, which also restarts workers waiting in the retry queue). The pause and the count survive a restart. `0` = pause right after the first session. A switch to another [role](#roles) also ends the session and counts as a continuation; a session that hands the issue on with a recorded [result](results.md) starts the count again, unless the move after the result failed. |
 | `max_issue_cost_usd` | unlimited | Cost cap in USD for one issue across all its stages. Before each dispatch Symphony sums the issue's run costs from the repository history (every role) plus a running run; once the sum reaches the cap, the next stage does not start and the issue is **paused** with a comment saying why. A running stage is not stopped. The cap holds after a restart. Only **Resume now**, **Start now**, a raised or removed cap, a terminal state or leaving the board lifts the pause; board changes do not. Must be positive. See [Cost budget per issue](usage.md#cost-budget-per-issue). |
 | `max_session_limit_retries` | `3` | Retries per issue after the first session-limit failure (with the usual 10 s, 20 s, … backoff), before the worker waits for the reset (`retry at` = reset + 60 s). `0` = wait right away. An unknown reset, or one more than 8 days ahead, keeps the failure backoff instead. The wait is in memory only and is forgotten on restart. A model limit (`seven_day_opus`, `seven_day_sonnet`, or a message naming a model such as Fable) skips these retries and holds the model instead, see `model_hold_ms`. While a worker waits for an account-wide limit (`five_hour` or `seven_day` without a model in the message), no new issues are dispatched; running agents and retries continue. `GET /api/v1/state` reports this as `health.dispatch_gate` (`{ reason: "session_limit", window, until, issue_identifier }`, else `null`); it ends with the last wait, a restart or release of the waiting worker, or a successful turn of any agent after the limit was observed. See [Session limit](usage.md#session-limit). |
 | `model_hold_ms` | `3600000` | How long a model stays on hold after a model limit (e.g. `You've reached your Fable limit`) whose message names no reset. With a reset the hold lasts until the reset + 60 s. While a model is on hold, no issue that would run on it starts; its issues wait in the retry queue, the other models keep running, and no issue moves to another model. Holds are stored under `<logDir>/state/` and survive a restart. `GET /api/v1/state` reports them as `model_holds[]`. See [Model limits](usage.md#model-limits). |
 | `max_retry_backoff_ms` | `300000` | Cap for failure retries (10 s, 20 s, 40 s, …). |
 | `max_concurrent_agents_by_state` | `{}` | Per-status limits, e.g. `{ "In Progress": 1 }`. Invalid entries are ignored with a warning. |
 | `dispatch_order` | `priority` | Which issues get free slots first, inside each group of the [dispatch order](usage.md#dispatch-order) (continuations, due retries, new candidates). `priority`: priority (1–4, others last), then the oldest issue, then the identifier. `column_first`: the board column first, the rightmost column of `tracker.active_states` before the ones left of it (e.g. `Security review` and `Agent review` before `In progress` and `Ready`), then priority, age and identifier inside a column; states not in `active_states` come last. With several configured repositories both orders sort by the [repository rank](#repository-order-set-on-the-dashboard) before priority (after the column with `column_first`). It is a sort order only: column limits and `reserved_slots_by_role` apply as before. Other values are a config error. |
-| `reserved_slots_by_role` | `{}` | Slots kept free for a [role](#roles), e.g. `{ developer: 1, reviewer: 1 }`, so a developer and a reviewer can always run side by side. An issue of role R starts only while the free slots exceed the unused reservations of the other roles (Σ max(0, reserved − running)); a reserved slot stays empty while its role has nothing to do. Command roles (`planner`, `auditor`, …) count as their own roles and never use the developer's reservation. Column limits still apply. Names that are not roles, and values that are not integers of `0` or more, are ignored with a warning. If the reservations add up to more than `max_concurrent_agents`, they are ignored and the dashboard shows a problem. See [Reserved slots](#reserved-slots). |
+| `reserved_slots_by_role` | `{}` | Slots kept free for a [role](#roles), e.g. `{ developer: 1, reviewer: 1 }`, so a developer and a reviewer can run side by side. An issue of role R starts only while the free slots exceed the slots held for the other roles: their unused reservations (Σ max(0, reserved − running)), capped so that reservations take at most `max_concurrent_agents − 1` slots. A reserved slot stays empty while its role has nothing to do. Command roles (`planner`, `auditor`, …) count as their own roles and never use the developer's reservation. Column limits still apply. Names that are not roles, and values that are not integers of `0` or more, are ignored with a warning. If the reservations add up to more than `max_concurrent_agents`, they are ignored and the dashboard shows a problem. See [Reserved slots](#reserved-slots). |
 | `continuation_prompt` | built-in | Liquid template sent on turn 2+ of a session (variables: `issue`, `attempt`, `role`, `agents`, `brain`, `brain_index`, `results`, `round`, `result_required`, `test_paths`, `project_types`, `attachments`, `human_feedback`, `turn_number`, `max_turns`). |
 
 #### Reserved slots
@@ -343,11 +353,24 @@ Without reservations, the first issues in [dispatch order](usage.md#dispatch-ord
 | 2 developers | an issue in `Agent review` | its reviewer, at the next tick; both developers keep running |
 | nothing | 2 `/plan` issues, 1 issue in `Ready` | 1 planner and 1 developer; the second planner waits, since the 2 other slots are reserved |
 
-A reserved slot that its role does not use is idle capacity; that is the price of the guaranteed parallelism. When the
-reservations take every slot (`max_concurrent_agents: 2` with the example above), roles without a reservation never
-start; the dashboard notes it at the slot settings. When a result leads issues to such a role (the optional
-[test engineer](#the-test-engineer) behind `Testing`), Symphony also logs a warning and lists the problem under
-`limits.slot_problems` and in the dashboard's problem list, since the issues would wait in that column for good.
+A reserved slot that its role does not use is idle capacity; that is the price of the guaranteed parallelism.
+
+**One slot is always open.** Reservations, used and held together, take at most `max_concurrent_agents − 1` slots, so
+every role can start, whatever the reservations. For a role R, `used` is Σ min(running, reserved) over all roles and
+`own` is 1 while R has an unused reservation of its own, else 0; the slots held against R are
+`min(unused reservations of the other roles, max(0, max_concurrent_agents − 1 − used − own))`. The cap only bites when the
+reservations add up to the whole limit, as with the example above at 2 slots:
+
+| Running (2 slots) | What can take the next slot |
+|---|---|
+| nothing | every role |
+| the issue analyst (no reservation) | only a developer or a reviewer; other roles wait with `reserved_for_role` |
+| a developer or a reviewer | every role |
+
+So with 2 slots every stage gets its turn, but a developer and a reviewer are not sure to run side by side: two
+developers can take both slots, and the [dispatch order](usage.md#dispatch-order) decides who is next. From 3 slots on
+the example's reservations work as in the first table. Setting a reservation to `0` on the Tasks page removes it, as
+before. `limits.slot_problems` of the API is kept for clients and always `[]`.
 
 #### Agent slots set on the dashboard
 
@@ -467,7 +490,7 @@ per difference) and an info log line such as `repository owner/b removed on the 
 | `max_budget_usd` | none | Cost cap per agent session; the turn fails when it is exceeded. |
 | `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 and 5-6 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
 | `persist_session` | `true` | Keep transcripts in `~/.claude/projects` so a session can be inspected with `claude --resume <id>`. |
-| `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a full test run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
+| `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a long test or analysis run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
 | `executable` | bundled CLI | Path to another Claude Code executable. |
 | `plugins` | `[]` | Local Claude Code plugin directories loaded into every session (skills, subagents, commands, hooks), relative to `WORKFLOW.md`. The shipped `WORKFLOW.md` loads `./.claude`, Symphony's own toolbox; its skills are named `symphony:<skill>`. A missing directory blocks dispatch. |
 | `skills` | Claude Code default | `all` enables every discovered skill (the repository's, a plugin's, Laravel Boost's) and the Skill tool; a list enables only those names (`testing-best-practices`, `symphony:handoff`). |
@@ -714,9 +737,9 @@ roles:
 - **Cost.** The analyst runs for every issue in `Ready`. `pipeline.analysis: when_unlabeled` skips it, without a
   session, for issues that already carry a `Type:` and a `Complexity:` label (see
   [Skipping stages without a session](#skipping-stages-without-a-session)).
-- **Slots.** The analyst has no reserved slot, so it needs a slot beyond the ones kept for the developer and the reviewer:
-  the shipped `agent.max_concurrent_agents` is 3. With 2 slots no issue in `Ready` would start; the dashboard and the log
-  name the stage that never starts.
+- **Slots.** The analyst has no reserved slot; it takes the slot that is always open (see
+  [Reserved slots](#reserved-slots)). With the shipped 3 slots that is the one beyond the reservations of the developer and
+  the reviewer; with 2 slots the analyst takes turns with them.
 
 #### The architect
 
@@ -759,8 +782,8 @@ roles:
   (`In progress`) may have a `checks.on_enter` script; the dispatch preflight reports a configuration that does
   (`pipeline.profiles.feature.skip_when.architect: skipping architect moves issues from "Design" to … without a
   workspace, but checks.on_enter has a script for …`).
-- **Slots.** Like the analyst, the architect has no reserved slot and needs one beyond the ones kept for the developer
-  and the reviewer; a skipped stage needs none.
+- **Slots.** Like the analyst, the architect has no reserved slot and takes the open one (see
+  [Reserved slots](#reserved-slots)); a skipped stage needs none.
 - **Work packages.** An issue of complexity `XL` may be split instead of designed for one developer, see below. For
   every other issue `work_packages` stays optional and `split` is refused.
 
@@ -879,10 +902,9 @@ checks:
   to `Testing`. So an issue never shows a test stage as done that did not run, and the order of the `Testing` column on
   the board does not matter until a profile or the setting leads to the stage.
 - **Slots.** The test engineer is a third role next to the developer and the reviewer, whose slots
-  `agent.reserved_slots_by_role` keeps free. Like the other roles it only gets slots beyond those, so allow at least
-  3 agent slots (`SYMPHONY_MAX_CONCURRENT_AGENTS`) when the stage is on, or the test engineer never starts; the
-  dashboard, the log and `limits.slot_problems` of the API report it when it happens. With exactly 3 slots the test
-  engineer and the issue analyst share the one free slot, so allow 4 to run them side by side.
+  `agent.reserved_slots_by_role` keeps free. It has no reservation and takes the open slot (see
+  [Reserved slots](#reserved-slots)), so 2 agent slots are enough for the stage to run. With 3 slots the test engineer and
+  the issue analyst share the one open slot, so allow 4 to run them side by side.
   `agent.max_concurrent_agents_by_state.Testing` is 1 in the shipped file: one test run at a time.
 - **Verdicts.** `passed` leads to `Agent review`, `failed` to `In progress` (the developer), `blocked` to `Blocked`
   (see [result contracts](results.md#kinds): `cases[]`, `commands[]`, `uncovered_criteria[]`). A session that ends without
@@ -1001,7 +1023,7 @@ pipeline:
   for those issues, whatever the triggers say. To remove the stage for the whole instance, delete the role, the column from
   `active_states` and `Security review` from the reviewer's `may_move_to`. A human who moves an issue to `Security review`
   by hand always gets a session (the conditions only decide the reviewer's hand-off).
-- **Slots.** Like the other additional roles, the auditor only gets slots beyond those of `agent.reserved_slots_by_role`;
+- **Slots.** Like the other additional roles, the auditor has no reservation in `agent.reserved_slots_by_role`;
   `agent.max_concurrent_agents_by_state."Security review"` is 1 in the shipped file.
 
 #### The documentation stage
@@ -1531,7 +1553,7 @@ checks:
   timeout_ms: ${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}   # below claude.turn_timeout_ms (default 3600000)
   on_enter:
     Agent review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"
-    In review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"   # usually a cache hit for the reviewed commit
+    In review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh" --full   # the full suite, once before the merge
 
 laravel:
   agent_env: {}
@@ -1549,7 +1571,7 @@ Implement the issue on `{{ branch }}`, integrate the base branch, commit, push, 
 `open_pull_request`, then hand off with `report_result` (verdict `done`; `blocked` with a blocker if you cannot go on).
 Open findings of the last review: `results.open_findings`.
 On `check_failed`: fix the problems and call `report_result` again.
-On `check_timeout`: call `report_result` once more; if it times out again, comment and end your turn.
+On `check_timeout`: call `report_result` once more; if it times out again, end your turn without a comment.
 On `check_error`: describe the error with `add_comment` and end your turn.
 After a recorded result, end your turn.
 {% when "reviewer" %}## Your role: reviewer
@@ -1586,27 +1608,70 @@ framework-neutral words, so the `checked` lists of the results stay comparable.
 ## Check scripts (`checks/laravel.sh`)
 
 A deterministic quality gate that runs in the workspace (bash). The shipped `WORKFLOW.md` runs it through
-[`checks.on_enter`](#checks) before an issue may enter `Testing` and `Agent review`, and with `--full` as the fallback
-of the named check `ci` before `In review`.
+[`checks.on_enter`](#checks) before an issue may enter `Testing` and `Agent review` (the **fast gate**: style, static
+analysis and only the tests the branch touches), and with `--full` as the fallback of the named check `ci` before
+`In review` (the full suite, once before the merge).
 
 | Exit code | Meaning |
 |---|---|
 | `0` | Pass (also when there is no `artisan`: `no Laravel app; nothing to check`). |
 | `78` | Only with `--full`: no Laravel app, the check is skipped. |
+| `75` | Only the fast gate: another run held its lock too long, or `quick.sh` said so. Nothing was tested; Symphony retries after a backoff. |
 | `1` | The code must be fixed. The output goes to the agent: dirty tree, unpushed commits, `php -l` errors, or a failing lint, analysis or test step. |
-| other (`2`) | Environment problem: missing `php`/`git`, missing or broken `vendor/`, failing `git fetch`, unknown default branch, configured but missing PHPStan. The agent comments and moves the issue to `Blocked`. |
+| other (`2`) | Environment problem: missing `php`/`git`, missing or broken `vendor/`, failing `git fetch`, a base branch that is unknown or cannot be compared with, missing `flock`, configured but missing PHPStan. The agent comments and moves the issue to `Blocked`. |
 
 The app directory is `$SYMPHONY_LARAVEL_APP_PATH`; without it, the script uses the current directory, or the single
 first-level subdirectory that holds an app (`artisan` plus `composer.json`, like Symphony's detection — `vendor/` and
 `node_modules/` never count). With several such subdirectories it exits 2 and asks for `SYMPHONY_LARAVEL_APP_PATH`.
-Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on PHP files changed against `origin/HEAD`,
-style, static analysis, tests.
+Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on the changed PHP files, style, static
+analysis, tests. "Changed" means against the merge base with `origin/<base>`, the base branch being
+`SYMPHONY_BASE_BRANCH`, else `origin/HEAD`. A comparison that fails is an environment problem (exit 2), never an empty
+selection.
 
 | Step | Composer script (preferred) | Fallback |
 |---|---|---|
 | Style | `lint` | `vendor/bin/pint --test <changed files>` if Pint exists; with `--full` every file |
 | Static analysis | `analyse` | `vendor/bin/phpstan analyse --no-progress` if `phpstan.neon[.dist]` exists |
-| Tests | `test` | `php artisan test` |
+| Tests, fast gate | – (the `test` script is not used) | `.symphony/checks/quick.sh` of the base branch, else `php artisan test <file>` per changed test file |
+| Tests, `--full` | `test` | `php artisan test` |
+
+**Test selection of the fast gate.** The new and changed test files (`*Test.php`) that belong to a test suite of
+`phpunit.xml`, else `phpunit.dist.xml`, else `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites:
+everything below `tests/`; `*` in a path stands for one directory level, `**` for any number; like in PHPUnit, an
+`<exclude>` with a wildcard matches only directories, and none removes a file named with `<file>`)
+run after `php artisan config:clear`, each in a call of its own: several paths in one call fail with `--parallel`, and
+PHPUnit 9 silently reads only the first. All of them run, also after a failure. Deleted files do not run; changed
+`*Test.php` files outside the suites are named, not run, and so is a file whose own class is abstract (`BaseTest.php`
+with `abstract class BaseTest`; an abstract helper beside the tests does not matter). Without a changed test file no test
+runs and the step passes.
+The output says what was chosen, with the files (at most 30), and so does the step line `test selection`:
+
+```text
+tests: 2 changed test file(s) against origin/develop, one "php artisan test <file>" call per file:
+  tests/Feature/OrderTest.php
+  tests/Unit/PriceTest.php
+steps:
+  test selection  0s  2 changed test file(s)
+```
+
+- **Global files.** A change to `composer.lock`, `phpunit.xml`, `phpunit.dist.xml`, `phpunit.xml.dist`,
+  `tests/TestCase.php` or `tests/Pest.php` can affect every test. The fast gate names it (`tests: note: composer.lock changed …`, `global files changed` in the step
+  line) and still runs only the selected tests: the full suite is what does not fit into this gate, and `ci` runs it on
+  the integrated branch before the merge; a failure there goes back to the developer.
+- **The repository's own choice.** `.symphony/checks/quick.sh` on the base branch replaces the selection, see
+  [Laravel repositories](laravel-repositories.md#the-fast-gate-symphonychecksquicksh). It is read from the base branch,
+  so a pull request cannot weaken its own gate, and a changed script applies once it is merged. Style and static
+  analysis still run first.
+- **One at a time.** The fast gate takes the lock `quick` like `checks/repo.sh --lock`, with
+  `SYMPHONY_CHECK_LOCK_SCOPE` and `SYMPHONY_CHECK_LOCK_WAIT_S` (see
+  [repository checks](#repository-checks-checksreposh)): one run per repository, per host (`host`), or together with
+  `ci` and `prod-smoke` (`host-all`). A wait that ends without the lock exits 75 before anything ran; one that
+  gets it leaves the run its whole `timeout_ms`. `--full` takes no lock of its own, and without a Laravel app nothing is
+  locked.
+
+The fast gate does not find a regression in a test the branch did not change; that shows in `ci`. A `WORKFLOW.md` or
+`.symphony/checks/ci.sh` of your own that runs `checks/laravel.sh` before `In review` needs `--full` there; without it
+the last gate before the merge passes on the changed tests alone.
 
 **`--full`** is the project's CI: Pint on every file, static analysis and the tests. With `SYMPHONY_CI_DB=mysql` (a
 repository's `.symphony/checks/ci.sh` sets it) the tests run against a MySQL database of their own,
@@ -1616,16 +1681,17 @@ environment beats `.env` and the `<env>` entries of `phpunit.xml`), runs `php ar
 `php artisan migrate --force`, then the tests, and drops the database on exit. `hooks/laravel-db-drop.sh` in
 `before_remove` drops a leftover of a killed check. The MySQL server of the compose profile `ci` serves this.
 With `SYMPHONY_CI_PARALLEL=<n>` the tests run in `n` processes (`php artisan test --parallel --processes=<n>
---drop-databases`; with MySQL each process gets `<database>_test_<n>`, which the script drops on exit as well, since
+--drop-databases`, or the same arguments to a composer `test` script, see below; with MySQL each process gets `<database>_test_<n>`, which the script drops on exit as well, since
 `--drop-databases` keeps them when tests fail). That needs
 `brianium/paratest`: a project that requires it, in a workspace whose `vendor/` predates it, gets it through
 `composer update brianium/paratest` first, but only when `composer.lock` is not tracked (the tree must stay clean).
 Without paratest the tests run in one process, with a note.
 
 **Timings and host load.** Once the environment checks passed, the script prints `host load at start (1/5/15 min): …,
-<n> CPUs` (from `/proc/loadavg` and `nproc`; `unknown` where they are missing) and, before the tests, `tests: <n>
-process(es), database sqlite|mysql`. The last lines of the output are `host load at end …` and a `steps:` block with
-one line per step (`php -l`, style, static analysis, `php artisan config:clear`/`migrate`, tests) in the form
+<n> CPUs` (from `/proc/loadavg` and `nproc`; `unknown` where they are missing) and, before the tests, the test selection
+or, with `--full`, `tests: <n> process(es), database sqlite|mysql` (with a composer `test` script that does not get the
+number from the check: `tests: composer script test, database …`). The last lines of the output are `host load at end …` and a `steps:` block with
+one line per step (`php -l`, style, static analysis, `test selection`, `php artisan config:clear`/`migrate`, tests) in the form
 `  <name>  <duration>  <ok|failed>`. They come last on every exit after the steps began, also after a failing step, so
 they survive when the guard shortens the output from the front. On a timeout the guard terminates the script
 (SIGTERM): it prints the same lines with the running step as `timed out (aborted)`, drops its MySQL databases and exits
@@ -1639,14 +1705,28 @@ checks*. The `checks_finished` line of the [repository log](#repository-logs) ca
 step durations can be compared across issues. The agent's answer to a passed check stays the short note without output.
 A cached result keeps the output of the original run.
 
-The fast gate (without `--full`) tests in parallel with `SYMPHONY_TEST_PARALLEL=<n>` in Symphony's environment
-(`php artisan test --parallel --processes=<n>`, on SQLite, so without `--drop-databases`), when `vendor/bin/paratest`
-exists. It never installs anything: without paratest the tests run in one process, with a note. An invalid value (not a
-positive integer) is an environment problem (exit 2). A `test` script in `composer.json` takes precedence over both
-variables; `--full` reads only `SYMPHONY_CI_PARALLEL`.
+`SYMPHONY_TEST_PARALLEL=<n>` in Symphony's environment is a process count for a `quick.sh` that wants to use one, e.g.
+`php artisan test --parallel --processes="${SYMPHONY_TEST_PARALLEL:-1}"` with `brianium/paratest`. The script itself does
+not read it: single test files run in one process. `--full` reads only `SYMPHONY_CI_PARALLEL`.
+
+**With a composer `test` script** `SYMPHONY_CI_PARALLEL` applies (only with `--full`; the fast gate does not use the script) when the script ends in `@php artisan test` (options such as
+`--testsuite Unit` are kept; `Composer\Config::disableProcessTimeout` does not count as a step). Composer appends
+arguments to *every* step not marked `@no_additional_args`, so:
+
+| The steps before `@php artisan test` | What runs |
+|---|---|
+| none, or all marked `@no_additional_args` | `composer run-script test -- --parallel --processes=<n> --drop-databases` |
+| only `@php artisan config:clear …` (Laravel's default) | each step directly with `php`, the arguments only on `artisan test`; the first failing step stops the check |
+
+Every other script runs unchanged, and the output says why (`SYMPHONY_CI_PARALLEL is ignored: the composer script
+test …`, no process count): it sets `--parallel`, `-p` or `--processes` itself; it does not end in `@php artisan test`
+(Pest or PHPUnit called directly get no arguments: PHPUnit has no `--parallel`, and `pest --parallel` does not set up
+Laravel's test database per process); it runs other commands before it (also `@script` references and `@putenv`); it uses
+shell syntax, quotes, variables or `--`; its last step is marked `@no_additional_args`; or `jq` cannot read it.
+Without the variable the script runs as `composer run-script test`.
 
 Composer scripts are detected with `composer run-script --list`, which lists exactly the scripts defined in
-`composer.json` (without Composer, none are used). A `test` script can run the suite in parallel, e.g.
+`composer.json` (without Composer, none are used). A `test` script can also run the suite in parallel itself, e.g.
 `@php artisan test --parallel` with `brianium/paratest`; start it with `Composer\Config::disableProcessTimeout`, or
 Composer stops it after 300 s. The script never modifies tracked files, and prints only the tail (about 4000
 characters) of a failing step, since the guard forwards at most 6000 characters. For failing tests it adds a list of
@@ -1693,7 +1773,7 @@ workflow directory, else `$XDG_STATE_HOME/symphony` or `~/.local/state/symphony`
 | `missing_result` | `repo`, `issue`, `title`, `role`, `from` (column), `to` (column the issue was moved to because the role ended without a result, `on_missing_result`). Read by the [duration forecast](usage.md#duration-forecast-dauer-prognose) as a wait for a human |
 | `auto_merge` | `repo`, `issue`, `title`, `merged` (`true`/`false`), `status` (column after the merge attempt), `reason`. Written when entering a column ran `auto_merge` without waiting for checks (a wait for checks ends with `merge_retried`); the duration forecast takes a merge into a non-active column as the handoff |
 | `session_limit_wait` | `repo`, `issue`, `title`, `state`, `window`, `resets_at`, `retry_at` (reset + 60 s), `hits`, `max_retries`, `source` (`event` or `message`); written when the session-limit retries are used up and the worker waits for the reset |
-| `issue_paused` | `repo`, `issue`, `title`, `state`, `source` (`continuations` with `continuations` and `max_continuations`, `operator` with `previous`, or `budget` with `cost_usd` and `max_issue_cost_usd`) |
+| `issue_paused` | `repo`, `issue`, `title`, `state`, `source` (`continuations` with `continuations` and `max_continuations`, `operator` with `previous`, `budget` with `cost_usd` and `max_issue_cost_usd`, or `check_timeout` with `timeouts`, `target` (column) and `check` (its name, `null` for a plain script)) |
 | `issue_resumed` | `repo`, `issue`, `title`, `source` (the source of the lifted pause); written when an operator resumes a paused issue (`POST /api/v1/<identifier>/resume`) |
 | `model_hold`, `model_hold_ended` | `model`, `since`, `until`; a limit hold also `issue`, `title`, `extended`, `text`; an operator hold (dashboard **Pause** on a model) `source=operator` with `stopped` or `requeued`, written to every repository with a claimed issue |
 | `worker_restarted` | `repo`, `issue`, `title`, `previous` (`retrying` or `paused`); written when an operator restarts a waiting or paused worker through the dashboard or `POST /api/v1/<identifier>/retry` |

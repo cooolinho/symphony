@@ -47,6 +47,11 @@ export interface ChecksConfig {
    * (`checks.integrate_base`); a conflict fails the entry check. Absent or empty = never.
    */
   integrateBase?: ReadonlySet<string>;
+  /**
+   * Whom Symphony mentions when it pauses an issue after two entry-check timeouts in a row: a GitHub login or
+   * `org/team` without `@` (`checks.timeout_mention`). Absent = the owner of the board.
+   */
+  timeoutMention?: string;
 }
 
 /** One entry check: a bash script; a named one (`ci`, `prod-smoke`) is reported as `symphony/<name>`. */
@@ -91,7 +96,8 @@ export interface AgentConfig {
   maxConcurrentAgentsByState: ReadonlyMap<string, number>;
   /**
    * Slots kept free for a role (`roles` names) while it runs fewer sessions than reserved; only positive counts of
-   * configured roles. Ignored while their sum exceeds `maxConcurrentAgents` (see `activeReservations`).
+   * configured roles. They hold at most `maxConcurrentAgents − 1` slots (see `heldForOtherRoles`), and are ignored while
+   * their sum exceeds `maxConcurrentAgents` (see `reservationProblem`).
    */
   reservedSlotsByRole: ReadonlyMap<string, number>;
   /** Liquid template for continuation turns; null uses the built-in text. */
@@ -989,6 +995,23 @@ export function maxColumnCheckMs(checks: Pick<ChecksConfig, 'onEnter'>): number 
   return Math.max(0, ...[...checks.onEnter.values()].map(columnCheckMs));
 }
 
+/** Kept free of `claude.turn_timeout_ms`, and added to a tool call that runs checks, for the work around them. */
+export const CHECK_WAIT_MARGIN_MS = 60_000;
+
+/**
+ * How long the checks of one column may wait for locks together: what `claude.turn_timeout_ms` leaves beside their
+ * time limits, so waiting and running stay below it.
+ */
+export function columnWaitBudgetMs(checks: readonly EntryCheck[], turnTimeoutMs: number): number {
+  return Math.max(0, turnTimeoutMs - columnCheckMs(checks) - CHECK_WAIT_MARGIN_MS);
+}
+
+/** The time limit of a tool call that runs entry checks: the longest column, with its waiting time. */
+export function checkToolTimeoutMs(checks: Pick<ChecksConfig, 'timeoutMs' | 'onEnter'>, turnTimeoutMs: number): number {
+  const columns = [...checks.onEnter.values()].map((column) => columnCheckMs(column) + columnWaitBudgetMs(column, turnTimeoutMs));
+  return Math.max(checks.timeoutMs, ...columns) + CHECK_WAIT_MARGIN_MS;
+}
+
 /**
  * One `checks.on_enter` value: a script (string), one named check (`{name, command, timeout_ms}`) or a list of
  * either. `checks.on_enter` is shell code and keeps its `$VAR`s, so `name` and `timeout_ms` are resolved here.
@@ -1162,6 +1185,9 @@ export function resolveConfig(front: Record<string, unknown>, options: ResolveOp
   for (const column of checks.integrateBase ?? []) {
     if (!onEnter.has(column)) reader.errors.push(`checks.integrate_base: "${column}" has no checks in checks.on_enter, so nothing would run after the merge`);
   }
+  const timeoutMention = reader.string(checksRaw, 'timeout_mention', 'checks.timeout_mention')?.trim().replace(/^@/, '') ?? '';
+  if (/^[a-z\d-]+(?:\/[a-z\d-]+)?$/i.test(timeoutMention)) checks.timeoutMention = timeoutMention;
+  else if (timeoutMention !== '') reader.errors.push('checks.timeout_mention must be a GitHub login or org/team');
   if (checks.retries > 3) reader.errors.push(`checks.retries must be between 0 and 3 (got ${checks.retries})`);
 
   // agent

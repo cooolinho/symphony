@@ -37,7 +37,7 @@ import { profileFor } from '../workflow/profile.ts';
 import { roleName, sessionAgents, sessionBrainMode, type RoleConfig } from '../workflow/roles.ts';
 import type { EffectiveWorkflow } from '../workflow/store.ts';
 import { internalResult, renderResultComment, type ResultMeta } from '../workflow/results.ts';
-import { maxColumnCheckMs, normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
+import { checkToolTimeoutMs, normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
 import { EMPTY_RESULTS, issueTemplateValue, renderPrompt } from '../workflow/template.ts';
 import { writeAttachments, type AttachmentFile } from '../workspace/attachments.ts';
 import { changedFiles, commitStats, type CommitStat } from '../workspace/changes.ts';
@@ -46,6 +46,7 @@ import { integrateBase } from './integrate-base.ts';
 import { createGuard, guardTools, toolsForRole, type CheckCache, type CheckRecord, type GateRun, type GuardParams } from './guard.ts';
 import { createResultTool, resultReminder, type LessonFacts, type PathRule, type ResultToolAdapter, type ResultToolParams } from './result-tool.ts';
 import { reviewedFiles, securityBaseRef } from './security.ts';
+import type { CheckTimeoutHooks } from './check-timeouts.ts';
 import { interruptedTransition } from './recovery.ts';
 import { analysisFlagsSecurity, analysisNeedsDocs, docsBaseHead, buildStageHistory, humanFeedback, implementationHead, issueCriteria, resultRows, resultsTemplateValue, type HumanFeedbackComment, type PersistedResult, type ResultsTemplateValue, type StageHistory } from './stage-history.ts';
 import { effectivePaths } from '../workflow/path-globs.ts';
@@ -89,9 +90,6 @@ export interface GitHead {
   headSha: string;
   branch: string;
 }
-
-/** Added to checks.timeout_ms for the tool-call timeout of Symphony's MCP server. */
-export const TOOL_TIMEOUT_MARGIN_MS = 60_000;
 
 /** Upper bound for reading the final commit and branch; the two git calls run in parallel. */
 const GIT_HEAD_TIMEOUT_MS = 5000;
@@ -211,6 +209,8 @@ export interface WorkerParams {
   signal: AbortSignal;
   /** Passing entry-check results of the claim, shared by its sessions. */
   checkCache: CheckCache;
+  /** The issue's count of entry-check timeouts in a row on the same commit; absent = no limit. */
+  checkTimeouts?: CheckTimeoutHooks;
   /** Directory for per-session JSONL transcripts, or null to disable them. */
   transcriptDir: string | null;
   /** Access log and clash list of the brain, shared by all sessions. */
@@ -657,6 +657,7 @@ export async function runAgentAttempt(params: WorkerParams): Promise<WorkerOutco
       manager: params.workspaces,
       signal,
       cache: params.checkCache,
+      ...(params.checkTimeouts !== undefined ? { timeouts: params.checkTimeouts } : {}),
       headSha: async () => (await readGitHead(activeWorkspace.path))?.headSha ?? null,
       whileChecking: async (run) => {
         const previous = phase;
@@ -836,8 +837,8 @@ export async function runAgentAttempt(params: WorkerParams): Promise<WorkerOutco
       // The bare name too: a repository's own .claude/agents may load the same agent without the plugin prefix.
       deniedAgents: agents.denied.flatMap((agent) => [agent.qualified, agent.name]),
       subagentContext: { role: name, acceptanceCriteria: criteria.map((criterion) => criterion.text) },
-      // Entry checks run inside the status tool call; leave a minute for the tracker call around them.
-      toolTimeoutMs: Math.max(params.workflow.config.checks.timeoutMs, maxColumnCheckMs(params.workflow.config.checks)) + TOOL_TIMEOUT_MARGIN_MS,
+      // Entry checks run inside the status tool call, with their waits for a lock.
+      toolTimeoutMs: checkToolTimeoutMs(params.workflow.config.checks, params.workflow.config.claude.turnTimeoutMs),
       tools: guardTools(observeMerges(toolsForRole(params.adapter.agentToolSpecs(), role, issue, support?.tool ?? null), callbacks.merged), guard),
       ...(brainTools.length > 0 ? { brainTools } : {}),
       toolContext: () => ({
@@ -903,6 +904,11 @@ export async function runAgentAttempt(params: WorkerParams): Promise<WorkerOutco
       if (support !== null && resultRecorded) {
         const reason = resultMoved ? `result recorded; "${issue.state}" starts in a new session` : `result recorded, but the issue is still in "${issue.state}"`;
         return await finish({ kind: 'normal', turns: turn, reason });
+      }
+      // The check timed out twice in a row on the same commit: no further turn, whatever the role; the orchestrator
+      // pauses the issue.
+      if (params.checkTimeouts?.reached() === true) {
+        return await finish({ kind: 'normal', turns: turn, reason: 'the entry check timed out twice on the same commit', checkTimedOut: true });
       }
       // A hand-off whose entry check timed out is a runtime limit, not a missing result: no reminder, no
       // on_missing_result; the stage runs again in a later session.

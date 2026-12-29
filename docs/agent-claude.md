@@ -302,7 +302,7 @@ Not checked: delegation when the task does not name the subagent (the test task 
 The SDK's built-in agents (`claude`, `Explore`, `general-purpose`, `Plan`, `statusline-setup`) are **off**: every session starts with `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`, so `init.agents` lists none of them. `general-purpose` would give a read-only role an agent with every tool, and Explore and Plan run on the parent model, skip CLAUDE.md and compete with `symphony:explorer` for routing. An Agent call therefore needs a `subagent_type` (the SDK fails it with "subagent_type is required"); the role prompts always name the type. Plugin agents that a role denies still appear in `init.agents`. `claude.env` can set the variable to `0` to bring the built-ins back. History parsing is unchanged: an Agent call or old log line without a type still counts as `general-purpose`.
 
 Bash calls get a longer timeout: every session starts with `BASH_DEFAULT_TIMEOUT_MS=600000` (10 min) and `BASH_MAX_TIMEOUT_MS=1200000` (20 min)
-instead of Claude Code's 2 minutes, because a full test run (`php artisan test`, `composer analyse`, `npm test`) takes longer and agents
+instead of Claude Code's 2 minutes, because a long test or analysis run (`php artisan test`, `composer analyse`, `npm test`) takes longer and agents
 then test only parts (error signature `7a3d71bf`). The limit stays finite, so a hanging command still ends. Stall detection
 counts agent events and a running Bash call emits none: keep the Bash timeouts below `claude.stall_timeout_ms`. The shipped `WORKFLOW.md` sets `stall_timeout_ms: 600000`, so a Bash call that runs longer than 10 minutes can be stalled and retried until `stall_timeout_ms` is raised. `claude.env` overrides both values.
 
@@ -540,14 +540,43 @@ the `MCP_TOOL_TIMEOUT` environment variable, else 100 000 000 ms (about 28 hours
 idle timeout. Sources: the `timeout` docs of `createSdkMcpServer` and `McpSdkServerConfig` in the SDK's `sdk.d.ts`
 ("Overrides the MCP_TOOL_TIMEOUT environment variable for this server"), `sdk.mjs` forwarding it to the CLI as
 `{type: "sdk", name, timeout}`, and the CLI's resolver (`timeout ?? MCP_TOOL_TIMEOUT ?? 1e8`, clamped to
-1000 ms–2³¹−1). Symphony therefore sets `timeout` on its `tracker` server to `checks.timeout_ms + 60000`, unless
+1000 ms–2³¹−1). Symphony therefore sets `timeout` on its `tracker` server to 60000 ms more than the longest column of
+entry checks may take, its [wait for locks](configuration.md#repository-checks-checksreposh) included (at least
+`checks.timeout_ms`), unless
 `claude.env` sets `MCP_TOOL_TIMEOUT`; then that value applies. `claude.turn_timeout_ms` must stay above
 `checks.timeout_ms` (validated when `checks.timeout_ms` is set), because the turn timer does not re-arm while a tool
 call is pending.
 
-Stopping a session closes its input, waits up to 10 seconds, then closes it forcibly and kills the **whole process
-group**, so commands the agent started (test runners, dev servers) end with it. On orchestrator exit, remaining
-groups are killed too.
+Stopping a session closes its input, waits up to 10 seconds, then closes it forcibly and ends **everything the session
+started** ([leftover processes](#leftover-processes)).
+
+### Leftover processes
+
+The CLI leads its own process group, but every Bash call of the agent runs in a process session of its own, and a
+background command (a dev server, say) whose shell has exited hangs on PID 1. Neither a group kill nor the parent chain
+reaches it. Symphony therefore puts `SYMPHONY_SESSION_ID=<thread id>` into the environment of every session, which
+all its descendants inherit; neither `claude.env` nor extensions can override it.
+
+Every stop of a session (normal end, cancellation, turn timeout, failed start, also when the CLI is already gone) kills
+the CLI's process group and then, with `SIGKILL`, every process whose `/proc/<pid>/environ` carries exactly this
+value. It scans again after each kill, at most 10 rounds, until nothing new shows up. The exit paths of the orchestrator
+and the watchdog (second signal, uncaught exception, unhandled rejection, process exit) do the same for all sessions
+still open. They do not go through the session logger: they write one line to stderr,
+`symphony: killed N leftover process(es) of agent sessions: <pid>: <command> | …`, which lists every process they
+killed. Processes of other sessions, the orchestrator, hooks and entry checks do not carry the value and are left alone.
+
+A stop logs the processes killed outside the CLI's group as one warning, `killed leftover processes of the agent
+session`, with their number and at most 10 command lines of 200 characters each (never the environment); without
+leftovers nothing is logged.
+
+Limits:
+
+- A process that clears or replaces its environment (`env -i`, some daemons), or whose environment Symphony's user may
+  not read (another user, setuid programs), is not found.
+- Without a readable `/proc` (not Linux) only the CLI's process group is killed.
+- Command lines are logged as they are. A secret passed as a command-line argument appears in the log.
+- The watchdog's `--once` mode installs no signal handler: a signal ends that run without this cleanup.
+- Processes that survive a hard kill of the orchestrator itself stay until the container is recreated.
 
 ## Events and accounting
 

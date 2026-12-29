@@ -255,6 +255,7 @@ export const TASKS_JS = `
     }
     if (col === 'paused') {
       const p = row.paused || {};
+      if (p.source === 'check_timeout') return 'Eingangsprüfung ' + ((p.check_timeout && p.check_timeout.count) || 2) + '× in der Zeitgrenze · Betreiber benachrichtigt';
       if ((row.labels || []).some((l) => String(l).toLowerCase() === 'needs-human')) return 'needs-human nach ' + (row.review_rounds || 0) + ' Review-Runden';
       if (p.source === 'budget') return 'Kostenbudget erreicht · ' + fmtUsd(p.cost_usd) + ' von ' + fmtUsd(p.max_issue_cost_usd);
       if (p.source === 'continuations') return 'Nach ' + (p.continuations || 0) + ' Fortsetzungen pausiert';
@@ -457,13 +458,6 @@ export const TASKS_JS = `
         reset.classList.add('task-slot-reset');
         if (taskSlotBusy) reset.disabled = true;
         nodes.push(reset);
-      }
-      const reservedRoles = Object.entries(limits.reserved_slots_by_role || {});
-      let reservedSum = 0;
-      for (const [, r] of reservedRoles) reservedSum += r.effective;
-      const unreserved = reservedRoles.filter(([, r]) => r.effective === 0).map(([role]) => role);
-      if (!limits.reservation_problem && reservedSum > 0 && reservedSum >= total.effective && total.effective > 0 && unreserved.length > 0) {
-        notes.push(el('span', 'Alle Slots reserviert: ' + unreserved.join(', ') + ' starten nur mit mehr Slots', 'task-slot-note'));
       }
       if (total.effective === 0) {
         notes.push(el('span', 'Limit 0: neue Starts pausiert' + (running > 0 ? ', ' + running + ' laufen weiter' : ''), 'task-slot-note'));

@@ -1201,7 +1201,7 @@ describe('github_project agent tools', () => {
     const [issue] = await tracker.fetchIssuesByIds(['A']);
     const guard = createGuard({
       role: null,
-      config: { tracker: { terminalStates: ['Done'] } as ServiceConfig['tracker'], roles: null, checks: { timeoutMs: 1_000, retries: 0, onEnter: new Map(), reportStatus: false } },
+      config: { tracker: { terminalStates: ['Done'] } as ServiceConfig['tracker'], roles: null, checks: { timeoutMs: 1_000, retries: 0, onEnter: new Map(), reportStatus: false }, claude: { turnTimeoutMs: 3_600_000 } as ServiceConfig['claude'] },
       workspace: { path: '/nonexistent', key: 'A', createdNow: false },
       issue: () => ({ id: 'A', identifier: 'acme/app#1' }),
       manager: { runScript: () => Promise.reject(new Error('no check expected')) },
@@ -2638,5 +2638,11 @@ describe('github_project Labels: line sync (#684)', () => {
     await tracker.fetchIssuesByStates(['Backlog']);
     await tracker.fetchIssuesByStates(['Backlog']);
     assert.equal(github.requests.filter((r) => r.op === 'SymphonyItemDetails').length, 2);
+  });
+});
+
+describe('boardOwner (#706)', () => {
+  it('is the owner of the project board', () => {
+    assert.equal(adapter(new FakeGithub()).boardOwner?.(), 'acme');
   });
 });

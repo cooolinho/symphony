@@ -127,7 +127,7 @@ async function renderRole(role: string, labels: string[], attempt: number | null
   });
 }
 
-describe('role prompts tell agents to run the full suite in one Bash call (#564)', () => {
+describe('role prompts ask for targeted tests; the full suite runs in the ci check (#705)', () => {
   const TYPES: Array<[string, string[]]> = [
     ['bugfix', ['bug', 'complexity: s']],
     ['feature', ['feature', 'complexity: m']],
@@ -135,12 +135,11 @@ describe('role prompts tell agents to run the full suite in one Bash call (#564)
   ];
   for (const role of ['developer', 'test-engineer']) {
     for (const [name, labels] of TYPES) {
-      it(`${role} prompt for a ${name} names one call, the timeout parameter and output filtering`, async () => {
+      it(`${role} prompt for a ${name} asks for targeted tests with filtered output, not for the suite in one long call`, async () => {
         const prompt = await renderRole(role, labels);
-        assert.match(prompt, /full (test )?suite/i);
-        assert.match(prompt, /one Bash call/i);
-        assert.match(prompt, /`timeout`/);
-        assert.match(prompt, /1200000/);
+        assert.doesNotMatch(prompt, /full (test )?suite|project's test suite/i);
+        assert.doesNotMatch(prompt, /1200000/);
+        assert.match(prompt, /targeted tests/);
         assert.match(prompt, /\| tail/);
       });
     }

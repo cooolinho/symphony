@@ -75,7 +75,7 @@ function baseEnv(): NodeJS.ProcessEnv {
     GIT_COMMITTER_NAME: 'Symphony Smoke',
     GIT_COMMITTER_EMAIL: 'smoke@symphony.invalid',
   };
-  for (const key of ['APP_ENV', 'APP_KEY', 'APP_DEBUG', 'DB_CONNECTION', 'DB_DATABASE']) delete env[key];
+  for (const key of ['APP_ENV', 'APP_KEY', 'APP_DEBUG', 'DB_CONNECTION', 'DB_DATABASE', 'SYMPHONY_BASE_BRANCH', 'SYMPHONY_LARAVEL_APP_PATH']) delete env[key];
   return env;
 }
 
@@ -287,6 +287,9 @@ async function checkScript(app: string): Promise<void> {
   const green = await run('bash', [script], app);
   assert(green.exitCode === 0, 'checks/laravel.sh exits 0 on the fresh app', green.output);
 
+  // The fast gate runs only the test files that differ from the base branch, so the failing one goes on a branch.
+  await must('git checkout', 'git', ['checkout', '-q', '-b', 'smoke-check'], app);
+  await must('git push the branch', 'git', ['push', '-q', '-u', 'origin', 'smoke-check'], app);
   await fs.writeFile(path.join(app, 'tests', 'Unit', 'SmokeFailingTest.php'), FAILING_TEST);
   await must('commit a failing Pest test', 'git', ['add', 'tests/Unit/SmokeFailingTest.php'], app);
   await must('git commit', 'git', ['commit', '-q', '-m', 'Add a failing test'], app);

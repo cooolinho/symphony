@@ -13,6 +13,7 @@ import {
   repositoryOverridesStored,
   type RepositoryOverrides,
 } from './repository-order.ts';
+import { checkTimeoutsJson, checkTimeoutsOf, type CheckTimeoutsJson, type CheckTimeoutState } from './check-timeouts.ts';
 import { limitOverrideJson, limitOverrideOf, NO_LIMIT_OVERRIDE, type AgentLimitOverride } from './limits.ts';
 
 /** No session of `model` starts until `until`: the model hit its own usage limit. */
@@ -37,19 +38,48 @@ export interface OperatorHold {
   since: Date;
 }
 
-/** An issue the operator paused: it does not start until Resume, a terminal state or leaving the board. */
-export interface OperatorPause {
+/** Why a stored issue is paused; a budget pause is not stored (it is found again from the usage). */
+export type PersistedPauseSource = 'operator' | 'continuations' | 'check_timeout';
+
+/**
+ * A paused issue. `operator`: it does not start until Resume, a terminal state or leaving the board. `continuations`
+ * and `check_timeout`: also a change on the board lifts the pause (#706).
+ */
+export interface PersistedPause {
   issueId: string;
   identifier: string;
   url: string | null;
   since: Date;
+  source: PersistedPauseSource;
+  title: string | null;
+  /** Column of the issue when it was paused; null when unknown. */
+  state: string | null;
+  /** `updated_at` the pause compares with; null while Symphony's own label and comment may still change it. */
+  updatedAtMs: number | null;
+  continuations: number;
+  attempt: number | null;
+  /** HEAD of the pull request at the pause; null when unknown. */
+  remoteHead: string | null;
+  /** The comment of a `check_timeout` pause was posted. */
+  notified: boolean;
+  /** When it was posted; null when it was not. */
+  notifiedAt: Date | null;
+}
+
+/** Counters of an issue that is not finished: they survive a restart so that the limits still hold (#706). */
+export interface IssueCounters {
+  issueId: string;
+  identifier: string;
+  continuations: number;
+  checkTimeouts: CheckTimeoutState | null;
 }
 
 /** Scheduling state that survives a restart. */
 export interface RuntimeState {
   modelHolds: ModelHold[];
   operatorHolds: OperatorHold[];
-  pausedIssues: OperatorPause[];
+  pausedIssues: PersistedPause[];
+  issueCounters: IssueCounters[];
   /** Agent slots set on the dashboard; they take precedence over `WORKFLOW.md`. */
   settings: AgentLimitOverride;
   /**
@@ -69,11 +99,38 @@ interface ModelHoldJson {
   repo: string;
 }
 
+/** Everything after `since` is optional: an older version writes operator pauses with the first four fields only. */
+interface PausedIssueJson {
+  issue_id: string;
+  issue_identifier: string;
+  issue_url: string | null;
+  since: string;
+  /** Missing = `operator`. */
+  source?: PersistedPauseSource;
+  title?: string | null;
+  state?: string | null;
+  updated_at?: string | null;
+  continuations?: number;
+  attempt?: number | null;
+  remote_head?: string | null;
+  notified?: boolean;
+  notified_at?: string | null;
+}
+
+interface IssueCountersJson {
+  issue_id: string;
+  issue_identifier: string;
+  continuations: number;
+  check_timeouts?: CheckTimeoutsJson;
+}
+
 interface RuntimeStateJson {
   version: 1;
   model_holds: ModelHoldJson[];
   operator_holds?: Array<{ model: string; since: string }>;
-  paused_issues?: Array<{ issue_id: string; issue_identifier: string; issue_url: string | null; since: string }>;
+  paused_issues?: PausedIssueJson[];
+  /** Written only when not empty. */
+  issue_counters?: IssueCountersJson[];
   settings?: {
     max_concurrent_agents: number | null;
     max_concurrent_agents_by_state: Record<string, number>;
@@ -129,7 +186,7 @@ export class RuntimeStateStore {
 
   /** The stored state; holds that ended before `now` are dropped. */
   load(now: Date): RuntimeState {
-    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], settings: NO_LIMIT_OVERRIDE, repositories: { ...NO_REPOSITORY_OVERRIDES } };
+    const empty: RuntimeState = { modelHolds: [], operatorHolds: [], pausedIssues: [], issueCounters: [], settings: NO_LIMIT_OVERRIDE, repositories: { ...NO_REPOSITORY_OVERRIDES } };
     if (this.file === null) return empty;
     let text: string;
     try {
@@ -153,11 +210,13 @@ export class RuntimeStateStore {
     }
     const holds = Array.isArray(parsed.model_holds) ? parsed.model_holds.map(holdOf) : [];
     const operatorHolds = Array.isArray(parsed.operator_holds) ? parsed.operator_holds.map(operatorHoldOf) : [];
-    const pausedIssues = Array.isArray(parsed.paused_issues) ? parsed.paused_issues.map(operatorPauseOf) : [];
+    const pausedIssues = Array.isArray(parsed.paused_issues) ? parsed.paused_issues.map(pauseOf) : [];
+    const issueCounters = Array.isArray(parsed.issue_counters) ? parsed.issue_counters.map(countersOf) : [];
     return {
       modelHolds: holds.filter((hold): hold is ModelHold => hold !== null && hold.until.getTime() > now.getTime()),
       operatorHolds: operatorHolds.filter((hold): hold is OperatorHold => hold !== null),
-      pausedIssues: pausedIssues.filter((pause): pause is OperatorPause => pause !== null),
+      pausedIssues: pausedIssues.filter((pause): pause is PersistedPause => pause !== null),
+      issueCounters: issueCounters.filter((counters): counters is IssueCounters => counters !== null),
       settings: limitOverrideOf(parsed.settings),
       repositories: repositoryOverridesOf(parsed),
     };
@@ -230,12 +289,8 @@ export class RuntimeStateStore {
         repo: hold.repo,
       })),
       operator_holds: state.operatorHolds.map((hold) => ({ model: hold.model, since: hold.since.toISOString() })),
-      paused_issues: state.pausedIssues.map((pause) => ({
-        issue_id: pause.issueId,
-        issue_identifier: pause.identifier,
-        issue_url: pause.url,
-        since: pause.since.toISOString(),
-      })),
+      paused_issues: state.pausedIssues.map(pauseJson),
+      ...(state.issueCounters.length === 0 ? {} : { issue_counters: state.issueCounters.map(countersJson) }),
       settings: limitOverrideJson(state.settings),
       ...repositoryFields(state.repositories, configured),
     };
@@ -297,10 +352,70 @@ function operatorHoldOf(value: unknown): OperatorHold | null {
   return { model: hold.model, since };
 }
 
-function operatorPauseOf(value: unknown): OperatorPause | null {
+function pauseJson(pause: PersistedPause): PausedIssueJson {
+  const base = { issue_id: pause.issueId, issue_identifier: pause.identifier, issue_url: pause.url, since: pause.since.toISOString() };
+  if (pause.source === 'operator') return pause.continuations > 0 ? { ...base, continuations: pause.continuations } : base;
+  return {
+    ...base,
+    source: pause.source,
+    title: pause.title,
+    state: pause.state,
+    updated_at: pause.updatedAtMs === null ? null : new Date(pause.updatedAtMs).toISOString(),
+    continuations: pause.continuations,
+    attempt: pause.attempt,
+    ...(pause.source === 'check_timeout' ? { remote_head: pause.remoteHead, notified: pause.notified, notified_at: pause.notifiedAt?.toISOString() ?? null } : {}),
+  };
+}
+
+function countersJson(counters: IssueCounters): IssueCountersJson {
+  return {
+    issue_id: counters.issueId,
+    issue_identifier: counters.identifier,
+    continuations: counters.continuations,
+    ...(counters.checkTimeouts === null ? {} : { check_timeouts: checkTimeoutsJson(counters.checkTimeouts) }),
+  };
+}
+
+function countOf(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+/** A pause; null for an unusable entry or a source a newer version wrote (the issue then simply runs again). */
+function pauseOf(value: unknown): PersistedPause | null {
   if (value === null || typeof value !== 'object') return null;
-  const pause = value as { issue_id?: unknown; issue_identifier?: unknown; issue_url?: unknown; since?: unknown };
+  const pause = value as { [K in keyof PausedIssueJson]?: unknown };
   const since = dateOf(pause.since);
   if (typeof pause.issue_id !== 'string' || pause.issue_id === '' || typeof pause.issue_identifier !== 'string' || since === null) return null;
-  return { issueId: pause.issue_id, identifier: pause.issue_identifier, url: typeof pause.issue_url === 'string' ? pause.issue_url : null, since };
+  const source = pause.source ?? 'operator';
+  if (source !== 'operator' && source !== 'continuations' && source !== 'check_timeout') return null;
+  return {
+    issueId: pause.issue_id,
+    identifier: pause.issue_identifier,
+    url: typeof pause.issue_url === 'string' ? pause.issue_url : null,
+    since,
+    source,
+    title: typeof pause.title === 'string' ? pause.title : null,
+    state: typeof pause.state === 'string' ? pause.state : null,
+    updatedAtMs: dateOf(pause.updated_at)?.getTime() ?? null,
+    continuations: countOf(pause.continuations),
+    attempt: countOf(pause.attempt) || null,
+    remoteHead: typeof pause.remote_head === 'string' ? pause.remote_head : null,
+    notified: pause.notified === true,
+    notifiedAt: dateOf(pause.notified_at),
+  };
+}
+
+function countersOf(value: unknown): IssueCounters | null {
+  if (value === null || typeof value !== 'object') return null;
+  const counters = value as { [K in keyof IssueCountersJson]?: unknown };
+  if (typeof counters.issue_id !== 'string' || counters.issue_id === '') return null;
+  const continuations = countOf(counters.continuations);
+  const checkTimeouts = checkTimeoutsOf(counters.check_timeouts);
+  if (continuations === 0 && checkTimeouts === null) return null;
+  return {
+    issueId: counters.issue_id,
+    identifier: typeof counters.issue_identifier === 'string' ? counters.issue_identifier : counters.issue_id,
+    continuations,
+    checkTimeouts,
+  };
 }

@@ -463,6 +463,11 @@ export class GithubProjectAdapter implements TrackerAdapter {
     return createGithubTools(this);
   }
 
+  /** The owner of the project (`tracker.owner`), mentioned when Symphony pauses an issue. */
+  boardOwner(): string | null {
+    return this.settings.owner;
+  }
+
   issueRepository(issue: Issue): string | null {
     const repository = issue.native_ref?.provider === KIND ? issue.native_ref.repository : null;
     return typeof repository === 'string' ? repository : null;

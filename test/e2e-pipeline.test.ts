@@ -20,7 +20,6 @@ import {
 import { MODEL } from '../scripts/e2e/scenario.ts';
 import { costByRole, pipelineRuns, verifyPipeline, type PipelineData, type PipelineResult } from '../scripts/e2e/verify-pipeline.ts';
 import { observedPath, type TimelineEntry } from '../scripts/e2e/verify-roles.ts';
-import { effectiveAgentLimits, NO_LIMIT_OVERRIDE, slotProblems } from '../src/orchestrator/limits.ts';
 import { trackerDefaults } from '../src/tracker/registry.ts';
 import { resolveConfig, type ServiceConfig } from '../src/workflow/config.ts';
 import { parseWorkflow } from '../src/workflow/loader.ts';
@@ -571,7 +570,6 @@ describe('e2e pipeline scenario', () => {
     const { config } = resolve();
     assert.deepEqual(unknownBoardColumns(config, BOARD), []);
     assert.deepEqual(nextStageProblems(config, BOARD), []);
-    assert.deepEqual(slotProblems(config, effectiveAgentLimits(config, NO_LIMIT_OVERRIDE)), []);
     assert.deepEqual(pipelineConfigProblems(config, BOARD), []);
     assert.deepEqual(pipelineConfigProblems(config, BOARD.map((column) => column.toLowerCase())), []);
   });
@@ -581,9 +579,7 @@ describe('e2e pipeline scenario', () => {
     assert.deepEqual(pipelineConfigProblems(config, BOARD.filter((column) => column !== 'Testing')), [
       `unknown board column "Testing" (valid: ${BOARD.filter((column) => column !== 'Testing').join(', ')})`,
     ]);
-    const starved = pipelineConfigProblems(resolve({ SYMPHONY_MAX_CONCURRENT_AGENTS: '2' }).config, BOARD);
-    assert.equal(starved.length, 1);
-    assert.match(starved[0] ?? '', /role test-engineer never starts in Testing/);
+    assert.deepEqual(pipelineConfigProblems(resolve({ SYMPHONY_MAX_CONCURRENT_AGENTS: '2' }).config, BOARD), []);
   });
 
   it('passes the dispatch preflight of Symphony', () => {

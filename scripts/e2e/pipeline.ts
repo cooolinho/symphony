@@ -2,7 +2,6 @@
 // that change no code (a test loop, a review loop and a blocked analysis), with a workflow generated from WORKFLOW.md.
 import fs from 'node:fs';
 import path from 'node:path';
-import { effectiveAgentLimits, NO_LIMIT_OVERRIDE, slotProblems } from '../../src/orchestrator/limits.ts';
 import type { ServiceConfig } from '../../src/workflow/config.ts';
 import { isPlainObject, parseWorkflow } from '../../src/workflow/loader.ts';
 import { nextStageProblems, unknownBoardColumns } from '../../src/workflow/validate.ts';
@@ -276,7 +275,7 @@ export function writePipelineWorkflow(root: string, runDir: string): string {
 
 /**
  * What Symphony would complain about in the generated workflow against the board's columns (`columns`, in board order):
- * warnings of the config, columns the board lacks, `next` targets without a stage and roles that never get a slot.
+ * warnings of the config, columns the board lacks and `next` targets without a stage.
  * Without them the run would stall instead of failing.
  */
 export function pipelineConfigProblems(config: ServiceConfig, columns: readonly string[]): string[] {
@@ -284,6 +283,5 @@ export function pipelineConfigProblems(config: ServiceConfig, columns: readonly 
     ...config.warnings.map((warning) => `warning: ${warning}`),
     ...unknownBoardColumns(config, columns),
     ...nextStageProblems(config, columns),
-    ...slotProblems(config, effectiveAgentLimits(config, NO_LIMIT_OVERRIDE)),
   ];
 }

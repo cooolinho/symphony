@@ -4,7 +4,7 @@ import type { Issue } from '../tracker/types.ts';
 import { normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
 import { roleFor, roleName } from '../workflow/roles.ts';
 import { hasRequiredFields, hasRequiredLabels, isActiveState, issueRepositoryKey, sortForDispatch } from './eligibility.ts';
-import { activeReservations, heldForOtherRoles } from './limits.ts';
+import { heldForOtherRoles } from './limits.ts';
 
 /**
  * Why an issue starts or waits. `ready` starts with the next pass; every other code is a wait.
@@ -54,8 +54,11 @@ export interface PlanRetry {
 
 export interface PlanPaused {
   issue: PlanIssue;
-  /** `operator`: paused from the dashboard; `continuations`: held back after agent.max_continuations; `budget`: cost cap reached. */
-  source: 'continuations' | 'operator' | 'budget';
+  /**
+   * `operator`: paused from the dashboard; `continuations`: held back after agent.max_continuations; `budget`: cost cap
+   * reached; `check_timeout`: the entry check timed out twice in a row on the same commit.
+   */
+  source: 'continuations' | 'operator' | 'budget' | 'check_timeout';
   continuations: number;
   /** Cost and cap in USD of a `budget` pause. */
   budget?: { costUsd: number; limitUsd: number };
@@ -167,7 +170,6 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     inState.set(key, (inState.get(key) ?? 0) + 1);
     if (entry.role !== undefined) byRole.set(entry.role, (byRole.get(entry.role) ?? 0) + 1);
   }
-  const reserved = activeReservations(config.agent);
   const order = { order: config.agent.dispatchOrder, activeStates: config.tracker.activeStates, repositoryOrder: input.repositoryOrder };
   const holdOf = (issue: PlanIssue): { model: string; until: Date | null } | null => {
     const family = modelFamilyOf(plannedModel(issue, config));
@@ -191,7 +193,7 @@ export function planDispatch(input: PlanInput): PlanItem[] {
     if (columnLimit !== undefined && used >= columnLimit) return { code: 'column_limit', text: `${state} limit ${used}/${columnLimit}` };
     if (busy >= max) return { code: 'no_free_slot', text: `waiting for a free slot (${Math.min(busy, max)}/${max} busy)` };
     const role = roleName(roleFor(issue, config.roles));
-    const held = heldForOtherRoles(role, reserved, byRole);
+    const held = heldForOtherRoles(role, config.agent, byRole);
     const free = max - busy;
     if (free <= held.slots) {
       const slots = free === 1 ? 'the free slot is' : `the ${free} free slots are`;
@@ -291,7 +293,9 @@ export function planDispatch(input: PlanInput): PlanItem[] {
         ? 'paused by operator; press Resume to continue'
         : paused.source === 'budget'
           ? `paused: cost budget used up ($${(paused.budget?.costUsd ?? 0).toFixed(2)} of $${(paused.budget?.limitUsd ?? 0).toFixed(2)}); raise agent.max_issue_cost_usd or press Resume`
-          : `paused after ${paused.continuations} continuation session${paused.continuations === 1 ? '' : 's'}; change the issue on the board to resume`;
+          : paused.source === 'check_timeout'
+            ? 'paused: the entry check timed out twice on the same commit; press Resume, change the issue on the board or push a new commit'
+            : `paused after ${paused.continuations} continuation session${paused.continuations === 1 ? '' : 's'}; change the issue on the board to resume`;
     items.push(item(paused.issue, 'paused', 'paused', { code: 'paused', text }, null));
   }
   return [...items, ...blocked];

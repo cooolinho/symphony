@@ -6,9 +6,10 @@ import { errorMessage } from '../util/errors.ts';
 import { tail } from '../util/text.ts';
 import type { HookResult } from '../workspace/hooks.ts';
 import { describeFailure, type HookIssue, type Workspace, type WorkspaceManager } from '../workspace/manager.ts';
-import { normalizeStateName, type EntryCheck, type ServiceConfig } from '../workflow/config.ts';
+import { columnWaitBudgetMs, normalizeStateName, type EntryCheck, type ServiceConfig } from '../workflow/config.ts';
 import { checkSummary } from '../workflow/results.ts';
 import { roleName, type RoleConfig } from '../workflow/roles.ts';
+import { formatSeconds, type CheckTimeoutHooks } from './check-timeouts.ts';
 import { isTerminalState } from './eligibility.ts';
 import { conflictOutput, type IntegrateResult } from './integrate-base.ts';
 import { subIssueLimit } from './work-packages.ts';
@@ -167,7 +168,7 @@ export interface CheckStatusReport {
 export interface GuardParams {
   /** The run's role; null = the implicit `default` role. */
   role: RoleConfig | null;
-  config: Pick<ServiceConfig, 'tracker' | 'roles' | 'checks'>;
+  config: Pick<ServiceConfig, 'tracker' | 'roles' | 'checks' | 'claude'>;
   /** Where entry checks run; null = none at hand, so a move that needs a check is a `check_error`. */
   workspace: Workspace | null;
   /** Current issue facts for the check environment. */
@@ -197,6 +198,8 @@ export interface GuardParams {
    * (see `integrate-base.ts`); omitted = never. A conflict denies the move as `check_failed` (`on_check_failed`).
    */
   integrateBase?: () => Promise<IntegrateResult>;
+  /** Counts timeouts in a row on the same commit and refuses a check that reached the limit; omitted = no limit. */
+  timeouts?: CheckTimeoutHooks;
 }
 
 /** Name of the synthetic check record of a base integration that conflicted. */
@@ -244,14 +247,9 @@ function checkLabel(target: string, check: Pick<EntryCheck, 'name'>): string {
   return check.name === null ? `"${target}"` : `"${check.name}" for "${target}"`;
 }
 
-function seconds(ms: number): string {
-  const total = Math.round(ms / 1000);
-  return total >= 60 ? `${Math.floor(total / 60)}m${String(total % 60).padStart(2, '0')}s` : `${total}s`;
-}
-
 /** The status a finished named check reports; null for a skipped one (no status at all). */
 function finalStatus(record: CheckRecord): Pick<CheckStatusReport, 'state' | 'description'> | null {
-  const took = seconds(record.durationMs);
+  const took = formatSeconds(record.durationMs);
   switch (record.result) {
     case 'passed':
       return { state: 'success', description: `passed in ${took}` };
@@ -287,8 +285,30 @@ function checkTimeout(label: string, durationMs: number, tool: string): GuardDec
     message:
       `The entry check for ${label} timed out after ${Math.round(durationMs / 1000)}s (checks.timeout_ms), so the issue ` +
       'was not moved. This is a runtime limit, not a problem with your change: do not change code and do not move the ' +
-      `issue to Blocked. Call ${tool} again once; if it times out again, post a short issue comment and end your turn ` +
-      'without changing the status. Symphony picks the issue up again later.',
+      `issue to Blocked. Call ${tool} again once; if it times out again, end your turn without a comment and without ` +
+      'changing the status: Symphony then pauses the issue and notifies the operator.',
+  };
+}
+
+const LIMIT_ENDING = (tool: string) =>
+  `This is a runtime limit, not a problem with your change: do not call ${tool} again, do not change code, do not move ` +
+  'the issue to Blocked, do not comment; end your turn now. Symphony pauses the issue and notifies the operator.';
+
+/** The timeout that reached the limit: another run on this commit would only time out again. */
+function checkTimedOutAgain(label: string, durationMs: number, tool: string): GuardDecision {
+  return {
+    allow: false,
+    category: 'check_timeout',
+    message: `The entry check for ${label} timed out again after ${Math.round(durationMs / 1000)}s (checks.timeout_ms), so the issue was not moved. ${LIMIT_ENDING(tool)}`,
+  };
+}
+
+/** A move refused without running the check: it already timed out twice on this commit. */
+function checkRefused(label: string, tool: string): GuardDecision {
+  return {
+    allow: false,
+    category: 'check_timeout',
+    message: `The entry check for ${label} already timed out twice on this commit, so it does not run again and the issue was not moved. ${LIMIT_ENDING(tool)}`,
   };
 }
 
@@ -404,6 +424,15 @@ export function createGuard(params: GuardParams): TransitionGuard {
     const workspace = params.workspace;
     if (workspace === null) return checkError(`"${target}"`, 'there is no workspace to run it in', tool);
 
+    if (params.timeouts !== undefined) {
+      const head = await params.timeouts.head();
+      if (params.timeouts.blocked(head)) {
+        emit('checks_refused', `entry check for ${target} not run: it already timed out twice on the same commit`, { target, role, sha: head });
+        return checkRefused(`"${target}"`, tool);
+      }
+      params.timeouts.started();
+    }
+
     if (params.integrateBase !== undefined && params.config.checks.integrateBase?.has(key) === true) {
       const denied = await integrate(target, params.integrateBase, tool);
       if (denied !== null) return denied;
@@ -430,6 +459,7 @@ export function createGuard(params: GuardParams): TransitionGuard {
           return { name: check.name, status: cached.result, startedAt: null, durationMs: cached.durationMs, timeoutMs: check.timeoutMs, cached: true, exitCode: cached.exitCode, output: cached.output ?? null };
         }),
       });
+      params.timeouts?.passed();
       return { allow: true, note: `cached result for ${clean}`, check: records.length === 1 ? (records[0] as CheckRecord) : summarize(target, records) };
     }
 
@@ -473,6 +503,7 @@ export function createGuard(params: GuardParams): TransitionGuard {
     if (result.kind === 'up_to_date') return null;
     if (result.kind === 'merged') {
       emit('base_integrated', `merged origin/${result.base} before the entry check for ${target} (${result.sha})`, { target, role, base: result.base, sha: result.sha, duration_ms: durationMs });
+      params.timeouts?.integrated(result.sha);
       return null;
     }
     if (result.kind === 'error') {
@@ -522,6 +553,8 @@ export function createGuard(params: GuardParams): TransitionGuard {
     {
       const records: CheckRecord[] = [];
       const failures: Array<{ index: number; check: EntryCheck; record: CheckRecord; result: HookResult }> = [];
+      // What the column may still spend waiting for locks, shared by its checks.
+      let waitBudgetMs = columnWaitBudgetMs(checks, params.config.claude.turnTimeoutMs);
       for (const [index, check] of checks.entries()) {
         const entry = gate.checks[index] as GateCheck;
         const label = checkLabel(target, check);
@@ -546,9 +579,11 @@ export function createGuard(params: GuardParams): TransitionGuard {
         const result = await params.manager.runScript(check.name === null ? `check:${target}` : `check:${target}:${check.name}`, check.command, workspace, params.issue(), {
           signal: params.signal,
           timeoutMs: check.timeoutMs,
-          env: { ...extra, SYMPHONY_ROLE: role, SYMPHONY_TARGET_STATE: target, SYMPHONY_CHECK_TIMEOUT_MS: String(check.timeoutMs), ...(check.name !== null ? { SYMPHONY_CHECK_NAME: check.name } : {}) },
+          lockExtensionMs: waitBudgetMs,
+          env: { ...extra, SYMPHONY_CHECK_WAIT_BUDGET_MS: String(waitBudgetMs), SYMPHONY_ROLE: role, SYMPHONY_TARGET_STATE: target, SYMPHONY_CHECK_TIMEOUT_MS: String(check.timeoutMs), ...(check.name !== null ? { SYMPHONY_CHECK_NAME: check.name } : {}) },
         });
         await pending.settle();
+        waitBudgetMs -= result.lockWaitMs ?? 0;
         const decision = decide(label, result, tool);
         const skipped = decision.allow && result.exitCode === CHECK_SKIPPED_EXIT;
         const record: CheckRecord = {
@@ -571,6 +606,8 @@ export function createGuard(params: GuardParams): TransitionGuard {
           }
         }
         Object.assign(record, parseCheckSteps(result.output));
+        // Only a real timeout counts: a busy check (exit 75) never ran.
+        const limitReached = record.timedOut && params.timeouts !== undefined && params.timeouts.timedOut(record, record.sha ?? (await params.timeouts.head()));
         entry.status = record.result;
         entry.durationMs = record.durationMs;
         entry.exitCode = record.exitCode;
@@ -599,6 +636,7 @@ export function createGuard(params: GuardParams): TransitionGuard {
           if (clean !== null) params.cache?.set(cacheKey(clean, check), record);
           continue;
         }
+        if (limitReached) return checkTimedOutAgain(label, record.durationMs, tool);
         if (decision.category !== 'check_failed') return decision;
         failures.push({ index, check, record, result });
       }
@@ -606,6 +644,7 @@ export function createGuard(params: GuardParams): TransitionGuard {
       gate.finishedAt = new Date();
       if (failures.length === 0) {
         publish(gate);
+        params.timeouts?.passed();
         return { allow: true, note: CHECK_PASSED_NOTE, check: summary };
       }
       // Every failure in one answer: a send-back round costs far more than running the remaining checks.
@@ -618,7 +657,7 @@ export function createGuard(params: GuardParams): TransitionGuard {
           : failures
               .map(({ check, record, result }) => {
                 const body = checkOutput(result, share);
-                return `== ${check.name ?? 'check'}: failed (exit ${record.exitCode}, ${seconds(record.durationMs)}) ==\n${body === '' ? '(no output)' : body}`;
+                return `== ${check.name ?? 'check'}: failed (exit ${record.exitCode}, ${formatSeconds(record.durationMs)}) ==\n${body === '' ? '(no output)' : body}`;
               })
               .join('\n\n');
       const label = failures.length === 1 ? checkLabel(target, (failures[0] as (typeof failures)[number]).check) : `"${target}" (${failures.map((f) => f.check.name ?? 'check').join(', ')})`;

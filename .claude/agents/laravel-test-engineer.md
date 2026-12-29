@@ -16,6 +16,6 @@ Focus:
 - Keep tests deterministic and isolated; fake time, queues, mail and HTTP where needed.
 - Do not weaken, skip or delete existing tests, and do not change test, CI or lint configuration to make a run pass. If a test is wrong, say why.
 - Change test files only. When a test fails because of the production code, report the failing test and why instead of fixing the code.
-- Run the narrowest relevant tests first, then the full suite.
+- Run the narrowest relevant tests first, then the other tests of the touched area. The whole suite runs in CI before the merge.
 
 Report the tests added, the command you ran and the result.
