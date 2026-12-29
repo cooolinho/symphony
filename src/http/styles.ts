@@ -163,6 +163,9 @@ export const BASE_JS = `
             .map(([id, x]) => ' · ' + integrationLabel(id) + (x.calls ? ' used ×' + x.calls : ' not used')).join('') +
           (entry.outcome === 'failed' || entry.outcome === 'stalled' ? ' · ' + entry.reason : '');
       case 'issue_paused':
+        if (entry.source === 'check_timeout') return 'Paused: the entry check' + (entry.target && entry.target !== 'null' ? ' for "' + entry.target + '"' : '') + ' timed out twice on the same commit';
+        if (entry.source === 'budget') return 'Paused: cost budget used up in "' + entry.state + '"';
+        if (entry.source === 'operator') return 'Paused by the operator';
         return 'Paused after ' + entry.continuations + ' continuation session(s) in "' + entry.state + '"';
       case 'session_limit_wait':
         return 'Waiting for the session limit to reset · retry at ' + fmtTime(entry.retry_at);

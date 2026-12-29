@@ -147,13 +147,16 @@ export const ALERTS_JS = `
     const seen = new Set();
     for (const row of [...(state.issues || []), ...(state.blocked || [])]) {
       const labels = (row.labels || []).map((l) => String(l).trim().toLowerCase());
-      if (!labels.includes('needs-human') || seen.has(row.issue_identifier)) continue;
+      const timeout = Boolean(row.paused && row.paused.source === 'check_timeout');
+      if ((!labels.includes('needs-human') && !timeout) || seen.has(row.issue_identifier)) continue;
       seen.add(row.issue_identifier);
       out.push({
         kind: 'needs_human',
         at: row.updated_at || state.board_fetched_at || null,
         title: row.issue_identifier + (row.title ? ' · ' + row.title : ''),
-        text: row.review_rounds > 0 ? 'Nach ' + row.review_rounds + (row.review_rounds === 1 ? ' Review-Runde' : ' Review-Runden') + ' an dich übergeben.' : 'An dich übergeben.',
+        text: timeout
+          ? 'Eingangsprüfung zweimal in Folge an der Zeitgrenze abgebrochen; pausiert, bis du sie fortsetzt.'
+          : row.review_rounds > 0 ? 'Nach ' + row.review_rounds + (row.review_rounds === 1 ? ' Review-Runde' : ' Review-Runden') + ' an dich übergeben.' : 'An dich übergeben.',
         href: '/issue?id=' + encodeURIComponent(row.issue_identifier),
       });
     }

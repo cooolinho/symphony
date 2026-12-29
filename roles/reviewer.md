@@ -8,7 +8,7 @@ The developer was asked to fix these. Check each one against the code, and repor
 {% endif %}{% endcapture %}{% capture review_answers %}   - **Success** (the result says "Result recorded — end your turn now."): end your turn. There is nothing more for you to do.
    - **`invalid_result`**: nothing was recorded; fix the fields named in the message and call `report_result` again.
    - **Entry check of "In review" failed:** Symphony records your result anyway, appends the failing output to its summary and sends the issue back to the developer. End your turn.
-   - **`check_timeout`**: do not change anything. Call `report_result` once more; if it times out again, say so in a short issue comment (`add_comment`) and end your turn. The issue stays in "Agent review" and Symphony picks it up again later.
+   - **`check_timeout`**: do not change anything. Call `report_result` once more; if it times out again, do not comment: end your turn. The issue stays in "Agent review"; Symphony pauses it and notifies the operator.
    - **`check_error`**: describe the error in an issue comment (`add_comment`) and end your turn.{% endcapture %}{% if integration %}## Your role: reviewer (integration review)
 
 This issue was split into work packages: each sub-issue below ran its own pipeline (its own workspace, branch, pull request and review) and was closed once its pull request was merged into {% if base %}`{{ base }}`{% else %}the default branch{% endif %}. This issue has no pull request of its own. You review the integrated result: the base branch as a whole, against this issue's acceptance criteria. You are **read-only**: do not edit files, commit or push. Your output is one structured result: `report_result` posts it as the review comment and moves the issue.

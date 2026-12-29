@@ -44,7 +44,7 @@ The current directory is a clone of the issue's repository. Work only inside it.
    - **Success** (the result says "Result recorded — end your turn now."): end your turn. There is nothing more for you to do.
    - **`invalid_result`**: nothing was recorded; fix the fields named in the message and call `report_result` again.
    - **Entry check of "In review" failed:** Symphony records your result anyway, appends the failing output to its summary and sends the issue back to the developer. End your turn.
-   - **`check_timeout`**: do not change anything. Call `report_result` once more; if it times out again, say so in a short issue comment (`add_comment`) and end your turn. The issue stays in "Security review" and Symphony picks it up again later.
+   - **`check_timeout`**: do not change anything. Call `report_result` once more; if it times out again, do not comment: end your turn. The issue stays in "Security review"; Symphony pauses it and notifies the operator.
    - **`check_error`**: describe the error in an issue comment (`add_comment`) and end your turn.
 
 Never move an issue to "Done": a human does that after review and merge.

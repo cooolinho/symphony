@@ -47,6 +47,11 @@ export interface ChecksConfig {
    * (`checks.integrate_base`); a conflict fails the entry check. Absent or empty = never.
    */
   integrateBase?: ReadonlySet<string>;
+  /**
+   * Whom Symphony mentions when it pauses an issue after two entry-check timeouts in a row: a GitHub login or
+   * `org/team` without `@` (`checks.timeout_mention`). Absent = the owner of the board.
+   */
+  timeoutMention?: string;
 }
 
 /** One entry check: a bash script; a named one (`ci`, `prod-smoke`) is reported as `symphony/<name>`. */
@@ -1162,6 +1167,9 @@ export function resolveConfig(front: Record<string, unknown>, options: ResolveOp
   for (const column of checks.integrateBase ?? []) {
     if (!onEnter.has(column)) reader.errors.push(`checks.integrate_base: "${column}" has no checks in checks.on_enter, so nothing would run after the merge`);
   }
+  const timeoutMention = reader.string(checksRaw, 'timeout_mention', 'checks.timeout_mention')?.trim().replace(/^@/, '') ?? '';
+  if (/^[a-z\d-]+(?:\/[a-z\d-]+)?$/i.test(timeoutMention)) checks.timeoutMention = timeoutMention;
+  else if (timeoutMention !== '') reader.errors.push('checks.timeout_mention must be a GitHub login or org/team');
   if (checks.retries > 3) reader.errors.push(`checks.retries must be between 0 and 3 (got ${checks.retries})`);
 
   // agent

@@ -36,7 +36,8 @@ may move to `Agent review` or `In review`. In repositories without a Laravel app
    `Agent review` (or `Testing`) and the developer session ends. If they fail (`check_failed`), the card stays and the agent gets
    the output, fixes the errors and tries again. If the checks run longer than `checks.timeout_ms`
    (`check_timeout`), the agent tries once more and otherwise ends its turn; the card keeps its column and never goes
-   to `Blocked` for a timeout. If the environment is broken (`check_error`, e.g. a missing `vendor/`), the agent
+   to `Blocked` for a timeout. The second timeout in a row on the same commit
+   [pauses the issue and notifies you](#repeated-entry-check-timeouts). If the environment is broken (`check_error`, e.g. a missing `vendor/`), the agent
    comments that and ends its turn.
 5. **Reviewer** (`Agent review`, at most one at a time, model `opus`, read-only, 6 turns): checks
    `git diff origin/<base>...HEAD`, the pull request and the comments against a checklist (correctness, tests,
@@ -284,7 +285,9 @@ The review, the test and the security stage can send an issue back to the develo
   operator's **Pause**/**Resume now** ([Intervening](#intervening-while-symphony-runs)), the continuation limit
   (`agent.max_continuations`, [Continuations and pausing](#continuations-and-pausing)) and the cost cap
   (`agent.max_issue_cost_usd`, [Cost budget per issue](#cost-budget-per-issue)) pause an issue without moving it,
-  never set `needs-human`, and **Resume now** does not reset the round counters.
+  never set `needs-human`, and **Resume now** does not reset the round counters. A pause after
+  [repeated entry-check timeouts](#repeated-entry-check-timeouts) does set `needs-human`, but it is no round limit
+  either: the issue keeps its column and its rounds.
 - **A move that did not happen.** If a result was recorded but the move to its column failed, the issue is still in
   the stage's column: that is not a manual resume, no `reset` is written and the next dispatch completes the move
   ([Interrupted transitions](results.md#interrupted-transitions)).
@@ -361,7 +364,7 @@ behaves like this:
 |---|---|
 | The result comment cannot be posted | `report_result` returns `comment_failed`: nothing is recorded and the issue stays. The agent calls it again; if it keeps failing, the stage ends [without a result](results.md#stages-without-a-result). |
 | The move fails after the result comment (`status_failed`), e.g. a GitHub error or a token that may comment but not edit the project, or Symphony crashes between the comment and the move | The result stands; the labels stay as they are. The agent is told to end its turn, and the run ends after that turn (no reminder, no `on_missing_result`). The next dispatch completes the [interrupted transition](results.md#interrupted-transitions) without a session: the guard and the target's entry check again, then the move and the labels. A move that keeps failing is retried with the failure backoff, never with a new session. Symphony does not retry the mutation within one attempt: GitHub mutations are never retried, because a request that timed out may have been applied. A human who moves the issue in the meantime takes over: the recovery never undoes a move. |
-| An entry check times out inside `report_result` (`check_timeout`) | Nothing is recorded and the issue stays. As the message says, the agent calls `report_result` once more; if that times out too, it comments and ends its turn. A timeout is a runtime limit, not a missing result: the run ends after that turn without a reminder and without `on_missing_result`, and a continuation session runs the stage again (it counts toward `agent.max_continuations`). |
+| An entry check times out inside `report_result` (`check_timeout`) | Nothing is recorded and the issue stays. As the message says, the agent calls `report_result` once more; if that times out too, it ends its turn. A timeout is a runtime limit, not a missing result: the run ends after that turn without a reminder and without `on_missing_result`, and a continuation session runs the stage again (it counts toward `agent.max_continuations`). The second timeout in a row on the same commit [pauses the issue](#repeated-entry-check-timeouts): no further session, no third check run. |
 | The test engineer's workspace differs from its start commit outside `pipeline.test_paths` | `report_result` returns `invalid_result` naming the files (the [path rule](results.md#path-rule-of-the-test-engineer)); nothing is recorded, no entry check runs and the issue stays. The engineer undoes the changes and reports again in the same session, or reports `blocked` for files it did not change (always accepted, the files are noted in the result). Only `passed` and `failed` are refused. If it never does, the stage ends [without a result](results.md#stages-without-a-result). If git cannot list the changes (or the workspace is no git checkout), the call fails with `tool_error` and nothing is recorded. |
 | A check inside `report_result` runs longer than `claude.stall_timeout_ms` | No stall: stall detection pauses while an entry check runs (phase `RunningChecks`) and starts fresh after it. The check is bounded by `checks.timeout_ms`, the tool call by `checks.timeout_ms` plus one minute. |
 | Reading the stage results at session start fails, e.g. `tracker_rate_limited` | The run fails with `results_read_error` before the agent starts (no agent cost) and is retried with the backoff above. No session runs without its history, so the round counters stay right. |
@@ -990,7 +993,48 @@ hours. A worker that waits because of a session limit is in the retry queue, not
 [Session limit](#session-limit). Pressing **Pause** on such an issue turns it into an operator pause, which board
 changes no longer lift (see [Intervening while Symphony runs](#intervening-while-symphony-runs)).
 
+The pause and the count of continuation sessions are kept in the runtime state file and survive a restart of Symphony.
+
 Failed runs do not count here. The retries with backoff described above apply to them.
+
+### Repeated entry-check timeouts
+
+A check that hits `checks.timeout_ms` twice on the same commit will most likely do so a third time. After the **second
+`check_timeout` in a row on the same commit** Symphony therefore stops: no third check run, no further session. The
+issue is **paused** in its column (`source=check_timeout`), gets the label `needs-human` (`pipeline.limit_label`) and
+exactly one comment. It mentions the operator (`checks.timeout_mention` / `SYMPHONY_CHECK_TIMEOUT_MENTION`, default: the
+owner of the board) and lists the column, the check, the commit and for both attempts the duration, the aborted step,
+the host load and how many entry checks this instance ran at the same time. Unknown values read `unknown`.
+
+**What counts:**
+
+- Each run that hit the time limit, in a session (roles with and without `result`) and while Symphony completes an
+  [interrupted transition](results.md#interrupted-transitions). With several named checks for a column, passing ones
+  before the timed-out one do not reset the count.
+- A new commit starts the count at 1 again, and so does another column. A gate that passes ends it. The merge commit of
+  `checks.integrate_base` is no new commit in this sense.
+- Exit 75 (the check never ran, its lock was busy) neither counts nor resets.
+
+**How it goes on:** first remove the cause (raise `checks.timeout_ms`, or wait until the host is quieter). Then press
+**Resume now**, **Retry now** or **Start now**, change the issue on the board (column, comment, label, edit), or push a new
+commit to its pull request. Each of them lifts the pause and starts the count at 1. Without one, the issue stays
+paused. If the label or the comment cannot be written, the pause stays and the log has a warning. A failed comment is
+written again after the next restart of Symphony (the label goes out again with it); a failed label is not retried.
+
+**Restart:** the pause and the count are kept in `<logDir>/state/<repositories>.json`. A restart neither lifts the pause
+nor writes a second comment, as long as the first one was written.
+
+**Limitations:**
+
+- Symphony's own label and comment also change the issue. For 30 seconds after them, other changes on the board except
+  a move to another column are not told apart from that and do not lift the pause.
+- Commits are looked up about once a minute, in the workspace and on the open pull request. A push to a branch without
+  an open pull request is not noticed: use **Resume**.
+- A commit pushed from elsewhere before the first of the two checks started is taken for the known one: use **Resume**.
+- `needs-human` stays on the issue after the pause until the next recorded result removes it.
+- GitHub sends no notification for a mention of an organization, nor to the account whose token writes the comment. Set
+  `SYMPHONY_CHECK_TIMEOUT_MENTION` to a person or team in these cases.
+- After a downgrade, an older version takes these stored pauses for operator pauses: resume them by hand.
 
 ### Cost budget per issue
 
@@ -1263,7 +1307,7 @@ Every issue in the plan carries a reason (`reason.code` and a text; times in the
 | `session_limit` | a session-limit retry, or new sessions held back by the dispatch gate | `session limit (five hour): retry after the reset at …`, `new sessions paused until …` |
 | `backoff` | a failure retry before its due time | `retry 2 after a failure at …` |
 | `inactive` | a claimed issue left the active columns; its claim is released at the next check | `left the active columns ("In review"); released at …` |
-| `paused` | paused after `agent.max_continuations`, or at `agent.max_issue_cost_usd` | `paused after 3 continuation sessions; change the issue on the board to resume`, `paused: cost budget used up ($5.00 of $4.00); raise agent.max_issue_cost_usd or press Resume` |
+| `paused` | paused after `agent.max_continuations`, after two [entry-check timeouts](#repeated-entry-check-timeouts), or at `agent.max_issue_cost_usd` | `paused after 3 continuation sessions; change the issue on the board to resume`, `paused: cost budget used up ($5.00 of $4.00); raise agent.max_issue_cost_usd or press Resume` |
 | `blocked` | not dispatchable (assignee, open *blocked by*) | the adapter's note, e.g. `blocked by owner/repo#9` |
 | `missing_label` | lacks a label of `tracker.required_labels` | `missing required label ai` |
 
@@ -1616,7 +1660,7 @@ ts=2026-10-04T09:17:00.000Z event=model_usage repo=owner/repository issue=owner/
 | `run_started` | An agent starts on an issue: time, issue, title, column, attempt, requested model (from the label `Model: …`, else `CLAUDE_MODEL`) and requested effort (from the label `Effort: …`, else `CLAUDE_EFFORT`). |
 | `run_finished` | A run ends. It records the result (`handed_off` = handed off, `continuing` = still active, `failed`, `session_limit`, `stopped`, `stalled`, `shutdown`) and the column afterwards. Plus turns, the most used model (`model`, as Claude Code reports it, e.g. `claude-fable-5-1`), the requested model and effort (`model_requested`, `effort`, like `run_started`), tokens (input, output, cache), estimated cost and agent time. The `repo_*` fields are the repository's running totals. |
 | `model_usage` | Tokens and cost of a run per model, with the run's `effort`. One line per model Claude Code reported for the session (a second model used internally gets a second line); a new model needs no change, it is logged under its own id. The tokens are counted from every model call as it happens, so a run that is stopped, stalls or hits a session limit before its turn ends still has its usage. |
-| `issue_paused` | An issue was paused: after its continuation sessions, by the operator, or because its [cost budget](#cost-budget-per-issue) is used up (`source=budget`, with `cost_usd` and `max_issue_cost_usd`). |
+| `issue_paused` | An issue was paused: after its continuation sessions, by the operator, or because its [cost budget](#cost-budget-per-issue) is used up (`source=budget`, with `cost_usd` and `max_issue_cost_usd`), or because its entry check [timed out twice](#repeated-entry-check-timeouts) (`source=check_timeout`, with `timeouts`, `target` and `check`). |
 | `session_limit_wait` | The session-limit retries are used up: the worker waits for the limit to reset (`retry_at` = reset + 1 minute) and then continues. Fields include `window`, `resets_at`, `retry_at`, `hits`, `max_retries`, `source`. |
 | `worker_restarted` | A waiting or paused worker was restarted via **Retry now** / **Resume now** or the API (`previous` = `retrying` or `paused`). |
 | `worker_forced` | An issue was started with **Start now** or `POST /api/v1/<identifier>/force` in an extra slot (`previous` = `queued`, `retrying` or `paused`; `running`, `forced`, `limit` = the slot counts after the start). |

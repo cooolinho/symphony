@@ -255,6 +255,7 @@ export const TASKS_JS = `
     }
     if (col === 'paused') {
       const p = row.paused || {};
+      if (p.source === 'check_timeout') return 'Eingangsprüfung ' + ((p.check_timeout && p.check_timeout.count) || 2) + '× in der Zeitgrenze · Betreiber benachrichtigt';
       if ((row.labels || []).some((l) => String(l).toLowerCase() === 'needs-human')) return 'needs-human nach ' + (row.review_rounds || 0) + ' Review-Runden';
       if (p.source === 'budget') return 'Kostenbudget erreicht · ' + fmtUsd(p.cost_usd) + ' von ' + fmtUsd(p.max_issue_cost_usd);
       if (p.source === 'continuations') return 'Nach ' + (p.continuations || 0) + ' Fortsetzungen pausiert';

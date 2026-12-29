@@ -771,7 +771,6 @@ describe('failure and retry paths of result-driven stages', () => {
           if (turn !== 1) return undefined;
           touch('slow-check')(params.cwd);
           await report(DONE);
-          await report(DONE);
           return undefined;
         },
         done(remove('slow-check')),
@@ -796,8 +795,8 @@ describe('failure and retry paths of result-driven stages', () => {
     await fireRetry(h, CHECK_TIMEOUT_BASE_DELAY_MS);
     await settle(h);
 
-    assert.deepEqual(h.reports.slice(0, 2).map((report) => denial(report)?.category), ['check_timeout', 'check_timeout']);
-    assert.match(denial(h.reports[0])?.message ?? '', /Call report_result again once[\s\S]*Symphony picks the issue up again later/);
+    assert.deepEqual(h.reports.slice(0, 1).map((report) => denial(report)?.category), ['check_timeout']);
+    assert.match(denial(h.reports[0])?.message ?? '', /Call report_result again once[\s\S]*end your turn without a comment[\s\S]*pauses the issue/);
     assert.equal(h.runner.sessions[0]?.turns.length, 1, 'no reminder turn after a timed-out check');
     assert.deepEqual(missingResultComments(h), []);
     assert.deepEqual(h.tracker.statusCalls, ['Agent review', 'In review']);
