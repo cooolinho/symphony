@@ -35,8 +35,8 @@ Symphony works with any repository, but it is tuned for Laravel applications:
   files never end up in the pull request.
 - **One environment per issue.** [`hooks/laravel-env.sh`](../hooks/laravel-env.sh) gives every workspace its own `.env`
   and SQLite database (MySQL optional); [`hooks/laravel-db-drop.sh`](../hooks/laravel-db-drop.sh) cleans up.
-- **Laravel checks.** [`checks/laravel.sh`](../checks/laravel.sh) runs Pint, static analysis and the tests before a
-  handoff; with `--full` it runs the whole suite in parallel as the CI gate before the merge.
+- **Laravel checks.** [`checks/laravel.sh`](../checks/laravel.sh) runs Pint, static analysis and the changed test
+  files before a handoff; with `--full` it runs the whole suite as the CI gate before the merge.
 - **Laravel-aware subagents.** The shared toolbox in [`.claude/`](../.claude/README.md) ships specialists such as
   `laravel-filament-developer`, `laravel-database-engineer`, `laravel-test-engineer` and `laravel-code-reviewer`
   ([how they relate to the roles](laravel-subagents.md)); repository conventions are in

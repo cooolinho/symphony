@@ -5,7 +5,8 @@
 The bundled `WORKFLOW.md` works with three **roles**: an *issue analyst* examines the issue before anything is built
 (requirements, risks, refined acceptance criteria, `Type:` and `Complexity:` labels), a *developer* implements it, a
 *reviewer* checks it without changing anything. The column decides which role runs. Between the roles there are **checks**
-(`checks/laravel.sh`: clean and pushed branch, lint, static analysis, tests) that Symphony runs itself before a card
+(`checks/laravel.sh`: clean and pushed branch, lint, static analysis, the changed tests; the full suite before
+`In review`) that Symphony runs itself before a card
 may move to `Agent review` or `In review`. In repositories without a Laravel app the checks pass right away
 (exit 0).
 
@@ -299,7 +300,7 @@ To switch to roles:
 2. **`WORKFLOW.md`:** take over the bundled file. If you have your own, add:
    - `tracker.active_states: [Ready, In progress, Agent review]`,
    - the `roles` section (`developer` for `Ready` and `In progress`, `reviewer` for `Agent review`),
-   - `checks.on_enter` for `Agent review` and `In review` with `checks/laravel.sh`,
+   - `checks.on_enter` for `Agent review` with `checks/laravel.sh` and for `In review` with `checks/laravel.sh --full`,
    - `agent.max_concurrent_agents_by_state: { "Agent review": 1 }` and a limit for `agent.max_continuations`
      (without a limit Symphony warns, because every role change counts as a continuation),
    - `bash "$SYMPHONY_WORKFLOW_DIR/hooks/laravel-env.sh"` in the `after_create` hook,

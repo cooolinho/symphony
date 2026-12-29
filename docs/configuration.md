@@ -207,7 +207,7 @@ checks:
   agent gets every failure in one answer, each under a header `== <name>: failed (exit 1, 6m12s) ==`, sharing the
   6000 characters. A timeout or an environment problem stops at once.
 - **Exit 75** means the check did not run because a shared resource stayed busy (`checks/repo.sh --lock`, see
-  below): like a timeout, `check_timeout`, the issue stays in its column, and the agent ends its turn without calling
+  below, or the [fast gate](#check-scripts-checkslaravelsh)): like a timeout, `check_timeout`, the issue stays in its column, and the agent ends its turn without calling
   again; the status reads `busy, not run`.
 - **Exit 78** means the check does not apply here (no such script in the repository, no Laravel app): it passes as
   `skipped` and reports no status.
@@ -252,6 +252,8 @@ without one it exits 78. First it requires a clean tree with everything pushed, 
   (the shipped `ci` and `prod-smoke`). `SYMPHONY_CHECK_LOCK_SCOPE=host` makes it one per host, across repositories;
   `host-all` makes it one locked check of any name per host, so `ci` and `prod-smoke` of different issues never run
   side by side either (for a host that one CI run fills).
+  The fast gate `checks/laravel.sh` takes the same kind of lock under the name `quick`: with `host-all` it also waits
+  for `ci` and `prod-smoke`. A check started under a lock never waits for that same lock again.
   The wait is bounded so the run keeps its time: at most `SYMPHONY_CHECK_LOCK_WAIT_S` seconds (default `900`) and
   never more than half of the check's `timeout_ms`. A wait that ends without the lock exits **75** (busy): the check
   did not run, the agent ends its turn, and Symphony continues the issue after a backoff (see below).
@@ -467,7 +469,7 @@ per difference) and an info log line such as `repository owner/b removed on the 
 | `max_budget_usd` | none | Cost cap per agent session; the turn fails when it is exceeded. |
 | `auto_compact_window` | `auto` | Tokens at which Claude Code compacts the context automatically: `auto` (the model window, 1M on the 5-5 and 5-6 models, where it practically never compacts) or an integer 100000–1000000. Symphony sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session; Claude Code applies the smaller of this value and the model window. An explicit `claude.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` wins. The team view draws its Auto-Compact mark at this window against the model window (else at [`budget.compact_threshold`](#budget)), and `run_finished` logs it as `auto_compact_window`. |
 | `persist_session` | `true` | Keep transcripts in `~/.claude/projects` so a session can be inspected with `claude --resume <id>`. |
-| `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a full test run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
+| `env` | `{}` | Extra environment variables for the agent process. They win over Symphony's defaults, e.g. `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0"` allows background tasks again, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2"` allows nested subagents ([why they are off](agent-claude.md#subagents)). Bash calls get `BASH_DEFAULT_TIMEOUT_MS: "600000"` (10 min) and `BASH_MAX_TIMEOUT_MS: "1200000"` (20 min) so a long test or analysis run fits into one call; set both to change it, and keep them below `stall_timeout_ms` (a Bash call emits no agent event while it runs) and `turn_timeout_ms`. |
 | `executable` | bundled CLI | Path to another Claude Code executable. |
 | `plugins` | `[]` | Local Claude Code plugin directories loaded into every session (skills, subagents, commands, hooks), relative to `WORKFLOW.md`. The shipped `WORKFLOW.md` loads `./.claude`, Symphony's own toolbox; its skills are named `symphony:<skill>`. A missing directory blocks dispatch. |
 | `skills` | Claude Code default | `all` enables every discovered skill (the repository's, a plugin's, Laravel Boost's) and the Skill tool; a list enables only those names (`testing-best-practices`, `symphony:handoff`). |
@@ -1531,7 +1533,7 @@ checks:
   timeout_ms: ${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}   # below claude.turn_timeout_ms (default 3600000)
   on_enter:
     Agent review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"
-    In review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"   # usually a cache hit for the reviewed commit
+    In review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh" --full   # the full suite, once before the merge
 
 laravel:
   agent_env: {}
@@ -1586,27 +1588,64 @@ framework-neutral words, so the `checked` lists of the results stay comparable.
 ## Check scripts (`checks/laravel.sh`)
 
 A deterministic quality gate that runs in the workspace (bash). The shipped `WORKFLOW.md` runs it through
-[`checks.on_enter`](#checks) before an issue may enter `Testing` and `Agent review`, and with `--full` as the fallback
-of the named check `ci` before `In review`.
+[`checks.on_enter`](#checks) before an issue may enter `Testing` and `Agent review` (the **fast gate**: style, static
+analysis and only the tests the branch touches), and with `--full` as the fallback of the named check `ci` before
+`In review` (the full suite, once before the merge).
 
 | Exit code | Meaning |
 |---|---|
 | `0` | Pass (also when there is no `artisan`: `no Laravel app; nothing to check`). |
 | `78` | Only with `--full`: no Laravel app, the check is skipped. |
+| `75` | Only the fast gate: another run held its lock too long, or `quick.sh` said so. Nothing was tested; Symphony retries after a backoff. |
 | `1` | The code must be fixed. The output goes to the agent: dirty tree, unpushed commits, `php -l` errors, or a failing lint, analysis or test step. |
-| other (`2`) | Environment problem: missing `php`/`git`, missing or broken `vendor/`, failing `git fetch`, unknown default branch, configured but missing PHPStan. The agent comments and moves the issue to `Blocked`. |
+| other (`2`) | Environment problem: missing `php`/`git`, missing or broken `vendor/`, failing `git fetch`, a base branch that is unknown or cannot be compared with, missing `flock`, configured but missing PHPStan. The agent comments and moves the issue to `Blocked`. |
 
 The app directory is `$SYMPHONY_LARAVEL_APP_PATH`; without it, the script uses the current directory, or the single
 first-level subdirectory that holds an app (`artisan` plus `composer.json`, like Symphony's detection — `vendor/` and
 `node_modules/` never count). With several such subdirectories it exits 2 and asks for `SYMPHONY_LARAVEL_APP_PATH`.
-Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on PHP files changed against `origin/HEAD`,
-style, static analysis, tests.
+Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on the changed PHP files, style, static
+analysis, tests. "Changed" means against the merge base with `origin/<base>`, the base branch being
+`SYMPHONY_BASE_BRANCH`, else `origin/HEAD`. A comparison that fails is an environment problem (exit 2), never an empty
+selection.
 
 | Step | Composer script (preferred) | Fallback |
 |---|---|---|
 | Style | `lint` | `vendor/bin/pint --test <changed files>` if Pint exists; with `--full` every file |
 | Static analysis | `analyse` | `vendor/bin/phpstan analyse --no-progress` if `phpstan.neon[.dist]` exists |
-| Tests | `test` | `php artisan test` |
+| Tests, fast gate | – (the `test` script is not used) | `.symphony/checks/quick.sh` of the base branch, else `php artisan test <file>` per changed test file |
+| Tests, `--full` | `test` | `php artisan test` |
+
+**Test selection of the fast gate.** The new and changed test files (`*Test.php`) that belong to a test suite of
+`phpunit.xml` or `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites: everything below `tests/`)
+run after `php artisan config:clear`, each in a call of its own: several paths in one call fail with `--parallel`, and
+PHPUnit 9 silently reads only the first. All of them run, also after a failure. Deleted files do not run; changed
+`*Test.php` files outside the suites are named, not run. Without a changed test file no test runs and the step passes.
+The output says what was chosen, with the files (at most 30), and so does the step line `test selection`:
+
+```text
+tests: 2 changed test file(s) against origin/develop, one "php artisan test <file>" call per file:
+  tests/Feature/OrderTest.php
+  tests/Unit/PriceTest.php
+steps:
+  test selection  0s  2 changed test file(s)
+```
+
+- **Global files.** A change to `composer.lock`, `phpunit.xml[.dist]`, `tests/TestCase.php` or `tests/Pest.php` can
+  affect every test. The fast gate names it (`tests: note: composer.lock changed …`, `global files changed` in the step
+  line) and still runs only the selected tests: the full suite is what does not fit into this gate, and `ci` runs it on
+  the integrated branch before the merge; a failure there goes back to the developer.
+- **The repository's own choice.** `.symphony/checks/quick.sh` on the base branch replaces the selection, see
+  [Laravel repositories](laravel-repositories.md#the-fast-gate-symphonychecksquicksh). It is read from the base branch,
+  so a pull request cannot weaken its own gate, and a changed script applies once it is merged. Style and static
+  analysis still run first.
+- **One at a time.** The fast gate takes the lock `quick` like `checks/repo.sh --lock`, with
+  `SYMPHONY_CHECK_LOCK_SCOPE` and `SYMPHONY_CHECK_LOCK_WAIT_S` (see
+  [repository checks](#repository-checks-checksreposh)): one run per repository, per host (`host`), or together with
+  `ci` and `prod-smoke` (`host-all`). A wait that ends without the lock exits 75 before anything ran. `--full` takes no
+  lock of its own, and without a Laravel app nothing is locked.
+
+The fast gate does not find a regression in a test the branch did not change; that shows in `ci`. A `WORKFLOW.md` of
+your own that runs `checks/laravel.sh` before `In review` needs `--full` there.
 
 **`--full`** is the project's CI: Pint on every file, static analysis and the tests. With `SYMPHONY_CI_DB=mysql` (a
 repository's `.symphony/checks/ci.sh` sets it) the tests run against a MySQL database of their own,
@@ -1623,9 +1662,9 @@ With `SYMPHONY_CI_PARALLEL=<n>` the tests run in `n` processes (`php artisan tes
 Without paratest the tests run in one process, with a note.
 
 **Timings and host load.** Once the environment checks passed, the script prints `host load at start (1/5/15 min): …,
-<n> CPUs` (from `/proc/loadavg` and `nproc`; `unknown` where they are missing) and, before the tests, `tests: <n>
-process(es), database sqlite|mysql`. The last lines of the output are `host load at end …` and a `steps:` block with
-one line per step (`php -l`, style, static analysis, `php artisan config:clear`/`migrate`, tests) in the form
+<n> CPUs` (from `/proc/loadavg` and `nproc`; `unknown` where they are missing) and, before the tests, the test selection
+or, with `--full`, `tests: <n> process(es), database sqlite|mysql`. The last lines of the output are `host load at end …` and a `steps:` block with
+one line per step (`php -l`, style, static analysis, `test selection`, `php artisan config:clear`/`migrate`, tests) in the form
 `  <name>  <duration>  <ok|failed>`. They come last on every exit after the steps began, also after a failing step, so
 they survive when the guard shortens the output from the front. On a timeout the guard terminates the script
 (SIGTERM): it prints the same lines with the running step as `timed out (aborted)`, drops its MySQL databases and exits
@@ -1639,11 +1678,10 @@ checks*. The `checks_finished` line of the [repository log](#repository-logs) ca
 step durations can be compared across issues. The agent's answer to a passed check stays the short note without output.
 A cached result keeps the output of the original run.
 
-The fast gate (without `--full`) tests in parallel with `SYMPHONY_TEST_PARALLEL=<n>` in Symphony's environment
-(`php artisan test --parallel --processes=<n>`, on SQLite, so without `--drop-databases`), when `vendor/bin/paratest`
-exists. It never installs anything: without paratest the tests run in one process, with a note. An invalid value (not a
-positive integer) is an environment problem (exit 2). A `test` script in `composer.json` takes precedence over both
-variables; `--full` reads only `SYMPHONY_CI_PARALLEL`.
+`SYMPHONY_TEST_PARALLEL=<n>` in Symphony's environment is a process count for a `quick.sh` that wants to use one, e.g.
+`php artisan test --parallel --processes="${SYMPHONY_TEST_PARALLEL:-1}"` with `brianium/paratest`. The script itself does
+not read it: single test files run in one process. `--full` reads only `SYMPHONY_CI_PARALLEL`, and a `test` script in
+`composer.json` takes precedence over that.
 
 Composer scripts are detected with `composer run-script --list`, which lists exactly the scripts defined in
 `composer.json` (without Composer, none are used). A `test` script can run the suite in parallel, e.g.

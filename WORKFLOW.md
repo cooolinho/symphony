@@ -206,7 +206,7 @@ claude:
   skills: all                                # repository skills, Laravel Boost skills and symphony:* skills
   stall_timeout_ms: 600000
   # Bash calls of the agent: BASH_DEFAULT_TIMEOUT_MS 600000 (10 min) and BASH_MAX_TIMEOUT_MS 1200000 (20 min) are the defaults, so a
-  # full test run fits into one call; override them in claude.env. A call with no agent event for longer than stall_timeout_ms counts as a stall.
+  # long test or analysis run fits into one call; override them in claude.env. A call with no agent event for longer than stall_timeout_ms counts as a stall.
   # env: {BASH_DEFAULT_TIMEOUT_MS: "900000"}
   # max_budget_usd: 5                        # optional cost cap per agent session
   auto_compact_window: 200000                # tokens at which Claude Code compacts; auto = the model window (1M on the 5-5 and 5-6 models, so it never compacts); 100000-1000000
@@ -484,7 +484,9 @@ pipeline:
 
 checks:
   # Entry checks: set_status into these columns only succeeds when the script passes (exit 0).
-  # checks/laravel.sh is a no-op (exit 0) for repositories without a Laravel app.
+  # checks/laravel.sh is a no-op (exit 0) for repositories without a Laravel app. Without --full it is the fast gate:
+  # style, static analysis and only the changed test files (or the repository's .symphony/checks/quick.sh of the base
+  # branch), one run at a time (lock "quick", SYMPHONY_CHECK_LOCK_SCOPE). The full suite runs once, in ci.
   # A check that runs longer fails with check_timeout: the issue stays in its column (never Blocked).
   # Must stay below claude.turn_timeout_ms (default 3600000), like the sum of a column's named checks.
   timeout_ms: ${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}
@@ -498,7 +500,7 @@ checks:
     Testing: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"       # only reached with the Testing stage on: the developer hands over green code
     Agent review: bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"
     # The final gate before auto_merge: the repository's own CI, standing in for GitHub Actions.
-    # ci: .symphony/checks/ci.sh of the base branch, else checks/laravel.sh --full (skipped without a Laravel app).
+    # ci: .symphony/checks/ci.sh of the base branch, else the full suite: checks/laravel.sh --full (skipped without a Laravel app).
     # prod-smoke: .symphony/checks/prod-smoke.sh of the base branch; skipped without one. Both get the Docker daemon and
     # MySQL of the compose profile "ci" (docs/docker.md) when it runs. --lock: one run of each per repository at a time
     # (parallel runs slow each other into the timeout); a run that finds the lock taken for SYMPHONY_CHECK_LOCK_WAIT_S

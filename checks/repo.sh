@@ -58,33 +58,5 @@ if [ -n "${SYMPHONY_CI_DOCKER_HOST:-}" ]; then
   esac
 fi
 
-if $lock; then
-  command -v flock >/dev/null 2>&1 || env_problem "flock not found"
-  locks="${TMPDIR:-/tmp}/symphony-checks"
-  mkdir -p "$locks" || env_problem "cannot create $locks"
-  case "${SYMPHONY_CHECK_LOCK_SCOPE:-repository}" in
-    repository)
-      repository=${SYMPHONY_ISSUE_REPOSITORY:-$(basename "$PWD")}
-      lockfile="$locks/${repository//\//_}-$name.lock"
-      ;;
-    host) lockfile="$locks/host-$name.lock" ;;
-    host-all) lockfile="$locks/host-all.lock" ;;
-    *) env_problem "SYMPHONY_CHECK_LOCK_SCOPE must be repository, host or host-all, not ${SYMPHONY_CHECK_LOCK_SCOPE}" ;;
-  esac
-  wait_s=${SYMPHONY_CHECK_LOCK_WAIT_S:-900}
-  [[ "$wait_s" =~ ^[0-9]+$ ]] || env_problem "SYMPHONY_CHECK_LOCK_WAIT_S must be whole seconds, not $wait_s"
-  if [[ "${SYMPHONY_CHECK_TIMEOUT_MS:-}" =~ ^[0-9]+$ ]] && [ "$wait_s" -gt $((SYMPHONY_CHECK_TIMEOUT_MS / 2000)) ]; then
-    wait_s=$((SYMPHONY_CHECK_TIMEOUT_MS / 2000))
-  fi
-  # The lock goes with the process: a check killed at its timeout releases it. The descriptor stays open for the
-  # command only, so its children (compose, tests) hold the lock until the check ends.
-  exec 9>"$lockfile" || env_problem "cannot open $lockfile"
-  started=$SECONDS
-  if ! flock -w "$wait_s" 9; then
-    echo "busy: another \"$name\" check held $lockfile for ${wait_s}s; not run, Symphony retries later"
-    exit "$BUSY_EXIT"
-  fi
-  waited=$((SECONDS - started))
-  [ "$waited" -gt 0 ] && echo "== $name: waited ${waited}s for $lockfile"
-fi
+if $lock; then check_lock "$name"; fi
 "${command[@]}"

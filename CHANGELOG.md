@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** `checks/laravel.sh` ohne `--full` (Eingangsprüfung für „Testing“ und „Agent review“) ist jetzt eine Schnellprüfung: Style, statische Analyse und nur die neuen und geänderten Testdateien der Suites aus `phpunit.xml`, je ein Aufruf `php artisan test <Datei>`. Die volle Suite und das Composer-Skript `test` laufen nur noch mit `--full`, also einmal in `ci` vor „In review“. Eine eigene `WORKFLOW.md`, die `checks/laravel.sh` vor „In review“ aufruft, braucht dort `--full`. Die Ausgabe und die neue Step-Zeile `test selection` nennen Anzahl und Weg der Auswahl; geänderte globale Dateien (`composer.lock`, `phpunit.xml`, `tests/TestCase.php`, `tests/Pest.php`) stehen als Hinweis dabei (#705)
+- **Breaking:** `SYMPHONY_TEST_PARALLEL` wirkt nicht mehr in `checks/laravel.sh`, sondern ist nur noch eine Prozesszahl für das eigene `.symphony/checks/quick.sh` (#705)
+- **Breaking:** Die Schnellprüfung läuft nacheinander (Sperre `quick`, braucht `flock`) nach `SYMPHONY_CHECK_LOCK_SCOPE` und `SYMPHONY_CHECK_LOCK_WAIT_S`; mit `host-all` wartet sie auch auf `ci` und `prod-smoke`. Bleibt die Sperre belegt, endet sie mit Exit 75, ohne etwas zu starten (#705)
+- `php -l` und Pint vergleichen mit `SYMPHONY_BASE_BRANCH`, sonst `origin/HEAD` (bisher immer `origin/HEAD`); ein gescheiterter Vergleich ist Exit 2, auch mit `--full` (#705)
+- `developer` und `test-engineer` führen gezielte Tests aus statt der vollen Suite in einem 20-Minuten-Aufruf (#705)
+
+### Added
+- `.symphony/checks/quick.sh`: eigene Testauswahl eines Repositorys für die Schnellprüfung, gelesen aus dem Basis-Branch; nötig, wenn Tests nicht über `php artisan test <Datei>` laufen oder außerhalb der Suites von `phpunit.xml` liegen (#705)
+
 ## [1.12.0] - 2026-12-22
 
 ### Changed
