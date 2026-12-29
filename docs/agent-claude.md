@@ -545,9 +545,36 @@ idle timeout. Sources: the `timeout` docs of `createSdkMcpServer` and `McpSdkSer
 `checks.timeout_ms` (validated when `checks.timeout_ms` is set), because the turn timer does not re-arm while a tool
 call is pending.
 
-Stopping a session closes its input, waits up to 10 seconds, then closes it forcibly and kills the **whole process
-group**, so commands the agent started (test runners, dev servers) end with it. On orchestrator exit, remaining
-groups are killed too.
+Stopping a session closes its input, waits up to 10 seconds, then closes it forcibly and ends **everything the session
+started** ([leftover processes](#leftover-processes)).
+
+### Leftover processes
+
+The CLI leads its own process group, but every Bash call of the agent runs in a process session of its own, and a
+background command (a dev server, say) whose shell has exited hangs on PID 1. Neither a group kill nor the parent chain
+reaches it. Symphony therefore puts `SYMPHONY_SESSION_ID=<thread id>` into the environment of every session, which
+all its descendants inherit; neither `claude.env` nor extensions can override it.
+
+Every stop of a session (normal end, cancellation, turn timeout, failed start, also when the CLI is already gone) kills
+the CLI's process group and then, with `SIGKILL`, every process whose `/proc/<pid>/environ` carries exactly this
+value. It scans again after each kill, at most 10 rounds, until nothing new shows up. The exit paths of the orchestrator
+and the watchdog (second signal, uncaught exception, unhandled rejection, process exit) do the same for all sessions
+still open. They do not go through the session logger: they write one line to stderr,
+`symphony: killed N leftover process(es) of agent sessions: <pid>: <command> | …`, which lists every process they
+killed. Processes of other sessions, the orchestrator, hooks and entry checks do not carry the value and are left alone.
+
+A stop logs the processes killed outside the CLI's group as one warning, `killed leftover processes of the agent
+session`, with their number and at most 10 command lines of 200 characters each (never the environment); without
+leftovers nothing is logged.
+
+Limits:
+
+- A process that clears or replaces its environment (`env -i`, some daemons), or whose environment Symphony's user may
+  not read (another user, setuid programs), is not found.
+- Without a readable `/proc` (not Linux) only the CLI's process group is killed.
+- Command lines are logged as they are. A secret passed as a command-line argument appears in the log.
+- The watchdog's `--once` mode installs no signal handler: a signal ends that run without this cleanup.
+- Processes that survive a hard kill of the orchestrator itself stay until the container is recreated.
 
 ## Events and accounting
 

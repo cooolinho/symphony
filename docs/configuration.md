@@ -1649,8 +1649,9 @@ steps:
   `ci` and `prod-smoke` (`host-all`). A wait that ends without the lock exits 75 before anything ran. `--full` takes no
   lock of its own, and without a Laravel app nothing is locked.
 
-The fast gate does not find a regression in a test the branch did not change; that shows in `ci`. A `WORKFLOW.md` of
-your own that runs `checks/laravel.sh` before `In review` needs `--full` there.
+The fast gate does not find a regression in a test the branch did not change; that shows in `ci`. A `WORKFLOW.md` or
+`.symphony/checks/ci.sh` of your own that runs `checks/laravel.sh` before `In review` needs `--full` there; without it
+the last gate before the merge passes on the changed tests alone.
 
 **`--full`** is the project's CI: Pint on every file, static analysis and the tests. With `SYMPHONY_CI_DB=mysql` (a
 repository's `.symphony/checks/ci.sh` sets it) the tests run against a MySQL database of their own,

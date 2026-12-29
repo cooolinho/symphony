@@ -37,7 +37,8 @@ function toolResultText(content: unknown): string {
   return content.map((part) => (part !== null && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('\n').trim();
 }
 import { isWholeLimitMessage, limitScopeOf, parseLimitMessage } from './rate-limit.ts';
-import { forgetProcessGroup, killProcessGroup, processGroupSpawner } from './spawn.ts';
+import { describeProcesses, SESSION_MARKER } from './processes.ts';
+import { killSession, processGroupSpawner, trackSession } from './spawn.ts';
 import { contextWindowSuffix, explorerModelFor } from './model-name.ts';
 import type {
   AgentEvent,
@@ -400,8 +401,10 @@ class ClaudeSession implements AgentSession {
         await settledWithin(this.#reader, STOP_GRACE_MS);
       }
       // Commands the agent left running belong to this session; end them with it.
-      killProcessGroup(this.#pid, 'SIGKILL');
-      forgetProcessGroup(this.#pid);
+      const leftovers = killSession(this.threadId, this.#pid);
+      if (leftovers.length > 0) {
+        this.#params.logger.warn('killed leftover processes of the agent session', { count: leftovers.length, commands: describeProcesses(leftovers) });
+      }
       this.#transcript?.end();
       this.#transcript = null;
     })();
@@ -435,7 +438,8 @@ class ClaudeSession implements AgentSession {
       env: { ...env, ...SESSION_ENV_DEFAULTS, ...extensions?.env,
         // claude.env wins; Claude Code applies min(window, model window).
         ...(config.autoCompactWindow !== null ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(config.autoCompactWindow) } : {}),
-        ...config.env, CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP },
+        // Last, so nothing overrides it: stop() finds the session's processes by this value.
+        ...config.env, CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP, [SESSION_MARKER]: this.threadId },
       abortController: this.#abort,
       sessionId: this.threadId,
       title: truncate(`${issue.identifier}: ${issue.title}`, 200),
@@ -456,6 +460,7 @@ class ClaudeSession implements AgentSession {
       spawnClaudeCodeProcess: processGroupSpawner({
         onSpawn: (pid) => {
           this.#pid = pid;
+          trackSession(this.threadId);
         },
         onStderr: (text) => {
           this.#stderr = tail(this.#stderr + text, STDERR_TAIL);
@@ -477,7 +482,9 @@ class ClaudeSession implements AgentSession {
     if ((extensions?.additionalDirectories.length ?? 0) > 0) options.additionalDirectories = extensions?.additionalDirectories;
     const mcpServers: NonNullable<Options['mcpServers']> = {};
     for (const [name, server] of Object.entries(extensions?.mcpServers ?? {})) {
-      mcpServers[name] = { type: 'stdio', command: server.command, args: server.args, ...(server.env ? { env: server.env } : {}) };
+      // An MCP server's env is merged over the session's: it must not replace the marker.
+      const { [SESSION_MARKER]: _marker, ...serverEnv } = server.env ?? {};
+      mcpServers[name] = { type: 'stdio', command: server.command, args: server.args, ...(server.env ? { env: serverEnv } : {}) };
     }
     if (tools.length > 0) mcpServers[TRACKER_SERVER] = this.#sdkServer(TRACKER_SERVER, tools, 'tracker_tool');
     if (brainTools.length > 0) mcpServers[BRAIN_SERVER] = this.#sdkServer(BRAIN_SERVER, brainTools, 'brain_tool');
