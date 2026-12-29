@@ -557,18 +557,24 @@ all its descendants inherit; neither `claude.env` nor extensions can override it
 
 Every stop of a session (normal end, cancellation, turn timeout, failed start, also when the CLI is already gone) kills
 the CLI's process group and then, with `SIGKILL`, every process whose `/proc/<pid>/environ` carries exactly this
-value, scanning again until nothing new shows up. The exit paths of the orchestrator and the watchdog (second signal,
-uncaught exception, unhandled rejection, process exit) do the same for all sessions still open. Processes of other
-sessions, the orchestrator, hooks and entry checks do not carry the value and are left alone.
+value. It scans again after each kill, at most 10 rounds, until nothing new shows up. The exit paths of the orchestrator
+and the watchdog (second signal, uncaught exception, unhandled rejection, process exit) do the same for all sessions
+still open. They do not go through the session logger: they write one line to stderr,
+`symphony: killed N leftover process(es) of agent sessions: <pid>: <command> | …`, which lists every process they
+killed. Processes of other sessions, the orchestrator, hooks and entry checks do not carry the value and are left alone.
 
-Processes killed outside the CLI's group are logged as one warning, `killed leftover processes of the agent session`,
-with their number and at most 10 command lines of 200 characters each (never the environment); without leftovers
-nothing is logged.
+A stop logs the processes killed outside the CLI's group as one warning, `killed leftover processes of the agent
+session`, with their number and at most 10 command lines of 200 characters each (never the environment); without
+leftovers nothing is logged.
 
-Limits: a process that clears or replaces its environment (`env -i`, some daemons), or whose environment Symphony's
-user may not read (another user, setuid programs), is not found. Without a readable `/proc` (not Linux) only the
-CLI's process group is killed. Processes that survive a hard kill of the orchestrator itself stay until the container
-is recreated.
+Limits:
+
+- A process that clears or replaces its environment (`env -i`, some daemons), or whose environment Symphony's user may
+  not read (another user, setuid programs), is not found.
+- Without a readable `/proc` (not Linux) only the CLI's process group is killed.
+- Command lines are logged as they are. A secret passed as a command-line argument appears in the log.
+- The watchdog's `--once` mode installs no signal handler: a signal ends that run without this cleanup.
+- Processes that survive a hard kill of the orchestrator itself stay until the container is recreated.
 
 ## Events and accounting
 
