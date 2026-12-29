@@ -13,6 +13,8 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # client for hooks/laravel-env.sh (SYMPHONY_LARAVEL_DB=mysql) and the CI MySQL of the compose profile "ci".
 # default-mysql-client is MariaDB's: since 11.4 it verifies the server certificate, and MySQL 8 serves a self-signed
 # one it generated itself. Verification is off (TLS stays on) so the client reaches such test servers at all.
+# OPcache is on for the CLI so tests and tools run faster: an ini file instead of `php -d`, so that child processes
+# (paratest workers, artisan) read it too. No JIT (the package's 10-opcache.ini keeps it off).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash bats ca-certificates curl git jq openssh-client openssl ripgrep shellcheck tini unzip \
@@ -36,6 +38,8 @@ RUN apt-get update \
         "php${PHP_VERSION}-mysql" \
         default-mysql-client \
     && update-alternatives --set php "/usr/bin/php${PHP_VERSION}" \
+    && printf 'opcache.enable_cli=1\n' > "/etc/php/${PHP_VERSION}/cli/conf.d/99-symphony-opcache.ini" \
+    && php -r 'exit(ini_get("opcache.enable_cli") === "1" ? 0 : 1);' \
     && printf '[client-mariadb]\nssl-verify-server-cert = off\n' > /etc/mysql/mariadb.conf.d/60-symphony-client.cnf \
     && rm -rf /var/lib/apt/lists/*
 

@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format foll
 - **Breaking:** Die Schnellprüfung läuft nacheinander (Sperre `quick`, braucht `flock`) nach `SYMPHONY_CHECK_LOCK_SCOPE` und `SYMPHONY_CHECK_LOCK_WAIT_S`; mit `host-all` wartet sie auch auf `ci` und `prod-smoke`. Bleibt die Sperre belegt, endet sie mit Exit 75, ohne etwas zu starten (#705)
 - `php -l` und Pint vergleichen mit `SYMPHONY_BASE_BRANCH`, sonst `origin/HEAD` (bisher immer `origin/HEAD`); ein gescheiterter Vergleich ist Exit 2, auch mit `--full` (#705)
 - `developer` und `test-engineer` führen gezielte Tests aus statt der vollen Suite in einem 20-Minuten-Aufruf (#705)
+- Das Image schaltet OPcache für die PHP-CLI ein (`opcache.enable_cli=1` als ini-Datei, auch für paratest-Worker und `artisan`); JIT bleibt aus. Wirksam nach einem Neubau des Images (#707)
 - Pausen nach `agent.max_continuations` und die Zähler für Fortsetzungen und Zeitüberschreitungen stehen jetzt in der Runtime-State-Datei und überstehen einen Neustart (#706)
 
 ### Fixed

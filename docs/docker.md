@@ -648,6 +648,11 @@ Check the result with `docker stats` while agents run.
 
 ### PHP and mutation testing
 
+The image turns OPcache on for the PHP CLI (`opcache.enable_cli=1` in
+`/etc/php/<PHP_VERSION>/cli/conf.d/99-symphony-opcache.ini`), so tests and tools in the workspaces run with it, child
+processes such as paratest workers and `artisan` included. JIT stays off. An image built before that needs a rebuild:
+`docker compose up -d --build`.
+
 The image installs PHP with `mbstring`, `xml`, `curl`, `zip`, `intl`, `bcmath`, `sqlite3` and `gd`, and provides **neither
 Xdebug nor PCOV** (`php -m` lists neither; checked with PHP 8.4). `pest --mutate` needs Pest 3+ and one of them, so Pest
 mutation testing is unavailable in Laravel workspaces of this image and the [mutation score](results.md#test-evidence-at-lxl)
