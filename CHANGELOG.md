@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 - `checks/laravel.sh`: `SYMPHONY_TEST_PARALLEL` und `SYMPHONY_CI_PARALLEL` wirken jetzt auch mit einem Composer-Skript `test`, das auf `@php artisan test` endet (auch Laravels Standardskript mit `config:clear` davor; dann führt die Prüfung die Schritte selbst aus). Bisher meldete sie `tests in N parallel processes`, ohne die Argumente zu übergeben. Andere Skripte laufen unverändert, die Ausgabe nennt den Grund und keine Prozesszahl (#704)
+- Hintergrundprozesse der Agenten (z. B. `php -S`) enden jetzt mit der Sitzung. Jeder Bash-Aufruf läuft in einer eigenen Prozess-Session, der Gruppen-Kill erreichte sie nicht. Jede Sitzung trägt nun `SYMPHONY_SESSION_ID` in der Umgebung; beim Stoppen und auf den Notausgängen beendet Symphony alle Prozesse mit diesem Wert und loggt Anzahl und Kommandozeilen. Prozesse, die ihre Umgebung leeren, werden nicht gefunden. Der Watchdog beendet beim zweiten `SIGINT`/`SIGTERM` ebenfalls die Prozesse offener Sitzungen (Exit-Code 130) (#708)
 
 ## [1.12.0] - 2026-12-22
 
