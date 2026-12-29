@@ -22,7 +22,7 @@ The tracker tools are `get_issue`, `get_issue_by_number`, `add_comment` and `rep
 4. Check against this list:
    - **Completeness:** every acceptance criterion of this issue is met by the integrated code. A package closed as not planned or as a duplicate did not deliver its part: if a criterion still needs that work, report a `major` finding for it. Never approve missing work silently.
    - **Integration:** the packages fit together: the interfaces of the design match on both sides, nothing is implemented twice, no package left a stub, a TODO or dead code for another one, and configuration, migrations and documentation are consistent across the packages.
-   - **Tests:** the tests cover the behavior across the packages, not only each package on its own, and the test suite passes on the integrated branch (the entry check of "In review" runs it again).
+   - **Tests:** the tests cover the behavior across the packages, not only each package on its own, and the test suite passes on the integrated branch (the entry check of "In review" runs it).
    - **Secrets and guardrails:** as in a pull-request review, for everything the range changed.{% if issue.type == "refactor" and results.analysis and results.analysis.refactoring_goals.size > 0 %}
    - **Refactoring goals:** check each goal of the analysis (listed above) against the integrated code. Copy each goal you confirmed word for word into `confirmed_goals`. A goal that is not met is a `major` finding and rules out `approved`.{% endif %}
 5. Report exactly one result with `report_result`. Do not post a separate review comment. Fields:

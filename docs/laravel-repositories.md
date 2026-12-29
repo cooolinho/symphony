@@ -64,17 +64,21 @@ Boost's skill of that name. Put project skills in `.ai/skills/`, not `.claude/sk
 }
 ```
 
-The script runs these steps in order and stops at the first failure:
+The script runs these steps in order and stops at the first failure. Without `--full` it is the fast gate before
+`Testing` and `Agent review`; with `--full` it is the CI before the merge:
 
 1. A clean working tree and everything pushed (the branch needs an upstream).
-2. `php -l` on the PHP files changed against the default branch.
-3. `composer run-script lint`. Without that script: `vendor/bin/pint --test` on the changed files, if Pint is installed.
+2. `php -l` on the PHP files changed against the base branch (`SYMPHONY_BASE_BRANCH`, else the default branch).
+3. `composer run-script lint`. Without that script: `vendor/bin/pint --test` on the changed files (`--full`: on every
+   file), if Pint is installed.
 4. `composer run-script analyse`. Without that script: `vendor/bin/phpstan analyse --no-progress` when `phpstan.neon`
    or `phpstan.neon.dist` exists.
-5. `composer run-script test`. Without that script: `php artisan test`. With `SYMPHONY_TEST_PARALLEL` or
-   `SYMPHONY_CI_PARALLEL` set and paratest installed, the check runs the tests in that many processes. A script that
-   ends in `@php artisan test` gets the arguments; the example above runs its steps one by one. Other scripts run
-   unchanged and the output says why ([details](configuration.md#check-scripts-checkslaravelsh)).
+5. The tests. The fast gate runs only the new and changed test files of the suites in `phpunit.xml`, or the repository's
+   [`.symphony/checks/quick.sh`](#the-fast-gate-symphonychecksquicksh); it does not use the `test` script. `--full` runs
+   `composer run-script test`, or `php artisan test` without that script. With
+   `SYMPHONY_CI_PARALLEL` set and paratest installed, it tests in that many processes: a script that ends in
+   `@php artisan test` gets the arguments (the example above runs its steps one by one), other scripts run unchanged and
+   the output says why ([details](configuration.md#check-scripts-checkslaravelsh)).
 
 Exit code 1 means the code must be fixed (the output goes to the agent); anything else, such as a missing `vendor/` or
 `php`, is an environment problem. Enable the script for a column in `WORKFLOW.md`
@@ -192,6 +196,41 @@ A repository's `.mcp.json` is for humans (your editor and your own Claude Code).
 `claude.strict_mcp_config` (default `true`) only the `tracker` server and the Boost server that Symphony adds are loaded.
 Do not rely on a server in `.mcp.json` being available to an agent.
 
+## The fast gate (`.symphony/checks/quick.sh`)
+
+Before `Testing` and `Agent review`, `checks/laravel.sh` runs style, static analysis and the changed test files, each
+with `php artisan test <file>` (see [check scripts](configuration.md#check-scripts-checkslaravelsh)). Without a changed
+test file no test runs. A change to `composer.lock`, `phpunit.xml`, `tests/TestCase.php` or `tests/Pest.php` adds only a
+note to the output; the full suite runs in `ci` before the merge. A repository
+whose tests start differently, that keeps tests outside the suites of `phpunit.xml`, or that wants its own choice
+(a group of smoke tests, the tests of the touched module) adds `.symphony/checks/quick.sh`. It replaces the test step
+only, and is read from the **base branch**: it takes effect once it is merged.
+
+| | |
+|---|---|
+| Directory | the repository root |
+| `SYMPHONY_BASE_BRANCH` | the base branch the gate compares with |
+| `SYMPHONY_LARAVEL_APP_PATH` | absolute path of the app |
+| `SYMPHONY_QUICK_CHECK` | `1` |
+| `SYMPHONY_TEST_PARALLEL` | a process count, if the host sets one |
+| Exit code | `0` pass, `78` nothing to test (pass), `2` environment problem, `75` busy, anything else: the tests failed |
+
+```bash
+# .symphony/checks/quick.sh: the smoke group, plus the tests of a touched module
+cd "$SYMPHONY_LARAVEL_APP_PATH" || exit 2
+php artisan test --group=smoke || exit 1
+if ! git diff --quiet "origin/$SYMPHONY_BASE_BRANCH...HEAD" -- modules/shop; then
+  php artisan test modules/shop/tests || exit 1
+fi
+```
+
+End test commands with `|| exit 1`: PHPUnit exits 2 when a test errors, and 2 means an environment problem here. The
+script may call `checks/laravel.sh` only with `--full`. One fast gate runs at a time; `SYMPHONY_CHECK_LOCK_SCOPE`
+decides whether per repository or per host ([repository checks](configuration.md#repository-checks-checksreposh)). The
+time limit `SYMPHONY_CHECKS_TIMEOUT_MS` starts anew once the gate holds the lock. Keep the script short all the same:
+style and static analysis share that limit with it, and other fast gates wait for the lock meanwhile. The full suite
+runs in `ci`.
+
 ## CI in Symphony (`.symphony/checks`)
 
 Before an approved pull request is merged, Symphony runs the named checks `ci` and `prod-smoke` (the final gate of
@@ -200,7 +239,7 @@ Before an approved pull request is merged, Symphony runs the named checks `ci` a
 
 | Script | Without it |
 |---|---|
-| `.symphony/checks/ci.sh` | `checks/laravel.sh --full`: Pint on every file, static analysis, tests (on the app's test database) |
+| `.symphony/checks/ci.sh` | `checks/laravel.sh --full`: Pint on every file, static analysis, all tests (on the app's test database) |
 | `.symphony/checks/prod-smoke.sh` | skipped |
 
 Exit codes as for every check: `0` pass, `1` the code must be fixed, `2` an environment problem, `78` not applicable.

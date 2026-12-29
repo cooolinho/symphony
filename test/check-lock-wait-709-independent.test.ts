@@ -362,6 +362,7 @@ if (process.argv[2] === 'artisan' && process.argv[3] === 'test') {
     // PATH is set inside the command: the login shell of the runner rebuilds it from /etc/profile.
     const h = gate([{ name: 'fast', command: `PATH="${bin}:$PATH" bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh"`, timeoutMs: 2_800 }], 30_000);
     for (const [name, content] of Object.entries(APP_FILES)) write(h.repo, name, content);
+    write(h.repo, 'tests/Unit/MainTest.php', '<?php'); // the fast gate runs only changed test files (#705)
     commitAll(h.repo, 'app');
     git(h.repo, 'push', '-q');
     write(h.repo, 'vendor/autoload.php', '<?php');

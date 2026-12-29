@@ -36,8 +36,8 @@ file_put_contents(getenv('TOOL_LOG'), 'phpunit ' . implode(' ', array_slice($arg
 
 const STANDARD = ['@php artisan config:clear --ansi', '@php artisan test'];
 
+/** The fast gate runs changed test files only and never the composer script (#705). */
 const MODES = [
-  { mode: 'fast gate', variable: 'SYMPHONY_TEST_PARALLEL', args: [] as string[], extra: '--parallel --processes=2' },
   { mode: '--full', variable: 'SYMPHONY_CI_PARALLEL', args: ['--full'], extra: '--parallel --processes=2 --drop-databases' },
 ];
 
@@ -227,8 +227,8 @@ describe('#704 checks/laravel.sh with the real composer', { skip }, () => {
     });
 
     it(`without the variables the script runs as before (${mode})`, () => {
-      // the variable of the other mode does not count either
-      const other = variable === 'SYMPHONY_CI_PARALLEL' ? 'SYMPHONY_TEST_PARALLEL' : 'SYMPHONY_CI_PARALLEL';
+      // the variable for quick.sh does not count either
+      const other = 'SYMPHONY_TEST_PARALLEL';
       for (const env of [{}, { [variable]: '' }, { [other]: '2' }] as NodeJS.ProcessEnv[]) {
         for (const script of [STANDARD, '@php artisan test', 'pest']) {
           const result = check(app(script), args, env);

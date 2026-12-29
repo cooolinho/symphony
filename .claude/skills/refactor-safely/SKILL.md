@@ -39,8 +39,8 @@ Livewire and Laravel differ a lot between major versions. Follow `AGENTS.md`, `.
 3. If the issue says "characterization tests only", stop here: no production code, continue with step 6.
 4. Refactor in small steps. After each step run the affected tests, then one commit per meaningful unit (keep renaming,
    extracting and moving separate).
-5. Finally run the whole test suite and the project checks (Pint, analysis). All existing tests are green and
-   unchanged; the test diff contains only new files or new lines.
+5. Finally run every test of the touched area and the project checks (Pint, analysis); the whole suite runs in CI
+   before the merge. All existing tests are green and unchanged; the test diff contains only new files or new lines.
 6. Describe in the pull request and in the issue comment: what was restructured, which tests secure the behaviour, what
    did **not** change. If there are deviations from the goal, state them openly.
 

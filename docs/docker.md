@@ -554,8 +554,9 @@ then `docker compose up -d`. `symphony` waits until both sidecars are healthy (`
 - **One run at a time:** the shipped `ci` and `prod-smoke` run through `checks/repo.sh --lock`, one run of each per
   repository at a time; parallel test suites on one host slow each other into their timeout.
   `SYMPHONY_CHECK_LOCK_SCOPE=host` serialises them across repositories too, `host-all` lets only one of them run on the
-  host at a time (`ci` and `prod-smoke` share the lock), `SYMPHONY_CHECK_LOCK_WAIT_S` and what the time limits leave of
-  `claude.turn_timeout_ms` bound the wait (see [repository checks](configuration.md#repository-checks-checksreposh)).
+  host at a time (`ci`, `prod-smoke` and the fast entry check of Laravel apps share the lock), `SYMPHONY_CHECK_LOCK_WAIT_S`
+  and what the time limits leave of `claude.turn_timeout_ms` bound the wait (see
+  [repository checks](configuration.md#repository-checks-checksreposh)).
 - **Resources:** `dind` is limited to 4 GB, `mysql` to 3 GB including its tmpfs (`SYMPHONY_DIND_MEM_LIMIT`,
   `SYMPHONY_MYSQL_MEM_LIMIT`; CPUs see [Resource limits](#resource-limits)). Image builds need disk space in `dind-data`.
 
@@ -618,9 +619,10 @@ nothing, so their sum may exceed the host as long as not everything peaks at onc
 
 What drives the load besides the limits:
 
-- `SYMPHONY_TEST_PARALLEL` sets the test processes of the fast entry checks (Testing, Agent review),
-  `SYMPHONY_CI_PARALLEL` those of the `ci` gate (unset: one process).
-- `SYMPHONY_CHECK_LOCK_SCOPE` decides how many `ci` and `prod-smoke` runs share the host (see
+- `SYMPHONY_CI_PARALLEL` sets the test processes of the `ci` gate (unset: one process). The fast entry checks (Testing,
+  Agent review) run only the changed test files, in one process; `SYMPHONY_TEST_PARALLEL` is a process count for a
+  repository's own `.symphony/checks/quick.sh`.
+- `SYMPHONY_CHECK_LOCK_SCOPE` decides how many `ci`, `prod-smoke` and fast entry check runs share the host (see
   [one run at a time](#ci-sidecars-profile-ci)).
 - `agent.max_concurrent_agents` and the column limits and slot reservations of `WORKFLOW.md`: on the Tasks page of the
   dashboard they can be changed at runtime, per host, without editing the file

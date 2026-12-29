@@ -289,7 +289,7 @@ to a bare `origin`. Then it asserts:
 | Workspace hook | `hooks/laravel-env.sh` writes the SQLite settings to `.env`, `php artisan about` succeeds and `git status` stays clean. |
 | Boost preparation | The Laravel integration's `prepare` generates `.claude/skills/filament-development/SKILL.md`, keeps every generated file out of `git status --porcelain`, pre-approves the read-only Boost tools, denies `tinker`, and logs `integration_prepared` with Laravel 13.x, Filament 5.x and `boost=ready`. |
 | MCP handshake | `php artisan boost:mcp`, started from the prepared server spec, answers `initialize` and `tools/list`; the list contains `database-schema` and `search-docs` but not `tinker`. |
-| Check script | `checks/laravel.sh` exits 0 on the fresh app and 1 after a failing Pest test is committed and pushed. |
+| Check script | `checks/laravel.sh` exits 0 on the fresh app and 1 after a failing Pest test is committed and pushed on a branch. |
 
 The summary prints the PHP and Composer versions and the resolved Laravel, Filament, Boost and Pest versions. The
 exit code is 0 only if every assertion passes. A run takes a few minutes, mostly for Composer; the Composer cache
