@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- `checks/laravel.sh`: `SYMPHONY_TEST_PARALLEL` und `SYMPHONY_CI_PARALLEL` wirken jetzt auch mit einem Composer-Skript `test`, das auf `@php artisan test` endet (auch Laravels Standardskript mit `config:clear` davor; dann führt die Prüfung die Schritte selbst aus). Bisher meldete sie `tests in N parallel processes`, ohne die Argumente zu übergeben. Andere Skripte laufen unverändert, die Ausgabe nennt den Grund und keine Prozesszahl (#704)
+
 ## [1.12.0] - 2026-12-22
 
 ### Changed

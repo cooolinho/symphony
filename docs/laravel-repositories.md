@@ -71,7 +71,9 @@ The script runs these steps in order and stops at the first failure:
 3. `composer run-script lint`. Without that script: `vendor/bin/pint --test` on the changed files, if Pint is installed.
 4. `composer run-script analyse`. Without that script: `vendor/bin/phpstan analyse --no-progress` when `phpstan.neon`
    or `phpstan.neon.dist` exists.
-5. `composer run-script test`. Without that script: `php artisan test`.
+5. `composer run-script test`. Without that script: `php artisan test`. With `SYMPHONY_TEST_PARALLEL` or
+   `SYMPHONY_CI_PARALLEL` set, the check passes `--parallel` to a script like the one above ([which scripts get
+   it](configuration.md#check-scripts-checkslaravelsh)).
 
 Exit code 1 means the code must be fixed (the output goes to the agent); anything else, such as a missing `vendor/` or
 `php`, is an environment problem. Enable the script for a column in `WORKFLOW.md`
