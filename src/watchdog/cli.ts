@@ -143,10 +143,21 @@ async function main(): Promise<number> {
   store.watch();
   poller.start();
   await new Promise<void>((resolve) => {
-    process.once('SIGINT', () => resolve());
-    process.once('SIGTERM', () => resolve());
+    let signals = 0;
+    // The listeners stay: without one, the second signal would end the process without any exit handler.
+    const onSignal = (signal: NodeJS.Signals) => {
+      signals += 1;
+      if (signals > 1) {
+        logger.warn('second signal received; exiting immediately', { signal });
+        killAllAgentProcessGroups();
+        process.exit(130);
+      }
+      logger.info('watchdog stopping (send the signal again to force)', { signal });
+      resolve();
+    };
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
   });
-  logger.info('watchdog stopping');
   await poller.stop();
   store.close();
   await logger.close();
