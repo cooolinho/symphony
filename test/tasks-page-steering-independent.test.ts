@@ -218,7 +218,7 @@ describe('tasks page head: slot controls (E5-2)', () => {
     assert.equal(text(failing.$('announce')), 'Agent-Slots: fehlgeschlagen');
   });
 
-  it('warns about a total of 0, below the running count and about all-reserved slots', async () => {
+  it('warns about a total of 0, and below the running count, not about all-reserved slots', async () => {
     const zero = await open({ limits: limits({ max_concurrent_agents: { effective: 0, workflow: 10, override: 0 } }), counts: { ...dashboardState().counts, running: 0 } });
     assert.match(text(zero.$('task-slot-notes')), /Limit 0: neue Starts pausiert/);
     const one = await open({ limits: limits({ max_concurrent_agents: { effective: 2, workflow: 10, override: 2 } }), counts: { ...dashboardState().counts, running: 3 } });
@@ -229,7 +229,7 @@ describe('tasks page head: slot controls (E5-2)', () => {
         reserved_slots_by_role: { reviewer: { effective: 2, workflow: 2, override: null, running: 0 }, developer: { effective: 0, workflow: 0, override: null, running: 0 } },
       }),
     });
-    assert.match(text(all.$('task-slot-notes')), /Alle Slots reserviert: developer starten nur mit mehr Slots/);
+    assert.doesNotMatch(text(all.$('task-slot-notes')), /Alle Slots reserviert|nur mit mehr Slots/);
   });
 
   it('hides the group without limits', async () => {

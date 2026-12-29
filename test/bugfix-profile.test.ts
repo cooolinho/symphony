@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { effectiveAgentLimits, NO_LIMIT_OVERRIDE, slotProblems } from '../src/orchestrator/limits.ts';
+import { planDispatch } from '../src/orchestrator/dispatch-plan.ts';
+import { effectiveAgentLimits, limitsJson, NO_LIMIT_OVERRIDE } from '../src/orchestrator/limits.ts';
+import { roleFor, roleName } from '../src/workflow/roles.ts';
 import { resolveTransition } from '../src/orchestrator/transitions.ts';
 import { trackerDefaults } from '../src/tracker/registry.ts';
 import { resolveConfig, type ServiceConfig } from '../src/workflow/config.ts';
@@ -10,6 +12,7 @@ import { loadWorkflowFile } from '../src/workflow/loader.ts';
 import { profileFor } from '../src/workflow/profile.ts';
 import { nextStageProblems, unknownBoardColumns } from '../src/workflow/validate.ts';
 import { classify } from '../src/workflow/classify.ts';
+import { makeIssue } from './helpers.ts';
 
 // Independent acceptance tests of #201 (bugfix profile end to end in the shipped WORKFLOW.md), derived from the issue:
 // the dry run's board checks, the routing of bug issues through every stage, the slots and the board setup docs.
@@ -141,11 +144,6 @@ describe('#201 board checks (what npm run dry-run runs against the board)', () =
 });
 
 describe('#201 slots for the test stage', () => {
-  const problems = async (slots: number): Promise<string[]> => {
-    const config = await load({ SYMPHONY_MAX_CONCURRENT_AGENTS: String(slots) });
-    return slotProblems(config, effectiveAgentLimits(config, NO_LIMIT_OVERRIDE));
-  };
-
   it('limits Testing to one agent at a time, next to the existing review limit', async () => {
     const config = await load();
     assert.equal(config.agent.maxConcurrentAgentsByState.get('testing'), 1);
@@ -153,15 +151,39 @@ describe('#201 slots for the test stage', () => {
     assert.ok(config.tracker.activeStates.includes('Testing'));
   });
 
-  it('reports no starved role with the default 3 slots or with 4', async () => {
+  it('keeps 3 agent slots as the default', async () => {
     assert.equal((await load()).agent.maxConcurrentAgents, 3);
-    assert.deepEqual(await problems(3), []);
-    assert.deepEqual(await problems(4), []);
   });
+});
 
-  it('reports the test engineer as starved with 2 slots, as WORKFLOW.md and the docs say (bug issues are routed to Testing by the profile)', async () => {
-    const found = await problems(2);
-    assert.ok(found.some((line) => line.includes('test-engineer never starts in Testing')), `limits.slot_problems is [${found.join('; ')}], but the bugfix profile sends bug issues to Testing, where the reservations of developer and reviewer take both slots`);
+describe('#710 every role of the shipped WORKFLOW.md starts with 2 slots', () => {
+  it('starts a single candidate of each role on an idle instance', async () => {
+    const config = await load({ SYMPHONY_MAX_CONCURRENT_AGENTS: '2' });
+    assert.equal(config.agent.maxConcurrentAgents, 2);
+    assert.deepEqual(limitsJson(config, NO_LIMIT_OVERRIDE).slot_problems, []);
+    const roles = config.roles ?? [];
+    assert.ok(roles.some((role) => role.name === 'issue-analyst') && roles.some((role) => role.name === 'test-engineer'));
+    for (const role of roles) {
+      const state = config.tracker.activeStates.find((column) => role.states.includes(column.toLowerCase()));
+      assert.ok(state, `column of ${role.name}`);
+      const command = role.commands?.[0];
+      const issue = makeIssue({ id: role.name, state, description: command === undefined ? 'work' : `/${command}\nwork` });
+      assert.equal(roleName(roleFor(issue, config.roles)), role.name);
+      const [item] = planDispatch({
+        config,
+        now: new Date('2026-12-29T12:00:00Z'),
+        running: [],
+        retries: [],
+        paused: [],
+        candidates: [issue],
+        holds: new Map(),
+        gate: null,
+        waitingForSubIssues: () => [],
+        repositoryOrder: [],
+        pausedRepositories: new Set(),
+      });
+      assert.equal(item?.decision, 'start', `${role.name}: ${item?.reason.text}`);
+    }
   });
 });
 
@@ -173,6 +195,13 @@ describe('#201 comments and documentation', () => {
     assert.ok(order.every((index) => index >= 0), order.join());
     assert.deepEqual([...order].sort((a, b) => a - b), order);
     assert.doesNotMatch(source, /Optional: the developer hands over to Testing/);
+  });
+
+  it('does not tell any more that 2 slots leave a role without a start (#710)', () => {
+    for (const file of ['WORKFLOW.md', 'docs/configuration.md', 'docs/environment.md', 'docs/usage.md', 'docs/getting-started.md']) {
+      const text = read(file).replace(/\n\s*#?\s*/g, ' ');
+      assert.doesNotMatch(text, /(engineer|analyst|reservation|slot)[^.]{0,160}never starts?\b(?! a `)|no issue ever starts|needs at least 3 slots|allow at least 3 agent slots|no issue in `Ready` would start/i, file);
+    }
   });
 
   it('does not tell any more that Testing stays unused or optional for every issue', () => {

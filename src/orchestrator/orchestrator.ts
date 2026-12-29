@@ -110,7 +110,6 @@ import { planDispatch, type PlanIssue, type PlanItem, type PlanRetry } from './d
 import { createGuard, entryChecksFor, type CheckCache, type CheckRecord, type GateRun } from './guard.ts';
 import { IssueArchive, type ArchivedIssue } from './issue-archive.ts';
 import {
-  activeReservations,
   applyLimitUpdate,
   effectiveAgentLimits,
   hasLimitOverride,
@@ -120,7 +119,6 @@ import {
   NO_LIMIT_OVERRIDE,
   reservationProblem,
   sameLimitOverride,
-  slotProblems,
   withAgentLimits,
   type AgentLimitOverride,
 } from './limits.ts';
@@ -843,7 +841,6 @@ export class Orchestrator {
   #loggedGate: DispatchGate | null = null;
   /** Why the reservations were ignored at the last tick, to log it once. */
   #loggedReservationProblem: string | null = null;
-  #loggedSlotProblems = '';
   /** Models on hold after a model-scoped usage limit, by family; persisted in the runtime state file. */
   #modelHolds = new Map<string, ModelHold>();
   /** Models the operator paused, by family; no end of their own, persisted in the runtime state file. */
@@ -2240,12 +2237,6 @@ export class Orchestrator {
       else this.#logger.info('reserved slots apply again');
       this.#loggedReservationProblem = problem;
     }
-    const starved = slotProblems(config, limits);
-    const key = starved.join('\n');
-    if (key === this.#loggedSlotProblems) return;
-    for (const line of starved) this.#logger.warn(line);
-    if (starved.length === 0) this.#logger.info('every role that results lead to gets a slot again');
-    this.#loggedSlotProblems = key;
   }
 
   /** Running sessions that hold a slot: all but the forced ones, which run in an extra slot each. */
@@ -2273,7 +2264,7 @@ export class Orchestrator {
       if (normalizeStateName(entry.issue.state) === normalized) inState++;
     }
     const limits = effectiveAgentLimits(config, this.#limitOverride);
-    const held = heldForOtherRoles(roleName(roleFor(issue, config.roles)), activeReservations(limits), this.#runningByRole());
+    const held = heldForOtherRoles(roleName(roleFor(issue, config.roles)), limits, this.#runningByRole());
     const free = limits.maxConcurrentAgents - slotted.length - held.slots;
     return Math.max(Math.min(free, stateLimit(issue.state, limits) - inState), 0);
   }

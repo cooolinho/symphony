@@ -127,10 +127,10 @@ script: a skipped stage moves the issue without a workspace and cannot run the c
 check the preflight rejects it. `skip` also leaves the `Testing` column itself on the board, because it only changes
 `next`.
 
-Slots: the test engineer gets slots beyond the ones reserved for the developer and the reviewer, and shares them with
-the issue analyst. With the default of 3 agent slots both take turns on the one free slot; with 4
-(`SYMPHONY_MAX_CONCURRENT_AGENTS=4`) they run side by side. With 2 slots the test engineer never starts (the dashboard
-and `limits.slot_problems` say so). `agent.max_concurrent_agents_by_state.Testing` is 1.
+Slots: the test engineer has no reserved slot and shares the slots beyond the reservations with the issue analyst. With
+the default of 3 agent slots both take turns on the one open slot; with 4 (`SYMPHONY_MAX_CONCURRENT_AGENTS=4`) they run
+side by side. With 2 slots every stage takes its turn, since reservations hold at most one of them (see
+[Reserved slots](configuration.md#reserved-slots)). `agent.max_concurrent_agents_by_state.Testing` is 1.
 
 ### Features and refactorings: the feature and refactor profiles
 
@@ -1293,6 +1293,9 @@ With `max_concurrent_agents: 3`, `max_concurrent_agents_by_state: { "Agent revie
 4. A `/plan` issue in `Ready` runs as the planner, its own role: it never takes the developer's or the reviewer's
    reserved slot, only a slot that is free beyond the unused reservations.
 
+With 2 slots instead of 3 the same reservations hold only one slot: every role can start on an idle instance, and two
+developers can take both slots (see [Reserved slots](configuration.md#reserved-slots)).
+
 Every issue in the plan carries a reason (`reason.code` and a text; times in the text are UTC):
 
 | Code | Meaning | Example text |
@@ -1550,9 +1553,8 @@ Waiting (soonest first), then Paused. Each entry:
 `{ effective, workflow, override }` (`override: null` = none set on the dashboard; a column with `effective: null` has
 no limit of its own, only the total applies), per configured role `reserved_slots_by_role["<role>"]` as
 `{ effective, workflow, override, running }` (`0` = no reservation; `running` = sessions of that role now),
-`reservation_problem` (why the reservations are ignored, else `null`), `slot_problems` (one line per role that results
-lead to but that never gets a slot under the reservations, e.g. the test engineer with 2 slots reserved for the developer
-and the reviewer; `[]` when none), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
+`reservation_problem` (why the reservations are ignored, else `null`), `slot_problems` (always `[]`, kept for clients:
+no reservation keeps a role from starting), plus `override_active` and `max` (the highest value the dashboard accepts, 50).
 
 `repository_order` is the repository rank of the [dispatch order](#dispatch-order):
 `{ source, customized, repositories: [{ name, rank, paused, source, open_issues, check }] }`, `source` `env` (the order of
