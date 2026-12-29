@@ -11,7 +11,7 @@ import { isLoopbackHost, startHttpServer, type HttpServerHandle } from './http/s
 import { defaultIntegrations } from './integrations/registry.ts';
 import type { WorkspaceIntegration } from './integrations/types.ts';
 import { Logger, type LogLevel } from './log.ts';
-import { planDispatch, type PlanItem } from './orchestrator/dispatch-plan.ts';
+import { planDispatch, type PlanItem, type PlanPaused } from './orchestrator/dispatch-plan.ts';
 import { waitingForSubIssues } from './orchestrator/eligibility.ts';
 import { Orchestrator } from './orchestrator/orchestrator.ts';
 import { RuntimeStateStore, runtimeStateFile } from './orchestrator/runtime-state.ts';
@@ -195,8 +195,8 @@ export function dryRunPlan(
   adapter: Pick<TrackerAdapter, 'openSubIssues'>,
   holds: ReadonlyMap<string, { until: Date | null }>,
   now: Date,
-  /** Issues the operator paused (runtime state file): listed as paused, never started. */
-  pausedIds: ReadonlySet<string> = new Set(),
+  /** Paused issues of the runtime state file, with the reason (a set: paused by the operator): listed as paused, never started. */
+  pausedIds: ReadonlySet<string> | ReadonlyMap<string, Pick<PlanPaused, 'source' | 'continuations'>> = new Set(),
   /** Effective repository order (`effectiveRepositories`), best first; `[]` = no rank. */
   repositoryOrder: readonly string[] = [],
   /** Lowercased keys of the repositories paused on the dashboard (#690): their issues wait with `repository_hold`. */
@@ -207,7 +207,10 @@ export function dryRunPlan(
     now,
     running: [],
     retries: [],
-    paused: issues.filter((issue) => pausedIds.has(issue.id)).map((issue) => ({ issue, source: 'operator' as const, continuations: 0 })),
+    paused: issues.filter((issue) => pausedIds.has(issue.id)).map((issue) => ({
+      issue,
+      ...((pausedIds instanceof Map ? (pausedIds.get(issue.id) as Pick<PlanPaused, 'source' | 'continuations'> | undefined) : undefined) ?? { source: 'operator' as const, continuations: 0 }),
+    })),
     candidates: issues.filter((issue) => !pausedIds.has(issue.id)),
     holds,
     gate: null,
@@ -354,7 +357,7 @@ export async function dryRun(options: Pick<ServiceOptions, 'workflowPath' | 'env
       adapter,
       planHolds,
       now,
-      new Set(runtime.pausedIssues.map((pause) => pause.issueId)),
+      new Map(runtime.pausedIssues.map((pause) => [pause.issueId, pause])),
       repositories.order,
       repositories.paused,
     );

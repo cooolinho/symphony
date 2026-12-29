@@ -41,7 +41,7 @@ The current directory is a clone of the issue's repository. Work only inside it.
    - **Success** (the result says "Result recorded — end your turn now."): end your turn immediately.
    - **`invalid_result`**: nothing was recorded; fix the fields named in the message, or undo the changes outside the test paths it lists, and call `report_result` again.
    - **`check_failed`**: nothing was recorded; the result contains the check output. If it points at your tests, fix them, commit, push and call `report_result` again. If it points at the production code, report `failed` with the failing case instead.
-   - **`check_timeout`**: the checks ran longer than Symphony allows; this is a runtime limit, not your tests. Do not change code. Call `report_result` once more; if it times out again, say so in a short issue comment (`add_comment`) and end your turn. Symphony picks the issue up again later.
+   - **`check_timeout`**: the checks ran longer than Symphony allows; this is a runtime limit, not your tests. Do not change code. Call `report_result` once more; if it times out again, do not comment: end your turn. Symphony then pauses the issue and notifies the operator.
    - **`check_error`**: the environment is broken, not your tests. Do not change code for it: describe the error in an issue comment (`add_comment`) and end your turn.
 
 If you are blocked (unclear acceptance criteria, missing access, broken infrastructure), report the result with the verdict `blocked` and at least one entry in `blockers` (`description` and `needs`: `human`, `info`, `access` or `infra`). You never move an issue yourself.

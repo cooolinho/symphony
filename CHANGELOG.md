@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+- Läuft die Eingangsprüfung zweimal in Folge auf demselben Commit in die Zeitgrenze (`check_timeout`), pausiert Symphony das Issue sofort: kein dritter Prüflauf, keine weitere Sitzung. Das Issue bekommt `needs-human` und genau einen Kommentar mit Spalte, Prüfung, Dauer, abgebrochenem Schritt, Host-Last und Zahl paralleler Prüfungen je Versuch. Er erwähnt `checks.timeout_mention` (`SYMPHONY_CHECK_TIMEOUT_MENTION`), sonst den Besitzer des Boards. Resume, Retry now, Start now, eine Änderung am Board oder ein neuer Commit heben die Pause auf; Exit 75 zählt nicht. Die Seiten und die API nennen den Grund (`paused.source` `check_timeout`) (#706)
+
+### Changed
+- Pausen nach `agent.max_continuations` und die Zähler für Fortsetzungen und Zeitüberschreitungen stehen jetzt in der Runtime-State-Datei und überstehen einen Neustart (#706)
+
 ### Fixed
 - `checks/laravel.sh`: `SYMPHONY_TEST_PARALLEL` und `SYMPHONY_CI_PARALLEL` wirken jetzt auch mit einem Composer-Skript `test`, das auf `@php artisan test` endet (auch Laravels Standardskript mit `config:clear` davor; dann führt die Prüfung die Schritte selbst aus). Bisher meldete sie `tests in N parallel processes`, ohne die Argumente zu übergeben. Andere Skripte laufen unverändert, die Ausgabe nennt den Grund und keine Prozesszahl (#704)
 

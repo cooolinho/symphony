@@ -398,7 +398,7 @@ name. The next stage follows as a continuation, as after any hand-off, and the c
 | Moved | The next stage starts as a continuation. |
 | The guard denies the move (`may_move_to` changed in a reload) or the entry check fails, or the stage's workspace is gone | The timeline logs `transition_recovery_declined`; the next tick runs the stage again with its round counters unchanged (no `reset`). The same result is not tried again. |
 | The issue moved or left the board meanwhile | Nothing changes; the next tick decides for the new column. |
-| The move, a read, the workspace lock, `check_timeout` or `check_error` fails | A retry with the failure backoff tries the recovery again; no session starts. |
+| The move, a read, the workspace lock, `check_timeout` or `check_error` fails | A retry with the failure backoff tries the recovery again; no session starts. A `check_timeout` counts like one in a session: the second in a row on the same commit [pauses the issue](usage.md#repeated-entry-check-timeouts) instead. |
 
 ## Stages without a result
 
@@ -423,7 +423,8 @@ The run ends without a result when the reminder turn did not produce one, or whe
 3. A tracker error while fetching or moving schedules a retry like a failed run.
 
 A run whose newest entry check timed out (`check_timeout`) is not a missing result: it ends without the reminder turn,
-and the stage runs again in a continuation session. Roles without `result` are not affected.
+and the stage runs again in a continuation session. After the second timeout in a row on the same commit the issue is
+[paused](usage.md#repeated-entry-check-timeouts) instead, also for roles without `result`.
 
 ## Dashboard and history
 

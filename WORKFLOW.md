@@ -485,9 +485,12 @@ pipeline:
 checks:
   # Entry checks: set_status into these columns only succeeds when the script passes (exit 0).
   # checks/laravel.sh is a no-op (exit 0) for repositories without a Laravel app.
-  # A check that runs longer fails with check_timeout: the issue stays in its column (never Blocked).
+  # A check that runs longer fails with check_timeout: the issue stays in its column (never Blocked). Two timeouts in a
+  # row on the same commit pause the issue: label needs-human and one comment for the operator.
   # Must stay below claude.turn_timeout_ms (default 3600000), like the sum of a column's named checks.
   timeout_ms: ${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}
+  # Whom that comment mentions: a GitHub login or org/team. Empty = the owner of the board.
+  timeout_mention: ${SYMPHONY_CHECK_TIMEOUT_MENTION:-}
   # true: named checks become commit statuses symphony/<name> on the checked commit (GitHub), which the auto_merge gate
   # and branch rules read. server.public_url links them to the agent page.
   report_status: ${SYMPHONY_CHECKS_REPORT_STATUS:-false}
