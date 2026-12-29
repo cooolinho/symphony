@@ -10,6 +10,18 @@ fix() { echo "$*"; exit 1; }
 env_problem() { echo "environment: $*"; exit 2; }
 skip() { echo "$*"; exit 78; }
 
+# The entry check guard opens descriptor SYMPHONY_CHECK_LOCK_FD (always 3): the line "locked" on it, once, restarts the
+# check's time limit, so waiting for a lock does not shorten the run (checks/repo.sh --lock).
+report_lock() {
+  if [ "${SYMPHONY_CHECK_LOCK_FD:-}" = 3 ]; then { echo locked >&3; } 2>/dev/null || true; fi
+}
+
+# Closes the descriptor before anything runs that must not restart the time limit.
+close_lock_report() {
+  if [ "${SYMPHONY_CHECK_LOCK_FD:-}" = 3 ]; then exec 3>&-; fi
+  unset SYMPHONY_CHECK_LOCK_FD SYMPHONY_CHECK_WAIT_BUDGET_MS
+}
+
 # The working tree is clean and every commit is pushed: a check judges what the pull request contains.
 require_clean_and_pushed() {
   command -v git >/dev/null 2>&1 || env_problem "git not found"

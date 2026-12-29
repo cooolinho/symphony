@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { runProcess } from '../src/workspace/hooks.ts';
 import { tempDir } from './helpers.ts';
 
 const SCRIPT = path.resolve('checks/laravel.sh');
@@ -148,6 +149,43 @@ describe('checks/laravel.sh', () => {
     assert.ok(names.includes('pint --test app/New.php'));
     assert.ok(names.includes('phpstan analyse --no-progress'));
     assert.ok(names.includes('php artisan test'));
+  });
+
+  /** The fixture with a `develop` branch ahead of main, and the feature branch on top of develop. */
+  function developFixture(): Fixture {
+    const f = fixture();
+    git(f.repo, 'checkout', '-q', '-b', 'develop', 'origin/main');
+    write(f.repo, 'app/Dev.php', '<?php');
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-q', '-m', 'develop');
+    git(f.repo, 'push', '-q', 'origin', 'develop');
+    git(f.repo, 'checkout', '-q', 'feature');
+    git(f.repo, 'merge', '-q', '--no-edit', 'develop');
+    git(f.repo, 'push', '-q');
+    return f;
+  }
+  const linted = (f: Fixture) => calls(f).filter((c) => c[0] === 'php' && c[1] === '-l').map((c) => c[2]).sort();
+
+  it('lints only the differences to SYMPHONY_BASE_BRANCH (#709)', () => {
+    const f = developFixture();
+    const result = run(f, { SYMPHONY_BASE_BRANCH: 'develop' });
+    assert.equal(result.status, 0, result.out);
+    assert.deepEqual(linted(f), ['app/New.php']);
+  });
+
+  it('lints the differences to origin/HEAD without SYMPHONY_BASE_BRANCH', () => {
+    const f = developFixture();
+    const result = run(f);
+    assert.equal(result.status, 0, result.out);
+    assert.deepEqual(linted(f), ['app/Dev.php', 'app/New.php']);
+  });
+
+  it('exits 2 and names the branch when origin/<base> does not exist, instead of checking no file (#709)', () => {
+    const f = fixture();
+    const result = run(f, { SYMPHONY_BASE_BRANCH: 'releases' });
+    assert.equal(result.status, 2, result.out);
+    assert.match(result.out, /environment: .*origin\/releases/);
+    assert.deepEqual(linted(f), []);
   });
 
   it('prints load lines, the test setup and one step line each last, on success', () => {
@@ -633,6 +671,53 @@ describe('checks/repo.sh', () => {
       assert.equal(status, 0, out);
       assert.match(out, /== ci: waited \d+s for .*acme_app-ci\.lock/);
       assert.match(out, /check ran/);
+    });
+
+    /** Runs repo.sh like the guard does: through runProcess, which opens the descriptor the lock is reported on. */
+    async function guarded(f: Fixture, tmp: string, options: { timeoutMs: number; budgetMs: number }) {
+      const env = {
+        ...hermeticEnv(), PATH: `${f.bin}${path.delimiter}${process.env.PATH}`, FAKE_LOG: f.log,
+        ...lockEnv(tmp, { SYMPHONY_CHECK_TIMEOUT_MS: String(options.timeoutMs), SYMPHONY_CHECK_WAIT_BUDGET_MS: String(options.budgetMs) }),
+      };
+      return runProcess('bash', [REPO_SCRIPT, '--lock', 'ci'], { cwd: f.repo, env, timeoutMs: options.timeoutMs, lockExtensionMs: options.budgetMs });
+    }
+
+    it('gives a run that waited for the lock its full time limit (#709)', async () => {
+      const f = withCheck('ci', 'sleep 2.5; echo check ran');
+      const tmp = tempDir('symphony-locks-');
+      const held = await holdLock(tmp, 'acme_app-ci.lock');
+      setTimeout(() => held.release(), 1_500);
+      const result = await guarded(f, tmp, { timeoutMs: 4_000, budgetMs: 30_000 });
+      assert.equal(result.timedOut, false, result.output);
+      assert.equal(result.exitCode, 0, result.output);
+      assert.match(result.output, /check ran/);
+      assert.ok(result.durationMs > 3_900, `wait and run: ${result.durationMs}`);
+      assert.ok((result.lockWaitMs ?? 0) >= 1_000, `reported wait: ${result.lockWaitMs}`);
+    });
+
+    it('waits no longer than SYMPHONY_CHECK_WAIT_BUDGET_MS, then is busy', async () => {
+      const f = withCheck('ci', 'echo check ran');
+      const tmp = tempDir('symphony-locks-');
+      const held = await holdLock(tmp, 'acme_app-ci.lock');
+      try {
+        for (const budgetMs of [0, 3_000]) {
+          const result = await guarded(f, tmp, { timeoutMs: 60_000, budgetMs });
+          assert.equal(result.exitCode, 75, result.output);
+          assert.doesNotMatch(result.output, /check ran/);
+          assert.ok(result.durationMs < 10_000, 'the wait was capped');
+          assert.equal(result.lockWaitMs, undefined);
+        }
+      } finally {
+        held.release();
+      }
+    });
+
+    it('closes the report descriptor for the check command, so it cannot restart its time limit (#709)', async () => {
+      const f = withCheck('ci', 'if { echo locked >&3; } 2>/dev/null; then echo descriptor open; else echo descriptor closed; fi; echo "var=[${SYMPHONY_CHECK_LOCK_FD:-}]"');
+      const result = await guarded(f, tempDir('symphony-locks-'), { timeoutMs: 20_000, budgetMs: 30_000 });
+      assert.equal(result.exitCode, 0, result.output);
+      assert.match(result.output, /descriptor closed/);
+      assert.match(result.output, /var=\[\]/);
     });
 
     it('SYMPHONY_CHECK_LOCK_SCOPE=host shares one lock across repositories', async () => {

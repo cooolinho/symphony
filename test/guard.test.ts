@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import { Logger } from '../src/log.ts';
 import { CHECK_OUTPUT_LIMIT, CHECK_PASSED_NOTE, createGuard, entryChecksFor, fitCheckOutput, guardTools, parseCheckSteps, passedOutput, toolsForRole, type CheckCache, type CheckRecord, type GateRun, type GuardDecision, type GuardParams } from '../src/orchestrator/guard.ts';
 import type { AgentToolContext, AgentToolSpec, ToolResult } from '../src/tracker/types.ts';
+import { CHECK_WAIT_MARGIN_MS, checkToolTimeoutMs, columnCheckMs, columnWaitBudgetMs } from '../src/workflow/config.ts';
 import { WorkspaceManager } from '../src/workspace/manager.ts';
 import { baseFront, makeIssue, makeWorkflow, tempDir } from './helpers.ts';
 
@@ -217,6 +218,94 @@ describe('transition guard', () => {
     const results = await Promise.all([guard('Agent review'), guard('Agent review')]);
     assert.ok(results.every((r) => r.allow));
     assert.deepEqual(fs.readFileSync(path.join(workspacePath, 'log'), 'utf8').trim().split('\n'), ['start', 'end', 'start', 'end']);
+  });
+});
+
+describe('lock wait and time limit (#709)', () => {
+  /** What checks/repo.sh does once it holds the lock. */
+  const REPORT = 'echo locked >&"$SYMPHONY_CHECK_LOCK_FD"';
+
+  /** A guard whose column has `budgetMs` of waiting time left beside its checks' own time limits. */
+  function withBudget(budgetMs: number, checks: Array<{ name: string; command: string; timeoutMs: number }>) {
+    const sum = checks.reduce((total, check) => total + check.timeoutMs, 0);
+    const base = setup();
+    const config = {
+      ...base.params.config,
+      claude: { turnTimeoutMs: sum + CHECK_WAIT_MARGIN_MS + budgetMs },
+      checks: { ...base.params.config.checks, onEnter: new Map([['agent review', checks]]) },
+    } as unknown as GuardParams['config'];
+    const counted: CheckRecord[] = [];
+    const timeouts: NonNullable<GuardParams['timeouts']> = {
+      head: async () => 'abc',
+      blocked: () => false,
+      started: () => undefined,
+      timedOut: (record) => (counted.push(record), false),
+      passed: () => undefined,
+      integrated: () => undefined,
+      reached: () => false,
+    };
+    return { guard: createGuard({ ...base.params, config, timeouts }), counted };
+  }
+
+  it('restarts the time limit of a check once it reports the lock', async () => {
+    const command = `sleep 0.6; ${REPORT}; sleep 0.6`;
+    const { guard } = withBudget(5_000, [{ name: 'ci', command, timeoutMs: 900 }]);
+    assert.equal((await guard('Agent review')).allow, true);
+  });
+
+  it('restarts it only once', async () => {
+    const command = `for i in 1 2 3 4 5 6; do ${REPORT}; sleep 0.4; done`;
+    const { guard } = withBudget(10_000, [{ name: 'ci', command, timeoutMs: 900 }]);
+    assert.equal(denied(await guard('Agent review'))?.category, 'check_timeout');
+  });
+
+  it('extends the time limit by at most the budget of the column', async () => {
+    const command = `sleep 1; ${REPORT}; sleep 5`;
+    const { guard } = withBudget(300, [{ name: 'ci', command, timeoutMs: 1_500 }]);
+    const started = Date.now();
+    assert.equal(denied(await guard('Agent review'))?.category, 'check_timeout');
+    assert.ok(Date.now() - started < 2_400, `ended after ${Date.now() - started}ms`);
+  });
+
+  it('shares the budget between the checks of a column', async () => {
+    const seen = 'echo "$SYMPHONY_CHECK_WAIT_BUDGET_MS" >> budgets';
+    const { params } = setup();
+    const checks = [
+      { name: 'ci', command: `${seen}; sleep 0.5; ${REPORT}`, timeoutMs: 5_000 },
+      { name: 'prod-smoke', command: seen, timeoutMs: 5_000 },
+    ];
+    const config = {
+      ...params.config,
+      claude: { turnTimeoutMs: 10_000 + CHECK_WAIT_MARGIN_MS + 4_000 },
+      checks: { ...params.config.checks, onEnter: new Map([['agent review', checks]]) },
+    } as unknown as GuardParams['config'];
+    assert.equal((await createGuard({ ...params, config })('Agent review')).allow, true);
+    const [first, second] = fs.readFileSync(path.join(params.workspace?.path ?? '', 'budgets'), 'utf8').trim().split('\n').map(Number);
+    assert.equal(first, 4_000);
+    assert.ok(second !== undefined && second <= 3_500 && second > 0, `second budget ${second}`);
+  });
+
+  it('counts a run that exceeds its own limit after waiting as a timeout, a busy one not', async () => {
+    const slow = withBudget(5_000, [{ name: 'ci', command: `sleep 0.3; ${REPORT}; sleep 5`, timeoutMs: 600 }]);
+    assert.equal(denied(await slow.guard('Agent review'))?.category, 'check_timeout');
+    assert.equal(slow.counted.length, 1);
+    const busy = withBudget(5_000, [{ name: 'ci', command: 'exit 75', timeoutMs: 600 }]);
+    assert.equal(denied(await busy.guard('Agent review'))?.category, 'check_timeout');
+    assert.equal(busy.counted.length, 0);
+  });
+
+  it('keeps waiting plus running below claude.turn_timeout_ms, and the tool call limit covers it', () => {
+    const column = [
+      { name: 'ci', command: 'true', timeoutMs: 1_200_000 },
+      { name: 'prod-smoke', command: 'true', timeoutMs: 1_800_000 },
+    ];
+    const budget = columnWaitBudgetMs(column, 3_600_000);
+    assert.equal(budget, 540_000);
+    assert.ok(columnCheckMs(column) + budget < 3_600_000);
+    assert.equal(columnWaitBudgetMs(column, 3_010_000), 0);
+    const checks = { timeoutMs: 1_800_000, onEnter: new Map([['in review', column]]) };
+    assert.ok(checkToolTimeoutMs(checks, 3_600_000) >= columnCheckMs(column) + budget + CHECK_WAIT_MARGIN_MS);
+    assert.ok(checkToolTimeoutMs(checks, 3_010_000) >= columnCheckMs(column) + CHECK_WAIT_MARGIN_MS);
   });
 });
 
