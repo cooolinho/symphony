@@ -336,7 +336,7 @@ write a `transition_denied` line.
 | `max_retry_backoff_ms` | `300000` | Cap for failure retries (10 s, 20 s, 40 s, …). |
 | `max_concurrent_agents_by_state` | `{}` | Per-status limits, e.g. `{ "In Progress": 1 }`. Invalid entries are ignored with a warning. |
 | `dispatch_order` | `priority` | Which issues get free slots first, inside each group of the [dispatch order](usage.md#dispatch-order) (continuations, due retries, new candidates). `priority`: priority (1–4, others last), then the oldest issue, then the identifier. `column_first`: the board column first, the rightmost column of `tracker.active_states` before the ones left of it (e.g. `Security review` and `Agent review` before `In progress` and `Ready`), then priority, age and identifier inside a column; states not in `active_states` come last. With several configured repositories both orders sort by the [repository rank](#repository-order-set-on-the-dashboard) before priority (after the column with `column_first`). It is a sort order only: column limits and `reserved_slots_by_role` apply as before. Other values are a config error. |
-| `reserved_slots_by_role` | `{}` | Slots kept free for a [role](#roles), e.g. `{ developer: 1, reviewer: 1 }`, so a developer and a reviewer can always run side by side. An issue of role R starts only while the free slots exceed the unused reservations of the other roles (Σ max(0, reserved − running)); a reserved slot stays empty while its role has nothing to do. Command roles (`planner`, `auditor`, …) count as their own roles and never use the developer's reservation. Column limits still apply. Names that are not roles, and values that are not integers of `0` or more, are ignored with a warning. If the reservations add up to more than `max_concurrent_agents`, they are ignored and the dashboard shows a problem. See [Reserved slots](#reserved-slots). |
+| `reserved_slots_by_role` | `{}` | Slots kept free for a [role](#roles), e.g. `{ developer: 1, reviewer: 1 }`, so a developer and a reviewer can run side by side. An issue of role R starts only while the free slots exceed the slots held for the other roles: their unused reservations (Σ max(0, reserved − running)), capped so that reservations take at most `max_concurrent_agents − 1` slots. A reserved slot stays empty while its role has nothing to do. Command roles (`planner`, `auditor`, …) count as their own roles and never use the developer's reservation. Column limits still apply. Names that are not roles, and values that are not integers of `0` or more, are ignored with a warning. If the reservations add up to more than `max_concurrent_agents`, they are ignored and the dashboard shows a problem. See [Reserved slots](#reserved-slots). |
 | `continuation_prompt` | built-in | Liquid template sent on turn 2+ of a session (variables: `issue`, `attempt`, `role`, `agents`, `brain`, `brain_index`, `results`, `round`, `result_required`, `test_paths`, `project_types`, `attachments`, `human_feedback`, `turn_number`, `max_turns`). |
 
 #### Reserved slots
@@ -351,11 +351,24 @@ Without reservations, the first issues in [dispatch order](usage.md#dispatch-ord
 | 2 developers | an issue in `Agent review` | its reviewer, at the next tick; both developers keep running |
 | nothing | 2 `/plan` issues, 1 issue in `Ready` | 1 planner and 1 developer; the second planner waits, since the 2 other slots are reserved |
 
-A reserved slot that its role does not use is idle capacity; that is the price of the guaranteed parallelism. When the
-reservations take every slot (`max_concurrent_agents: 2` with the example above), roles without a reservation never
-start; the dashboard notes it at the slot settings. When a result leads issues to such a role (the optional
-[test engineer](#the-test-engineer) behind `Testing`), Symphony also logs a warning and lists the problem under
-`limits.slot_problems` and in the dashboard's problem list, since the issues would wait in that column for good.
+A reserved slot that its role does not use is idle capacity; that is the price of the guaranteed parallelism.
+
+**One slot is always open.** Reservations, used and held together, take at most `max_concurrent_agents − 1` slots, so
+every role can start, whatever the reservations. For a role R, `used` is Σ min(running, reserved) over all roles and
+`own` is 1 while R has an unused reservation of its own, else 0; the slots held against R are
+`min(unused reservations of the other roles, max(0, max_concurrent_agents − 1 − used − own))`. The cap only bites when the
+reservations add up to the whole limit, as with the example above at 2 slots:
+
+| Running (2 slots) | What can take the next slot |
+|---|---|
+| nothing | every role |
+| the issue analyst (no reservation) | only a developer or a reviewer; other roles wait with `reserved_for_role` |
+| a developer or a reviewer | every role |
+
+So with 2 slots every stage gets its turn, but a developer and a reviewer are not sure to run side by side: two
+developers can take both slots, and the [dispatch order](usage.md#dispatch-order) decides who is next. From 3 slots on
+the example's reservations work as in the first table. Setting a reservation to `0` on the Tasks page removes it, as
+before. `limits.slot_problems` of the API is kept for clients and always `[]`.
 
 #### Agent slots set on the dashboard
 
@@ -722,9 +735,9 @@ roles:
 - **Cost.** The analyst runs for every issue in `Ready`. `pipeline.analysis: when_unlabeled` skips it, without a
   session, for issues that already carry a `Type:` and a `Complexity:` label (see
   [Skipping stages without a session](#skipping-stages-without-a-session)).
-- **Slots.** The analyst has no reserved slot, so it needs a slot beyond the ones kept for the developer and the reviewer:
-  the shipped `agent.max_concurrent_agents` is 3. With 2 slots no issue in `Ready` would start; the dashboard and the log
-  name the stage that never starts.
+- **Slots.** The analyst has no reserved slot; it takes the slot that is always open (see
+  [Reserved slots](#reserved-slots)). With the shipped 3 slots that is the one beyond the reservations of the developer and
+  the reviewer; with 2 slots the analyst takes turns with them.
 
 #### The architect
 
@@ -767,8 +780,8 @@ roles:
   (`In progress`) may have a `checks.on_enter` script; the dispatch preflight reports a configuration that does
   (`pipeline.profiles.feature.skip_when.architect: skipping architect moves issues from "Design" to … without a
   workspace, but checks.on_enter has a script for …`).
-- **Slots.** Like the analyst, the architect has no reserved slot and needs one beyond the ones kept for the developer
-  and the reviewer; a skipped stage needs none.
+- **Slots.** Like the analyst, the architect has no reserved slot and takes the open one (see
+  [Reserved slots](#reserved-slots)); a skipped stage needs none.
 - **Work packages.** An issue of complexity `XL` may be split instead of designed for one developer, see below. For
   every other issue `work_packages` stays optional and `split` is refused.
 
@@ -887,10 +900,9 @@ checks:
   to `Testing`. So an issue never shows a test stage as done that did not run, and the order of the `Testing` column on
   the board does not matter until a profile or the setting leads to the stage.
 - **Slots.** The test engineer is a third role next to the developer and the reviewer, whose slots
-  `agent.reserved_slots_by_role` keeps free. Like the other roles it only gets slots beyond those, so allow at least
-  3 agent slots (`SYMPHONY_MAX_CONCURRENT_AGENTS`) when the stage is on, or the test engineer never starts; the
-  dashboard, the log and `limits.slot_problems` of the API report it when it happens. With exactly 3 slots the test
-  engineer and the issue analyst share the one free slot, so allow 4 to run them side by side.
+  `agent.reserved_slots_by_role` keeps free. It has no reservation and takes the open slot (see
+  [Reserved slots](#reserved-slots)), so 2 agent slots are enough for the stage to run. With 3 slots the test engineer and
+  the issue analyst share the one open slot, so allow 4 to run them side by side.
   `agent.max_concurrent_agents_by_state.Testing` is 1 in the shipped file: one test run at a time.
 - **Verdicts.** `passed` leads to `Agent review`, `failed` to `In progress` (the developer), `blocked` to `Blocked`
   (see [result contracts](results.md#kinds): `cases[]`, `commands[]`, `uncovered_criteria[]`). A session that ends without
@@ -1009,7 +1021,7 @@ pipeline:
   for those issues, whatever the triggers say. To remove the stage for the whole instance, delete the role, the column from
   `active_states` and `Security review` from the reviewer's `may_move_to`. A human who moves an issue to `Security review`
   by hand always gets a session (the conditions only decide the reviewer's hand-off).
-- **Slots.** Like the other additional roles, the auditor only gets slots beyond those of `agent.reserved_slots_by_role`;
+- **Slots.** Like the other additional roles, the auditor has no reservation in `agent.reserved_slots_by_role`;
   `agent.max_concurrent_agents_by_state."Security review"` is 1 in the shipped file.
 
 #### The documentation stage

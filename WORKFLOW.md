@@ -169,11 +169,11 @@ agent:
     "Security review": 1                     # one security audit at a time
     Documentation: 1                         # one docs run at a time
     Testing: 1                               # one test run at a time (bug, feature and refactor issues; every issue with SYMPHONY_AFTER_IMPLEMENTATION=Testing)
-  # Slots kept free for a role, so a developer and a reviewer can always run side by side. Other roles (/plan,
-  # /refactoring, the issue analyst, the test engineer, ...) only get slots beyond these: with 2 slots in total they wait
-  # until the limit is raised. The issue analyst serves every issue in Ready, so allow 3 slots, or no issue ever starts. The
-  # test engineer of the bugfix, feature and refactor profiles needs a slot beyond these as well: with 3 it shares the one free slot with the
-  # analyst, with 4 both can run at once (the dashboard and log say when a stage never starts).
+  # Slots kept free for a role, so that a developer or a reviewer does not wait behind other roles. Reservations hold at
+  # most max_concurrent_agents - 1 slots: one slot is always open to every role (/plan, /refactoring, the issue analyst,
+  # the test engineer, ...). With 2 slots every role gets its turn, but a developer and a reviewer are not sure to run
+  # side by side; from 3 slots they are. With 3 the analyst and the test engineer share the one open slot, with 4 both
+  # can run at once.
   reserved_slots_by_role:
     developer: 1
     reviewer: 1
