@@ -464,6 +464,28 @@ describe('#708 exit paths of the real entry points', { skip }, () => {
     await gone(run.server);
   });
 
+  for (const entry of ENTRIES) {
+    it(`${entry.name}: the other signal counts as the second one and ends with 130`, async () => {
+      const run = await runEntry(entry);
+      await run.logged(entry.ready);
+      run.child.kill('SIGINT');
+      await run.logged(entry.stopping);
+      run.child.kill('SIGTERM');
+      assert.deepEqual(await run.exited, { code: 130, signal: null }, run.output());
+      await gone(run.server);
+    });
+  }
+
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    it(`watchdog: a single ${signal} still stops in order and takes the leftovers with it`, async () => {
+      const run = await runEntry(ENTRIES[1]!, { orderly: true });
+      await run.logged(ENTRIES[1]!.ready);
+      run.child.kill(signal);
+      assert.deepEqual(await run.exited, { code: 0, signal: null }, run.output());
+      await gone(run.server);
+    });
+  }
+
   it('watchdog: a normal process end (--once) takes the leftovers with it', async () => {
     const run = await runEntry(ENTRIES[1]!, { args: ['--once'], orderly: true });
     assert.equal((await run.exited).code, 0, run.output());
