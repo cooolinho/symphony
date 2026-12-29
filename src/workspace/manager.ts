@@ -157,7 +157,7 @@ export class WorkspaceManager {
     script: string,
     workspace: Workspace,
     issue: HookIssue,
-    options: { signal?: AbortSignal; timeoutMs: number; env?: Record<string, string> },
+    options: { signal?: AbortSignal; timeoutMs: number; lockExtensionMs?: number; env?: Record<string, string> },
   ): Promise<HookResult> {
     const log = this.#logger.child({ hook: label, issue_id: issue.id, issue_identifier: issue.identifier });
     log.info('script started', { workspace: workspace.path });
@@ -167,6 +167,7 @@ export class WorkspaceManager {
       cwd: workspace.path,
       env,
       timeoutMs: options.timeoutMs,
+      lockExtensionMs: options.lockExtensionMs,
       signal: options.signal,
     });
     if (result.ok) {

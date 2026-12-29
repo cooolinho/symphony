@@ -15,6 +15,8 @@
 set -u
 # shellcheck source=checks/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# Only a script that takes a lock reports it: the project's code never gets the descriptor.
+close_lock_report
 
 full=false
 [ "${1:-}" = --full ] && full=true
@@ -122,14 +124,14 @@ load_line "at start"
 require_clean_and_pushed
 
 # 4. PHP syntax of changed files
-base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || {
-  git remote set-head origin -a >/dev/null 2>&1
-  base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || env_problem "cannot determine the default branch (origin/HEAD)"
-}
+# base_branch() runs in a subshell, so its environment problem is passed on here.
+base=$(base_branch) || { echo "$base"; exit 2; }
+git rev-parse -q --verify "refs/remotes/origin/$base^{commit}" >/dev/null 2>&1 ||
+  env_problem "the base branch origin/$base does not exist (SYMPHONY_BASE_BRANCH, else origin/HEAD)"
 changed=()
 while IFS= read -r file; do
   [ -n "$file" ] && changed+=("$file")
-done < <(git diff --relative --name-only --diff-filter=ACMR "$base"...HEAD -- '*.php' 2>/dev/null)
+done < <(git diff --relative --name-only --diff-filter=ACMR "origin/$base"...HEAD -- '*.php' 2>/dev/null)
 
 syntax_errors=""
 step_begin "php -l"

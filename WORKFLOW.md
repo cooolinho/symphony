@@ -505,7 +505,8 @@ checks:
     # prod-smoke: .symphony/checks/prod-smoke.sh of the base branch; skipped without one. Both get the Docker daemon and
     # MySQL of the compose profile "ci" (docs/docker.md) when it runs. --lock: one run of each per repository at a time
     # (parallel runs slow each other into the timeout); a run that finds the lock taken for SYMPHONY_CHECK_LOCK_WAIT_S
-    # (default 900 s, at most half its timeout_ms) is busy and runs again later, after a backoff.
+    # (default 900 s, at most half its timeout_ms, and at most what the column's limits leave of claude.turn_timeout_ms)
+    # is busy and runs again later, after a backoff. timeout_ms counts from the moment the run has the lock.
     In review:
       - name: ci
         command: bash "$SYMPHONY_WORKFLOW_DIR/checks/repo.sh" --lock ci -- bash "$SYMPHONY_WORKFLOW_DIR/checks/laravel.sh" --full

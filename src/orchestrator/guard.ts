@@ -6,7 +6,7 @@ import { errorMessage } from '../util/errors.ts';
 import { tail } from '../util/text.ts';
 import type { HookResult } from '../workspace/hooks.ts';
 import { describeFailure, type HookIssue, type Workspace, type WorkspaceManager } from '../workspace/manager.ts';
-import { normalizeStateName, type EntryCheck, type ServiceConfig } from '../workflow/config.ts';
+import { columnWaitBudgetMs, normalizeStateName, type EntryCheck, type ServiceConfig } from '../workflow/config.ts';
 import { checkSummary } from '../workflow/results.ts';
 import { roleName, type RoleConfig } from '../workflow/roles.ts';
 import { formatSeconds, type CheckTimeoutHooks } from './check-timeouts.ts';
@@ -168,7 +168,7 @@ export interface CheckStatusReport {
 export interface GuardParams {
   /** The run's role; null = the implicit `default` role. */
   role: RoleConfig | null;
-  config: Pick<ServiceConfig, 'tracker' | 'roles' | 'checks'>;
+  config: Pick<ServiceConfig, 'tracker' | 'roles' | 'checks' | 'claude'>;
   /** Where entry checks run; null = none at hand, so a move that needs a check is a `check_error`. */
   workspace: Workspace | null;
   /** Current issue facts for the check environment. */
@@ -553,6 +553,8 @@ export function createGuard(params: GuardParams): TransitionGuard {
     {
       const records: CheckRecord[] = [];
       const failures: Array<{ index: number; check: EntryCheck; record: CheckRecord; result: HookResult }> = [];
+      // What the column may still spend waiting for locks, shared by its checks.
+      let waitBudgetMs = columnWaitBudgetMs(checks, params.config.claude.turnTimeoutMs);
       for (const [index, check] of checks.entries()) {
         const entry = gate.checks[index] as GateCheck;
         const label = checkLabel(target, check);
@@ -577,9 +579,11 @@ export function createGuard(params: GuardParams): TransitionGuard {
         const result = await params.manager.runScript(check.name === null ? `check:${target}` : `check:${target}:${check.name}`, check.command, workspace, params.issue(), {
           signal: params.signal,
           timeoutMs: check.timeoutMs,
-          env: { ...extra, SYMPHONY_ROLE: role, SYMPHONY_TARGET_STATE: target, SYMPHONY_CHECK_TIMEOUT_MS: String(check.timeoutMs), ...(check.name !== null ? { SYMPHONY_CHECK_NAME: check.name } : {}) },
+          lockExtensionMs: waitBudgetMs,
+          env: { ...extra, SYMPHONY_CHECK_WAIT_BUDGET_MS: String(waitBudgetMs), SYMPHONY_ROLE: role, SYMPHONY_TARGET_STATE: target, SYMPHONY_CHECK_TIMEOUT_MS: String(check.timeoutMs), ...(check.name !== null ? { SYMPHONY_CHECK_NAME: check.name } : {}) },
         });
         await pending.settle();
+        waitBudgetMs -= result.lockWaitMs ?? 0;
         const decision = decide(label, result, tool);
         const skipped = decision.allow && result.exitCode === CHECK_SKIPPED_EXIT;
         const record: CheckRecord = {

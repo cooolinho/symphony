@@ -995,6 +995,23 @@ export function maxColumnCheckMs(checks: Pick<ChecksConfig, 'onEnter'>): number 
   return Math.max(0, ...[...checks.onEnter.values()].map(columnCheckMs));
 }
 
+/** Kept free of `claude.turn_timeout_ms`, and added to a tool call that runs checks, for the work around them. */
+export const CHECK_WAIT_MARGIN_MS = 60_000;
+
+/**
+ * How long the checks of one column may wait for locks together: what `claude.turn_timeout_ms` leaves beside their
+ * time limits, so waiting and running stay below it.
+ */
+export function columnWaitBudgetMs(checks: readonly EntryCheck[], turnTimeoutMs: number): number {
+  return Math.max(0, turnTimeoutMs - columnCheckMs(checks) - CHECK_WAIT_MARGIN_MS);
+}
+
+/** The time limit of a tool call that runs entry checks: the longest column, with its waiting time. */
+export function checkToolTimeoutMs(checks: Pick<ChecksConfig, 'timeoutMs' | 'onEnter'>, turnTimeoutMs: number): number {
+  const columns = [...checks.onEnter.values()].map((column) => columnCheckMs(column) + columnWaitBudgetMs(column, turnTimeoutMs));
+  return Math.max(checks.timeoutMs, ...columns) + CHECK_WAIT_MARGIN_MS;
+}
+
 /**
  * One `checks.on_enter` value: a script (string), one named check (`{name, command, timeout_ms}`) or a list of
  * either. `checks.on_enter` is shell code and keeps its `$VAR`s, so `name` and `timeout_ms` are resolved here.
