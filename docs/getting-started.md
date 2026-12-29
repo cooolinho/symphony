@@ -64,8 +64,8 @@ npm install
    `Security review` is used by the [security auditor](configuration.md#the-security-auditor) and is required on the
    board as well (`unknown board column "Security review"` otherwise); it stays empty for issues that need no audit.
    To run bug issues without the test stage, see [Bug issues](usage.md#bug-issues-the-bugfix-profile). With the default
-   of 3 agent slots the test engineer and the issue analyst share one slot; allow 4 (`SYMPHONY_MAX_CONCURRENT_AGENTS`)
-   to run them side by side. `npm run repo-init -- --task board` adds missing columns to the board for you.
+   of 3 agent slots the test engineer and the issue analyst share one open slot; allow 4 (`SYMPHONY_MAX_CONCURRENT_AGENTS`)
+   to run them side by side. With 2 slots every stage still gets its turn. `npm run repo-init -- --task board` adds missing columns to the board for you.
 3. Note the **board number** from the URL, e.g. `10` from `https://github.com/users/yourname/projects/10`.
 4. Add issues: on the board via **+ Add item** and then `#` for an issue of your repository, or in an issue's sidebar
    under **Projects**. Symphony only works on real issues, not on drafts or pull requests.

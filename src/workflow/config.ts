@@ -96,7 +96,8 @@ export interface AgentConfig {
   maxConcurrentAgentsByState: ReadonlyMap<string, number>;
   /**
    * Slots kept free for a role (`roles` names) while it runs fewer sessions than reserved; only positive counts of
-   * configured roles. Ignored while their sum exceeds `maxConcurrentAgents` (see `activeReservations`).
+   * configured roles. They hold at most `maxConcurrentAgents − 1` slots (see `heldForOtherRoles`), and are ignored while
+   * their sum exceeds `maxConcurrentAgents` (see `reservationProblem`).
    */
   reservedSlotsByRole: ReadonlyMap<string, number>;
   /** Liquid template for continuation turns; null uses the built-in text. */

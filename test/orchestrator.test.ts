@@ -4224,26 +4224,44 @@ describe('reserved slots by role', () => {
     await s.orchestrator.shutdown(1_000);
   });
 
-  it('reports a role that results lead to but no slot reaches, and logs it once', async () => {
+  it('holds one of 2 slots, as the dispatch plan does: a /plan issue, then a reviewer on the second (#710)', async () => {
     const lines: string[] = [];
     const logger = Logger.create({ sinks: [{ name: 'memory', write: (line) => lines.push(line) }], level: 'debug' });
-    const base = front({ max_concurrent_agents: 2 });
-    const withTesting = {
-      ...base,
-      tracker: { ...base.tracker, active_states: ['Ready', 'In progress', 'Testing', 'Agent review'] },
-      roles: {
-        ...base.roles,
-        developer: { states: ['Ready', 'In progress'], result: 'implementation', on_result: { done: 'Testing', blocked: 'Blocked' }, may_move_to: ['Testing', 'Blocked'] },
-        'test-engineer': { states: ['Testing'], result: 'test', on_result: { passed: 'Agent review', failed: 'In progress', blocked: 'Blocked' }, may_move_to: ['Agent review', 'In progress', 'Blocked'] },
-      },
-    };
-    const s = setup({ runner: hanging(), front: withTesting, issues: ready(1), logger });
+    const plan = (id: string) => makeIssue({ id, state: 'Ready', priority: 1, description: '/plan\nitems' });
+    const s = setup({ runner: hanging(), front: front({ max_concurrent_agents: 2 }), issues: [plan('plan-1'), plan('plan-2')], logger });
     await s.orchestrator.tickNow();
-    await until(() => snapshot(s).running.length === 1, 3_000, 'one developer');
+    await until(() => s.runner.sessions.length === 1, 3_000, 'one planner');
     await s.orchestrator.tickNow();
-    const problem = 'role test-engineer never starts in Testing: the reservations of the other roles (developer 1 + reviewer 1 = 2) take every one of the 2 agent slots; raise the limit or reserve a slot for test-engineer';
-    assert.deepEqual(snapshot(s).limits.slot_problems, [problem]);
-    assert.equal(lines.filter((line) => line.includes(problem)).length, 1, 'logged once');
+    assert.equal(s.runner.sessions.length, 1, 'the second slot is held');
+    assert.equal(snapshot(s).queue.find((item) => item.issue_id === 'plan-2')?.reason?.code, 'reserved_for_role');
+
+    s.tracker.issues.set('review', makeIssue({ id: 'review', state: 'Agent review', priority: 4 }));
+    await s.orchestrator.tickNow();
+    await until(() => s.runner.sessions.length === 2, 3_000, 'reviewer started');
+    assert.deepEqual(runningRoles(s), [['plan-1', 'planner'], ['review', 'reviewer']]);
+    assert.deepEqual(snapshot(s).limits.slot_problems, []);
+    assert.ok(!lines.some((line) => line.includes('never starts')));
+    await s.orchestrator.shutdown(1_000);
+  });
+
+  it('gives the second of 2 slots to a /plan issue while a developer runs (#710)', async () => {
+    const s = setup({ runner: hanging(), front: front({ max_concurrent_agents: 2 }), issues: ready(1) });
+    await s.orchestrator.tickNow();
+    await until(() => s.runner.sessions.length === 1, 3_000, 'one developer');
+    s.tracker.issues.set('plan-1', makeIssue({ id: 'plan-1', state: 'Ready', priority: 1, description: '/plan\nitems' }));
+    await s.orchestrator.tickNow();
+    await until(() => s.runner.sessions.length === 2, 3_000, 'planner started');
+    assert.deepEqual(runningRoles(s), [['dev-1', 'developer'], ['plan-1', 'planner']]);
+    await s.orchestrator.shutdown(1_000);
+  });
+
+  it('lets the dashboard reservations take precedence with 2 slots (#710)', async () => {
+    const plan = (id: string) => makeIssue({ id, state: 'Ready', priority: 1, description: '/plan\nitems' });
+    const s = setup({ runner: hanging(), front: front({ max_concurrent_agents: 2 }), issues: [plan('plan-1'), plan('plan-2')] });
+    assert.equal((await s.orchestrator.updateAgentSettings({ reserved_slots_by_role: { developer: 0, reviewer: 0 } })).ok, true);
+    await s.orchestrator.tickNow();
+    await until(() => s.runner.sessions.length === 2, 3_000, 'two planners');
+    assert.deepEqual(runningRoles(s), [['plan-1', 'planner'], ['plan-2', 'planner']]);
     await s.orchestrator.shutdown(1_000);
   });
 

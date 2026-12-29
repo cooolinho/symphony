@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { planDispatch, planTime, type PlanInput, type PlanRetry } from '../src/orchestrator/dispatch-plan.ts';
+import { limitsJson, NO_LIMIT_OVERRIDE } from '../src/orchestrator/limits.ts';
 import type { Issue } from '../src/tracker/types.ts';
 import { baseFront, makeIssue, makeWorkflow, tempDir } from './helpers.ts';
 
@@ -342,6 +343,58 @@ describe('dispatch plan', () => {
         [3, 'dev-1', 'next', 'start', 'ready'],
         [4, 'dev-2', 'next', 'start', 'ready'],
       ]);
+    });
+
+    describe('with 2 slots, one stays open to every role (#710)', () => {
+      const two = () => {
+        const base = front({ max_concurrent_agents: 2 });
+        return {
+          ...base,
+          tracker: { ...base.tracker, active_states: ['Ready', 'In progress', 'Analysis', 'Testing', 'Agent review'] },
+          roles: { ...base.roles, 'issue-analyst': { states: ['Analysis'], read_only: true }, 'test-engineer': { states: ['Testing'] } },
+        };
+      };
+      const candidates: Record<string, Issue> = {
+        developer: makeIssue({ id: 'developer', state: 'Ready' }),
+        reviewer: makeIssue({ id: 'reviewer', state: 'Agent review' }),
+        'issue-analyst': makeIssue({ id: 'issue-analyst', state: 'Analysis' }),
+        'test-engineer': makeIssue({ id: 'test-engineer', state: 'Testing' }),
+        planner: makeIssue({ id: 'planner', state: 'Ready', description: '/plan\nitems' }),
+      };
+
+      for (const role of ['developer', 'reviewer']) {
+        it(`gives the second slot next to the issue analyst to the ${role}, not to the test engineer`, () => {
+          const running = [{ state: 'Analysis', role: 'issue-analyst' }];
+          const waiting = planDispatch(input({ running, candidates: [candidates['test-engineer']!] }, two()));
+          assert.deepEqual(rows(waiting), [[1, 'test-engineer', 'next', 'wait', 'reserved_for_role']]);
+          assert.equal(waiting[0]?.reason.text, 'the free slot is reserved for developer, reviewer');
+          const plan = planDispatch(input({ running, candidates: [candidates[role]!] }, two()));
+          assert.deepEqual(rows(plan), [[1, role, 'next', 'start', 'ready']]);
+        });
+
+        it(`gives the second slot next to a running ${role} to every role`, () => {
+          const running = [{ state: role === 'developer' ? 'In progress' : 'Agent review', role }];
+          for (const [id, issue] of Object.entries(candidates)) {
+            const plan = planDispatch(input({ running, candidates: [issue] }, two()));
+            assert.deepEqual(rows(plan), [[1, id, 'next', 'start', 'ready']]);
+          }
+        });
+      }
+
+      it('starts every role on an idle instance, for any limit and any reservations', () => {
+        for (let max = 1; max <= 6; max++) {
+          for (let developer = 0; developer <= 6; developer++) {
+            for (let reviewer = 0; reviewer <= 6; reviewer++) {
+              const config = makeWorkflow(baseFront(tempDir(), { ...two(), agent: { max_concurrent_agents: max, reserved_slots_by_role: { developer, reviewer } } })).config;
+              for (const [id, issue] of Object.entries(candidates)) {
+                const [item] = planDispatch({ ...input({ candidates: [issue] }), config });
+                assert.equal(item?.decision, 'start', `${id} at ${max} slots, reserved ${developer}/${reviewer}`);
+              }
+              assert.deepEqual(limitsJson(config, NO_LIMIT_OVERRIDE).slot_problems, []);
+            }
+          }
+        }
+      });
     });
 
     it('ignores reservations that add up to more than the limit', () => {

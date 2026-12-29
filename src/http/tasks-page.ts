@@ -459,13 +459,6 @@ export const TASKS_JS = `
         if (taskSlotBusy) reset.disabled = true;
         nodes.push(reset);
       }
-      const reservedRoles = Object.entries(limits.reserved_slots_by_role || {});
-      let reservedSum = 0;
-      for (const [, r] of reservedRoles) reservedSum += r.effective;
-      const unreserved = reservedRoles.filter(([, r]) => r.effective === 0).map(([role]) => role);
-      if (!limits.reservation_problem && reservedSum > 0 && reservedSum >= total.effective && total.effective > 0 && unreserved.length > 0) {
-        notes.push(el('span', 'Alle Slots reserviert: ' + unreserved.join(', ') + ' starten nur mit mehr Slots', 'task-slot-note'));
-      }
       if (total.effective === 0) {
         notes.push(el('span', 'Limit 0: neue Starts pausiert' + (running > 0 ? ', ' + running + ' laufen weiter' : ''), 'task-slot-note'));
       } else if (running > total.effective) {
