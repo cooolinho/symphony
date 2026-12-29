@@ -1199,6 +1199,23 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
     for (const file of ['tests/Browser/DTest.php', 'tests/Unit/Slow/BTest.php', 'app/ETest.php']) assert.ok(result.out.includes(`\n  ${file}\n`), file);
   });
 
+  it('matches a pattern in a suite path per directory level, like PHPUnit', () => {
+    const cases: [string, string[], string[]][] = [
+      ['<directory>modules/*/tests</directory>', ['modules/Blog/tests/ATest.php', 'modules/Blog/tests/Unit/BTest.php'], ['modules/Blog/stubs/tests/CTest.php', 'modules/tests/DTest.php']],
+      ['<directory>tests</directory><exclude>tests/*/Slow</exclude>', ['tests/Feature/Api/Slow/ATest.php', 'tests/Slow/BTest.php'], ['tests/Feature/Slow/CTest.php']],
+      ['<directory>modules/**/tests</directory>', ['modules/tests/ATest.php', 'modules/Blog/tests/BTest.php', 'modules/Blog/Api/tests/CTest.php'], ['modules/Blog/DTest.php']],
+      ['<directory>tests/Unit</directory>', ['tests/Unit/ATest.php'], ['tests/UnitOld/BTest.php', 'packages/tests/Unit/CTest.php']],
+    ];
+    for (const [entries, runs, leftOut] of cases) {
+      const phpunit = `<phpunit><testsuites><testsuite name="All">${entries}</testsuite></testsuites></phpunit>`;
+      const f = fixture({ main: { 'phpunit.xml': phpunit }, branch: Object.fromEntries([...runs, ...leftOut].map((file) => [file, '<?php'])) });
+      const result = run(f);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f).sort(), [...runs].sort(), entries);
+      for (const file of leftOut) assert.ok(result.out.includes(`\n  ${file}\n`), file);
+    }
+  });
+
   it('reads suite paths with a ">" in an attribute, the app root and doubled slashes', () => {
     const suite = (entry: string) => `<phpunit><testsuites><testsuite name="All">${entry}</testsuite></testsuites></phpunit>`;
     for (const entry of [

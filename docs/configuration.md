@@ -1617,7 +1617,8 @@ selection.
 | Tests, `--full` | `test` | `php artisan test` |
 
 **Test selection of the fast gate.** The new and changed test files (`*Test.php`) that belong to a test suite of
-`phpunit.xml` or `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites: everything below `tests/`)
+`phpunit.xml` or `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites: everything below `tests/`;
+`*` in a path stands for one directory level, `**` for any number)
 run after `php artisan config:clear`, each in a call of its own: several paths in one call fail with `--parallel`, and
 PHPUnit 9 silently reads only the first. All of them run, also after a failure. Deleted files do not run; changed
 `*Test.php` files outside the suites are named, not run, and so is a file whose own class is abstract (`BaseTest.php`

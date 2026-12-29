@@ -327,13 +327,30 @@ suite_entries() {
   ' "$1"
 }
 
-# Whether a test suite contains the file. The paths are patterns (modules/*/tests).
+# Whether the pattern names the path or a directory above it. Like in PHPUnit, * stays inside one path segment
+# (modules/*/tests) and ** stands for any number of them.
+covers_path() {
+  local pattern=$1 path=$2 segment rest=""
+  [ -n "$pattern" ] || return 0
+  segment=${pattern%%/*}
+  case "$pattern" in */*) rest=${pattern#*/} ;; esac
+  if [ "$segment" = '**' ]; then
+    while ! covers_path "$rest" "$path"; do
+      case "$path" in */*) path=${path#*/} ;; *) return 1 ;; esac
+    done
+    return 0
+  fi
+  # shellcheck disable=SC2053 # the segment is a pattern
+  [[ -n "$path" && "${path%%/*}" == $segment ]] || return 1
+  case "$path" in */*) path=${path#*/} ;; *) path="" ;; esac
+  covers_path "$rest" "$path"
+}
+
+# Whether a test suite contains the file.
 in_test_suite() {
   local file=$1 number kind entry in="" out=""
   while read -r number kind entry; do
-    [ "$entry" = . ] && entry="*"
-    # shellcheck disable=SC2053 # the entry is a pattern
-    if [[ "$file" == $entry || "$file" == $entry/* ]]; then
+    if [ "$entry" = . ] || covers_path "$entry" "$file"; then
       if [ "$kind" = exclude ]; then out="$out $number"; else in="$in $number"; fi
     fi
   done <<< "$suites"
