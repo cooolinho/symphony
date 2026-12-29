@@ -202,7 +202,7 @@ checks:
 |---|---|
 | `name` | Lowercase letters, digits, `.`, `_`, `-` (at most 50), unique per column. The script sees it as `SYMPHONY_CHECK_NAME`. |
 | `command` | The bash script, run like a plain one. |
-| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`; what is left is their budget for [waiting for locks](#repository-checks-checksreposh). |
+| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`; what is left, minus 60 s, is their budget for [waiting for locks](#repository-checks-checksreposh). |
 
 - **Order and failures.** The checks run one after the other. A failing check (exit 1) does not stop the others: the
   agent gets every failure in one answer, each under a header `== <name>: failed (exit 1, 6m12s) ==`, sharing the
@@ -1607,8 +1607,9 @@ of the named check `ci` before `In review`.
 The app directory is `$SYMPHONY_LARAVEL_APP_PATH`; without it, the script uses the current directory, or the single
 first-level subdirectory that holds an app (`artisan` plus `composer.json`, like Symphony's detection — `vendor/` and
 `node_modules/` never count). With several such subdirectories it exits 2 and asks for `SYMPHONY_LARAVEL_APP_PATH`.
-Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on PHP files changed against the base branch (`SYMPHONY_BASE_BRANCH`, else `origin/HEAD`; exit 2 when that branch is missing on `origin`),
-style, static analysis, tests.
+Steps, in order: clean tree, `git fetch` and everything pushed, `php -l` on PHP files changed against the base branch
+(`SYMPHONY_BASE_BRANCH`, else `origin/HEAD`; exit 2 when that branch is missing on `origin`), style, static analysis,
+tests.
 
 | Step | Composer script (preferred) | Fallback |
 |---|---|---|

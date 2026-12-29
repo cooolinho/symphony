@@ -540,8 +540,9 @@ the `MCP_TOOL_TIMEOUT` environment variable, else 100 000 000 ms (about 28 hours
 idle timeout. Sources: the `timeout` docs of `createSdkMcpServer` and `McpSdkServerConfig` in the SDK's `sdk.d.ts`
 ("Overrides the MCP_TOOL_TIMEOUT environment variable for this server"), `sdk.mjs` forwarding it to the CLI as
 `{type: "sdk", name, timeout}`, and the CLI's resolver (`timeout ?? MCP_TOOL_TIMEOUT ?? 1e8`, clamped to
-1000 ms–2³¹−1). Symphony therefore sets `timeout` on its `tracker` server to 60000 ms more than the longest column of entry checks may
-take, its [wait for locks](configuration.md#repository-checks-checksreposh) included (at least `checks.timeout_ms`), unless
+1000 ms–2³¹−1). Symphony therefore sets `timeout` on its `tracker` server to 60000 ms more than the longest column of
+entry checks may take, its [wait for locks](configuration.md#repository-checks-checksreposh) included (at least
+`checks.timeout_ms`), unless
 `claude.env` sets `MCP_TOOL_TIMEOUT`; then that value applies. `claude.turn_timeout_ms` must stay above
 `checks.timeout_ms` (validated when `checks.timeout_ms` is set), because the turn timer does not re-arm while a tool
 call is pending.
