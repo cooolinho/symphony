@@ -1616,7 +1616,7 @@ environment beats `.env` and the `<env>` entries of `phpunit.xml`), runs `php ar
 `php artisan migrate --force`, then the tests, and drops the database on exit. `hooks/laravel-db-drop.sh` in
 `before_remove` drops a leftover of a killed check. The MySQL server of the compose profile `ci` serves this.
 With `SYMPHONY_CI_PARALLEL=<n>` the tests run in `n` processes (`php artisan test --parallel --processes=<n>
---drop-databases`; with MySQL each process gets `<database>_test_<n>`, which the script drops on exit as well, since
+--drop-databases`, or the same arguments to a composer `test` script, see below; with MySQL each process gets `<database>_test_<n>`, which the script drops on exit as well, since
 `--drop-databases` keeps them when tests fail). That needs
 `brianium/paratest`: a project that requires it, in a workspace whose `vendor/` predates it, gets it through
 `composer update brianium/paratest` first, but only when `composer.lock` is not tracked (the tree must stay clean).
@@ -1624,7 +1624,8 @@ Without paratest the tests run in one process, with a note.
 
 **Timings and host load.** Once the environment checks passed, the script prints `host load at start (1/5/15 min): …,
 <n> CPUs` (from `/proc/loadavg` and `nproc`; `unknown` where they are missing) and, before the tests, `tests: <n>
-process(es), database sqlite|mysql`. The last lines of the output are `host load at end …` and a `steps:` block with
+process(es), database sqlite|mysql` (with a composer `test` script that does not get the number from the check: `tests:
+composer script test, database …`). The last lines of the output are `host load at end …` and a `steps:` block with
 one line per step (`php -l`, style, static analysis, `php artisan config:clear`/`migrate`, tests) in the form
 `  <name>  <duration>  <ok|failed>`. They come last on every exit after the steps began, also after a failing step, so
 they survive when the guard shortens the output from the front. On a timeout the guard terminates the script
@@ -1642,11 +1643,26 @@ A cached result keeps the output of the original run.
 The fast gate (without `--full`) tests in parallel with `SYMPHONY_TEST_PARALLEL=<n>` in Symphony's environment
 (`php artisan test --parallel --processes=<n>`, on SQLite, so without `--drop-databases`), when `vendor/bin/paratest`
 exists. It never installs anything: without paratest the tests run in one process, with a note. An invalid value (not a
-positive integer) is an environment problem (exit 2). A `test` script in `composer.json` takes precedence over both
-variables; `--full` reads only `SYMPHONY_CI_PARALLEL`.
+positive integer) is an environment problem (exit 2). `--full` reads only `SYMPHONY_CI_PARALLEL`.
+
+**With a composer `test` script** the variables apply only when the script ends in `@php artisan test` (options such as
+`--testsuite Unit` are kept; `Composer\Config::disableProcessTimeout` does not count as a step). Composer appends
+arguments to *every* step not marked `@no_additional_args`, so:
+
+| The steps before `@php artisan test` | What runs |
+|---|---|
+| none, or all marked `@no_additional_args` | `composer run-script test -- --parallel --processes=<n>` (`--full`: also `--drop-databases`) |
+| only `@php artisan config:clear …` (Laravel's default) | each step directly with `php`, the arguments only on `artisan test`; the first failing step stops the check |
+
+Every other script runs unchanged, and the output says why (`SYMPHONY_TEST_PARALLEL is ignored: the composer script
+test …`, no process count): it sets `--parallel`, `-p` or `--processes` itself; it does not end in `@php artisan test`
+(Pest or PHPUnit called directly get no arguments: PHPUnit has no `--parallel`, and `pest --parallel` does not set up
+Laravel's test database per process); it runs other commands before it (also `@script` references and `@putenv`); it uses
+shell syntax, quotes, variables or `--`; its last step is marked `@no_additional_args`; or `jq` cannot read it.
+Without the variable the script runs as `composer run-script test`.
 
 Composer scripts are detected with `composer run-script --list`, which lists exactly the scripts defined in
-`composer.json` (without Composer, none are used). A `test` script can run the suite in parallel, e.g.
+`composer.json` (without Composer, none are used). A `test` script can also run the suite in parallel itself, e.g.
 `@php artisan test --parallel` with `brianium/paratest`; start it with `Composer\Config::disableProcessTimeout`, or
 Composer stops it after 300 s. The script never modifies tracked files, and prints only the tail (about 4000
 characters) of a failing step, since the guard forwards at most 6000 characters. For failing tests it adds a list of

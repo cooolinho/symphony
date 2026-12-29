@@ -77,7 +77,7 @@ function write(root: string, name: string, content: string, mode?: number): void
 }
 
 /** A Laravel-looking app on a pushed feature branch, with fake php/composer and vendor/bin tools. */
-function fixture(options: { scripts?: Record<string, string>; phpstan?: boolean; vendor?: boolean; appDir?: string } = {}): Fixture {
+function fixture(options: { scripts?: Record<string, string | string[]>; phpstan?: boolean; vendor?: boolean; appDir?: string } = {}): Fixture {
   const base = tempDir('symphony-checks-');
   const origin = path.join(base, 'origin.git');
   const seed = path.join(base, 'seed');
@@ -776,6 +776,109 @@ describe('checks/laravel.sh SYMPHONY_TEST_PARALLEL, edge cases', () => {
   it('does not validate SYMPHONY_TEST_PARALLEL in --full', () => {
     const result = run(fixture(), { SYMPHONY_TEST_PARALLEL: 'many' }, undefined, ['--full']);
     assert.equal(result.status, 0, result.out);
+  });
+});
+
+describe('checks/laravel.sh parallel tests with a composer test script (#704)', () => {
+  const STANDARD = ['@php artisan config:clear --ansi', '@php artisan test'];
+  const MODES = [
+    { mode: 'fast gate', variable: 'SYMPHONY_TEST_PARALLEL', args: [] as string[], extra: ['--parallel', '--processes=2'] },
+    { mode: '--full', variable: 'SYMPHONY_CI_PARALLEL', args: ['--full'], extra: ['--parallel', '--processes=2', '--drop-databases'] },
+  ];
+  const app = (test: string | string[], paratest = true) => {
+    const f = fixture({ scripts: { test } });
+    if (paratest) write(f.repo, 'vendor/bin/paratest', FAKE_TOOL('paratest'), 0o755);
+    return f;
+  };
+  /** The calls that run the tests or a step before them: composer run-script test and php artisan. */
+  const testRuns = (f: Fixture) =>
+    calls(f)
+      .filter((call) => (call[0] === 'composer' && call[2] === 'test') || (call[0] === 'php' && call[1] === 'artisan'))
+      .map((call) => call.join(' '));
+
+  for (const { mode, variable, args, extra } of MODES) {
+    const go = (f: Fixture, env: NodeJS.ProcessEnv = {}) => run(f, { [variable]: '2', ...env }, f.repo, args);
+
+    it(`hands the arguments to a script that only runs artisan test (${mode})`, () => {
+      for (const script of [
+        '@php artisan test',
+        ['Composer\\Config::disableProcessTimeout', '@php artisan test'],
+        ['@php artisan config:clear @no_additional_args', 'npm run build @no_additional_args', '@php artisan test --compact'],
+      ]) {
+        const f = app(script);
+        const result = go(f);
+        assert.equal(result.status, 0, result.out);
+        assert.deepEqual(testRuns(f), [`composer run-script test -- ${extra.join(' ')}`]);
+        assert.match(result.out, /tests in 2 parallel processes/);
+        assert.match(result.out, /^tests: 2 process\(es\), database sqlite$/m);
+      }
+    });
+
+    it(`runs the steps of Laravel's default script itself, config:clear without the arguments (${mode})`, () => {
+      const f = app(STANDARD);
+      const result = go(f);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f), ['php artisan config:clear --ansi', `php artisan test ${extra.join(' ')}`]);
+      assert.match(result.out, /tests in 2 parallel processes/);
+    });
+  }
+
+  it('keeps the options of the script and reports failing tests', () => {
+    const f = app(['@php artisan config:clear --ansi', '@php artisan test --testsuite Unit']);
+    const result = run(f, { SYMPHONY_TEST_PARALLEL: '2', FAKE_TEST_FAIL: '1' });
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /composer test failed/);
+    assert.equal(testRuns(f).at(-1), 'php artisan test --testsuite Unit --parallel --processes=2');
+  });
+
+  it('stops with exit 1 and runs no tests when a step before artisan test fails', () => {
+    const f = app(STANDARD);
+    write(path.dirname(f.bin), 'bin/php', FAKE_PHP + "if (args[1] === 'config:clear') process.exit(1);\n", 0o755);
+    const result = run(f, { SYMPHONY_TEST_PARALLEL: '2' });
+    assert.equal(result.status, 1, result.out);
+    assert.match(result.out, /config:clear failed/);
+    assert.deepEqual(testRuns(f), ['php artisan config:clear --ansi']);
+  });
+
+  const IGNORED: [string | string[], RegExp][] = [
+    ['@php artisan test --parallel', /sets the parallelism itself/],
+    ['@php artisan test -p', /sets the parallelism itself/],
+    [['@php artisan config:clear', '@php artisan test --processes=4'], /sets the parallelism itself/],
+    ['vendor/bin/pest --parallel', /sets the parallelism itself/],
+    ['vendor/bin/pest', /does not end in @php artisan test/],
+    ['phpunit', /does not end in @php artisan test/],
+    [['@php artisan test', '@php artisan about'], /does not end in @php artisan test/],
+    [['@lint', '@php artisan test'], /runs other commands before artisan test/],
+    [['@putenv APP_ENV=testing', '@php artisan test'], /runs other commands before artisan test/],
+    [['@php artisan config:clear && rm -f x', '@php artisan test'], /runs other commands before artisan test/],
+    ['@php artisan test && echo done', /uses shell syntax/],
+    ['@php artisan test --filter="a b"', /uses shell syntax/],
+    ['@php artisan test -- --colors', /passes arguments after --/],
+    ['@php artisan test @no_additional_args', /takes no additional arguments/],
+  ];
+
+  it('runs any other script unchanged and names the variable and the reason', () => {
+    for (const [script, reason] of IGNORED) {
+      const f = app(script);
+      const result = run(f, { SYMPHONY_TEST_PARALLEL: '2' });
+      const label = JSON.stringify(script) + ': ' + result.out;
+      assert.equal(result.status, 0, label);
+      assert.deepEqual(testRuns(f), ['composer run-script test'], label);
+      assert.match(result.out, /^SYMPHONY_TEST_PARALLEL is ignored: /m, label);
+      assert.match(result.out, reason, label);
+      assert.match(result.out, /^tests: composer script test, database sqlite$/m, label);
+      assert.doesNotMatch(result.out, /parallel processes|process\(es\)/, label);
+    }
+  });
+
+  it('leaves the call unchanged without the variables and names no process count', () => {
+    for (const { args } of MODES) {
+      const f = app(STANDARD);
+      const result = run(f, {}, f.repo, args);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f), ['composer run-script test']);
+      assert.doesNotMatch(result.out, /ignored|parallel processes|process\(es\)/);
+    }
   });
 });
 
