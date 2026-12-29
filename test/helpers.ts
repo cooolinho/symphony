@@ -98,6 +98,8 @@ export class FakeTracker implements TrackerAdapter {
   openSubIssues?: (issue: Issue) => string[];
   /** Set to record the notices Symphony posts on an issue; trackers without it cannot comment. */
   commentOnIssue?: (issue: Issue, body: string) => Promise<void>;
+  /** Set to give the board an owner, mentioned by default when an issue is paused after entry-check timeouts. */
+  boardOwner?: () => string | null;
   /** Set to give the tracker issues that wait for pull request checks before auto_merge. */
   mergeWatch?: () => MergeWatch | null;
   /** Set to report a tracker API budget (health.tracker_api); trackers without it report null. */

@@ -441,3 +441,11 @@ describe('dispatch plan: paused repositories (#690)', () => {
     assert.equal(plan[0]?.reason.code, 'ready');
   });
 });
+
+describe('dispatch plan: issues paused after entry-check timeouts (#706)', () => {
+  it('names the timeout, not continuations, as the reason', () => {
+    const plan = planDispatch(input({ paused: [{ issue: makeIssue({ id: 'slow' }), source: 'check_timeout', continuations: 2 }] }));
+    assert.equal(plan[0]?.group, 'paused');
+    assert.equal(plan[0]?.reason.text, 'paused: the entry check timed out twice on the same commit; press Resume, change the issue on the board or push a new commit');
+  });
+});

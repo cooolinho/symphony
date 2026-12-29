@@ -2640,3 +2640,9 @@ describe('github_project Labels: line sync (#684)', () => {
     assert.equal(github.requests.filter((r) => r.op === 'SymphonyItemDetails').length, 2);
   });
 });
+
+describe('boardOwner (#706)', () => {
+  it('is the owner of the project board', () => {
+    assert.equal(adapter(new FakeGithub()).boardOwner?.(), 'acme');
+  });
+});

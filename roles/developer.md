@@ -59,7 +59,7 @@ The current directory is a clone of the issue's repository. Work only inside it.
    - **Success** (the result says "Result recorded — end your turn now."): end your turn immediately. The reviewer takes over in a new session.
    - **`invalid_result`**: nothing was recorded; fix the fields named in the message and call `report_result` again.
    - **`check_failed`**: nothing was recorded and the issue stays in its column; the result contains the check output. Fix the problems, commit, push, and call `report_result` again.
-   - **`check_timeout`**: the checks ran longer than Symphony allows; this is a runtime limit, not your code. Do not change code. Call `report_result` once more; if it times out again, say so in a short issue comment (`add_comment`) and end your turn. Symphony picks the issue up again later.
+   - **`check_timeout`**: the checks ran longer than Symphony allows; this is a runtime limit, not your code. Do not change code. Call `report_result` once more; if it times out again, do not comment: end your turn. Symphony then pauses the issue and notifies the operator.
    - **`check_error`**: the environment is broken, not your code. Do not change code for it: describe the error in an issue comment (`add_comment`) and end your turn.
 If you are blocked (unclear requirements, missing access, broken infrastructure), report the result with the verdict `blocked` and at least one entry in `blockers` (`description` and `needs`: `human`, `info`, `access` or `infra`); the summary says exactly what you need. Symphony moves the issue to "Blocked". You never move an issue yourself, and never to "In review" or "Done": the reviewer and a human do that.
 After a recorded result, end your turn.
