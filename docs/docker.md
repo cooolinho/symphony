@@ -554,8 +554,8 @@ then `docker compose up -d`. `symphony` waits until both sidecars are healthy (`
 - **One run at a time:** the shipped `ci` and `prod-smoke` run through `checks/repo.sh --lock`, one run of each per
   repository at a time; parallel test suites on one host slow each other into their timeout.
   `SYMPHONY_CHECK_LOCK_SCOPE=host` serialises them across repositories too, `host-all` lets only one of them run on the
-  host at a time (`ci` and `prod-smoke` share the lock), `SYMPHONY_CHECK_LOCK_WAIT_S` bounds the
-  wait (see [repository checks](configuration.md#repository-checks-checksreposh)).
+  host at a time (`ci` and `prod-smoke` share the lock), `SYMPHONY_CHECK_LOCK_WAIT_S` and what the time limits leave of
+  `claude.turn_timeout_ms` bound the wait (see [repository checks](configuration.md#repository-checks-checksreposh)).
 - **Resources:** `dind` is limited to 4 GB, `mysql` to 3 GB including its tmpfs (`SYMPHONY_DIND_MEM_LIMIT`,
   `SYMPHONY_MYSQL_MEM_LIMIT`; CPUs see [Resource limits](#resource-limits)). Image builds need disk space in `dind-data`.
 
