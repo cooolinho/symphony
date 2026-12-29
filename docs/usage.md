@@ -1016,12 +1016,13 @@ the host load and how many entry checks this instance ran at the same time. Unkn
 - Exit 75 (the check never ran, its lock was busy) neither counts nor resets.
 
 **How it goes on:** first remove the cause (raise `checks.timeout_ms`, or wait until the host is quieter). Then press
-**Resume**, **Retry now** or **Start now**, change the issue on the board (column, comment, label, edit), or push a new
+**Resume now**, **Retry now** or **Start now**, change the issue on the board (column, comment, label, edit), or push a new
 commit to its pull request. Each of them lifts the pause and starts the count at 1. Without one, the issue stays
-paused. If the label or the comment cannot be written, the pause stays and the log has a warning.
+paused. If the label or the comment cannot be written, the pause stays and the log has a warning. A failed comment is
+written again after the next restart of Symphony (the label goes out again with it); a failed label is not retried.
 
 **Restart:** the pause and the count are kept in `<logDir>/state/<repositories>.json`. A restart neither lifts the pause
-nor writes a second comment; only a comment that failed is tried once more.
+nor writes a second comment, as long as the first one was written.
 
 **Limitations:**
 
