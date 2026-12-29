@@ -366,6 +366,52 @@ describe('fast gate: compares against SYMPHONY_BASE_BRANCH, else origin/HEAD (C)
     assert.equal(result.status, 0, result.out);
     assert.deepEqual(testRuns(f), ['tests/Feature/MineTest.php']);
   });
+
+  /** The pipeline merges the base branch into the pull request branch: what came in with the merge is not the branch's change. */
+  for (const base of ['main', 'develop']) {
+    it(`selects only the branch's own test files after ${base} was merged into the branch`, () => {
+      const develop = base === 'develop' ? { write: { 'app/DevelopOnly.php': php('develop only class') } } : undefined;
+      const f = fixture({ develop });
+      change(f, { write: { 'tests/Feature/MineTest.php': php('my test') } });
+      // The seed is still on `base`: it moves on with a new, a changed and a renamed test and a global file.
+      commit(f.seed, f.appDir, {
+        rename: [['tests/Feature/RenameMeTest.php', 'tests/Feature/RenamedOnBaseTest.php']],
+        write: {
+          'app/LaterOnBase.php': php('later class'),
+          'tests/Feature/LaterOnBaseTest.php': php('later test'),
+          'tests/Unit/ChangedTest.php': php('changed on the base branch'),
+          'composer.lock': '{"packages":[{"name":"later/package"}]}\n',
+        },
+      }, 'base moves on');
+      git(f.seed, 'push', '-q', f.origin, base);
+      git(f.repo, 'fetch', '-q', 'origin');
+      git(f.repo, 'merge', '-q', '--no-edit', `origin/${base}`);
+      git(f.repo, 'push', '-q');
+      const result = run(f, base === 'develop' ? { SYMPHONY_BASE_BRANCH: base } : {});
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f), ['tests/Feature/MineTest.php']);
+      assertLine(result.out, header(1, base));
+      assert.doesNotMatch(result.out, /^tests: note:/m, 'a global file the base branch changed is not the branch\'s change');
+      assert.equal(step(result.out), '1 changed test file(s)');
+      assert.ok(!calls(f).some((c) => c.cmd.join(' ') === 'php -l app/LaterOnBase.php'), 'lint skips what the merge brought in');
+    });
+  }
+
+  it('selects a test file whose merge conflict with the base branch the pull request resolved', () => {
+    const f = fixture();
+    change(f, { write: { 'tests/Unit/ChangedTest.php': php('changed by the branch') } });
+    commit(f.seed, f.appDir, { write: { 'tests/Unit/ChangedTest.php': php('changed by main'), 'tests/Feature/LaterOnMainTest.php': php('later') } }, 'main moves on');
+    git(f.seed, 'push', '-q', f.origin, 'main');
+    git(f.repo, 'fetch', '-q', 'origin');
+    assert.throws(() => git(f.repo, 'merge', '-q', '--no-edit', 'origin/main'), 'the merge conflicts');
+    put(f.app, 'tests/Unit/ChangedTest.php', php('resolved by the branch'));
+    git(f.repo, 'add', '-A');
+    git(f.repo, 'commit', '-q', '--no-edit');
+    git(f.repo, 'push', '-q');
+    const result = run(f);
+    assert.equal(result.status, 0, result.out);
+    assert.deepEqual(testRuns(f), ['tests/Unit/ChangedTest.php']);
+  });
 });
 
 describe('fast gate: exactly the new and changed test files (D)', () => {
