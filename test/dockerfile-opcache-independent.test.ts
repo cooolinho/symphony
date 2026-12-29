@@ -48,6 +48,8 @@ function env(extra: Record<string, string> = {}, scan?: string): NodeJS.ProcessE
   const base = { ...process.env };
   delete base.PHP_INI_SCAN_DIR;
   delete base.PHPRC;
+  // Xdebug (on the GitHub runner) puts a `Command line code:1:` line before `var_dump`.
+  base.XDEBUG_MODE = 'off';
   return { ...base, ...extra, ...(scan === undefined ? {} : { PHP_INI_SCAN_DIR: `:${scan}` }) };
 }
 
