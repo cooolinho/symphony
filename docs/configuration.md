@@ -173,7 +173,7 @@ checks:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `timeout_ms` | `hooks.timeout_ms` | Limit per script run; must be below `claude.turn_timeout_ms`. A timed-out or aborted script's whole process group is killed; a timeout returns `check_timeout`. May come from a variable, e.g. `${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}`. The second timeout in a row on the same commit pauses the issue ([repeated entry-check timeouts](usage.md#repeated-entry-check-timeouts)). |
+| `timeout_ms` | `hooks.timeout_ms` | Limit per script run, without the [wait for a lock](#repository-checks-checksreposh); must be below `claude.turn_timeout_ms`. A timed-out or aborted script's whole process group is killed; a timeout returns `check_timeout`. May come from a variable, e.g. `${SYMPHONY_CHECKS_TIMEOUT_MS:-1800000}`. The second timeout in a row on the same commit pauses the issue ([repeated entry-check timeouts](usage.md#repeated-entry-check-timeouts)). |
 | `timeout_mention` | owner of the board | Whom the comment of that pause mentions: a GitHub login or `org/team`, with or without `@`. |
 | `retries` | `0` | Extra attempts after a failed check, `0`–`3`. |
 | `on_enter` | `{}` | Map of column name (matched trimmed and case-insensitively) to what must pass to enter it: a bash script, a [named check](#named-checks), or a list of either, run in order. |
@@ -202,7 +202,7 @@ checks:
 |---|---|
 | `name` | Lowercase letters, digits, `.`, `_`, `-` (at most 50), unique per column. The script sees it as `SYMPHONY_CHECK_NAME`. |
 | `command` | The bash script, run like a plain one. |
-| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`. |
+| `timeout_ms` | Its own limit (default `checks.timeout_ms`); may come from a variable. The script sees it as `SYMPHONY_CHECK_TIMEOUT_MS`. The checks of one column run in one tool call, so their sum must stay below `claude.turn_timeout_ms`; what is left, minus 60 s, is their budget for [waiting for locks](#repository-checks-checksreposh). |
 
 - **Order and failures.** The checks run one after the other. A failing check (exit 1) does not stop the others: the
   agent gets every failure in one answer, each under a header `== <name>: failed (exit 1, 6m12s) ==`, sharing the
@@ -255,10 +255,17 @@ without one it exits 78. First it requires a clean tree with everything pushed, 
   side by side either (for a host that one CI run fills).
   The fast gate `checks/laravel.sh` takes the same kind of lock under the name `quick`: with `host-all` it also waits
   for `ci` and `prod-smoke`. A check started under a lock never waits for that same lock again.
-  The wait is bounded so the run keeps its time: at most `SYMPHONY_CHECK_LOCK_WAIT_S` seconds (default `900`) and
-  never more than half of the check's `timeout_ms`. A wait that ends without the lock exits **75** (busy): the check
-  did not run, the agent ends its turn, and Symphony continues the issue after a backoff (see below).
-  While the lock is held the run itself still counts against `timeout_ms`; size it for wait plus run.
+  **`timeout_ms` measures the run after the lock; the wait has its own limit.** A run waits at most
+  `SYMPHONY_CHECK_LOCK_WAIT_S` seconds (default `900`), never more than half of the check's `timeout_ms`, and never
+  more than the column's waiting budget: `claude.turn_timeout_ms` minus the sum of the column's `timeout_ms` minus 60
+  seconds, shared by its checks. With the shipped values (1200 s + 1800 s of 3600 s) that is 540 s for `ci` and
+  `prod-smoke` together. A column whose limits leave nothing of `turn_timeout_ms` does not wait at all. A wait that
+  ends without the lock exits **75** (busy): the check did not run, the agent ends its turn, and Symphony continues the
+  issue after a backoff (see below). A run that gets the lock has its whole `timeout_ms`; if it exceeds that, it is a
+  `check_timeout` like any other.
+  The script gets the budget as `SYMPHONY_CHECK_WAIT_BUDGET_MS` and reports the lock with the line `locked` on the
+  descriptor `SYMPHONY_CHECK_LOCK_FD`; the time limit restarts once, and the descriptor is closed before the
+  repository's check runs. A locking script of your own can do the same.
 - With `SYMPHONY_CI_DOCKER_HOST` (the compose profile `ci`, see [docker.md](docker.md)) the script gets
   `DOCKER_HOST`, `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` for the CI Docker daemon, and `SYMPHONY_DOCKER_HOST_IP`,
   the address of ports that daemon publishes. Agents never get these variables.
@@ -1646,8 +1653,9 @@ steps:
 - **One at a time.** The fast gate takes the lock `quick` like `checks/repo.sh --lock`, with
   `SYMPHONY_CHECK_LOCK_SCOPE` and `SYMPHONY_CHECK_LOCK_WAIT_S` (see
   [repository checks](#repository-checks-checksreposh)): one run per repository, per host (`host`), or together with
-  `ci` and `prod-smoke` (`host-all`). A wait that ends without the lock exits 75 before anything ran. `--full` takes no
-  lock of its own, and without a Laravel app nothing is locked.
+  `ci` and `prod-smoke` (`host-all`). A wait that ends without the lock exits 75 before anything ran; one that
+  gets it leaves the run its whole `timeout_ms`. `--full` takes no lock of its own, and without a Laravel app nothing is
+  locked.
 
 The fast gate does not find a regression in a test the branch did not change; that shows in `ci`. A `WORKFLOW.md` or
 `.symphony/checks/ci.sh` of your own that runs `checks/laravel.sh` before `In review` needs `--full` there; without it

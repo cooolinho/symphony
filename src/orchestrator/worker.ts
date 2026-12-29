@@ -37,7 +37,7 @@ import { profileFor } from '../workflow/profile.ts';
 import { roleName, sessionAgents, sessionBrainMode, type RoleConfig } from '../workflow/roles.ts';
 import type { EffectiveWorkflow } from '../workflow/store.ts';
 import { internalResult, renderResultComment, type ResultMeta } from '../workflow/results.ts';
-import { maxColumnCheckMs, normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
+import { checkToolTimeoutMs, normalizeStateName, type ServiceConfig } from '../workflow/config.ts';
 import { EMPTY_RESULTS, issueTemplateValue, renderPrompt } from '../workflow/template.ts';
 import { writeAttachments, type AttachmentFile } from '../workspace/attachments.ts';
 import { changedFiles, commitStats, type CommitStat } from '../workspace/changes.ts';
@@ -90,9 +90,6 @@ export interface GitHead {
   headSha: string;
   branch: string;
 }
-
-/** Added to checks.timeout_ms for the tool-call timeout of Symphony's MCP server. */
-export const TOOL_TIMEOUT_MARGIN_MS = 60_000;
 
 /** Upper bound for reading the final commit and branch; the two git calls run in parallel. */
 const GIT_HEAD_TIMEOUT_MS = 5000;
@@ -840,8 +837,8 @@ export async function runAgentAttempt(params: WorkerParams): Promise<WorkerOutco
       // The bare name too: a repository's own .claude/agents may load the same agent without the plugin prefix.
       deniedAgents: agents.denied.flatMap((agent) => [agent.qualified, agent.name]),
       subagentContext: { role: name, acceptanceCriteria: criteria.map((criterion) => criterion.text) },
-      // Entry checks run inside the status tool call; leave a minute for the tracker call around them.
-      toolTimeoutMs: Math.max(params.workflow.config.checks.timeoutMs, maxColumnCheckMs(params.workflow.config.checks)) + TOOL_TIMEOUT_MARGIN_MS,
+      // Entry checks run inside the status tool call, with their waits for a lock.
+      toolTimeoutMs: checkToolTimeoutMs(params.workflow.config.checks, params.workflow.config.claude.turnTimeoutMs),
       tools: guardTools(observeMerges(toolsForRole(params.adapter.agentToolSpecs(), role, issue, support?.tool ?? null), callbacks.merged), guard),
       ...(brainTools.length > 0 ? { brainTools } : {}),
       toolContext: () => ({

@@ -30,6 +30,9 @@ set -u
 
 full=false
 [ "${1:-}" = --full ] && full=true
+# Only the script that takes the lock reports it. The fast gate closes the descriptor once it has the lock (below), so
+# the project's code never gets it.
+$full && close_lock_report
 
 # The failed tests of PHPUnit/Pest output, one per line with the first line of its message: PHPUnit's "1) Class::method"
 # (also in parallel runs) and Collision's "FAILED  Class > method". The tail of the output is mostly stack traces.
@@ -148,6 +151,7 @@ load_line "at start"
 # 2. Clean tree, 3. everything pushed; then one fast gate at a time
 require_clean_and_pushed
 $full || check_lock quick
+close_lock_report
 
 # The base branch everything "changed" is compared with. base_branch runs in a subshell: its message is in $base.
 base=$(base_branch) || { printf '%s\n' "$base"; exit 2; }
