@@ -346,13 +346,21 @@ covers_path() {
   covers_path "$rest" "$path"
 }
 
-# Whether a test suite contains the file.
+# Whether a test suite contains the file. Like in PHPUnit, an <exclude> takes files out of the <directory> entries of its
+# suite, never one the suite names with <file>, and an <exclude> with a wildcard stands for directories only, not for files.
 in_test_suite() {
-  local file=$1 number kind entry in="" out=""
+  local file=$1 path number kind entry in="" out=""
   while read -r number kind entry; do
-    if [ "$entry" = . ] || covers_path "$entry" "$file"; then
-      if [ "$kind" = exclude ]; then out="$out $number"; else in="$in $number"; fi
+    path=$file
+    if [ "$kind" = exclude ] && [[ "$entry" == *[*?[]* ]]; then
+      case "$file" in */*) path=${file%/*} ;; *) continue ;; esac
     fi
+    [ "$entry" = . ] || covers_path "$entry" "$path" || continue
+    case "$kind" in
+      file) return 0 ;;
+      exclude) out="$out $number" ;;
+      *) in="$in $number" ;;
+    esac
   done <<< "$suites"
   for number in $in; do
     case " $out " in *" $number "*) ;; *) return 0 ;; esac
@@ -430,7 +438,8 @@ elif git show "origin/$base:.symphony/checks/quick.sh" > "$work/quick.sh" 2>/dev
   check_codes=false
 else
   suites=""
-  for file in phpunit.xml phpunit.xml.dist; do
+  # The order in which PHPUnit looks for its configuration.
+  for file in phpunit.xml phpunit.dist.xml phpunit.xml.dist; do
     [ -f "$file" ] || continue
     suites=$(suite_entries "$file")
     break
@@ -449,7 +458,7 @@ else
 
   # Files that can affect every test. The full suite is what does not fit into this gate; ci runs it before the merge.
   global=""
-  changed_files "$work/global" "origin/$base...HEAD" -- composer.lock phpunit.xml phpunit.xml.dist tests/TestCase.php tests/Pest.php
+  changed_files "$work/global" "origin/$base...HEAD" -- composer.lock phpunit.xml phpunit.dist.xml phpunit.xml.dist tests/TestCase.php tests/Pest.php
   while IFS= read -r -d '' file; do global+="${global:+, }$file"; done < "$work/global"
 
   if [ "${#tests[@]}" -gt 0 ]; then

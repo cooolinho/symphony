@@ -1216,6 +1216,34 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
     }
   });
 
+  it('applies a wildcard <exclude> to directories only, and no <exclude> to a <file>, like PHPUnit', () => {
+    const cases: [string, string[], string[]][] = [
+      ['<directory>tests</directory><exclude>tests/Unit/Slow?Test.php</exclude><exclude>tests/Unit/Ap?</exclude>', ['tests/Unit/Slow1Test.php'], ['tests/Unit/Api/ATest.php']],
+      ['<directory>.</directory><exclude>**</exclude>', ['RootTest.php'], ['tests/ATest.php']],
+      ['<file>tests/Slow/KeptTest.php</file><directory>tests</directory><exclude>tests/*</exclude>', ['tests/ATest.php', 'tests/Slow/KeptTest.php'], ['tests/Slow/BTest.php']],
+    ];
+    for (const [entries, runs, leftOut] of cases) {
+      const phpunit = `<phpunit><testsuites><testsuite name="All">${entries}</testsuite></testsuites></phpunit>`;
+      const f = fixture({ main: { 'phpunit.xml': phpunit }, branch: Object.fromEntries([...runs, ...leftOut].map((file) => [file, '<?php'])) });
+      const result = run(f);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f).sort(), [...runs].sort(), entries);
+      for (const file of leftOut) assert.ok(result.out.includes(`\n  ${file}\n`), file);
+    }
+  });
+
+  it('reads the first of phpunit.xml, phpunit.dist.xml and phpunit.xml.dist, like PHPUnit', () => {
+    const suite = (dir: string) => `<phpunit><testsuites><testsuite name="All"><directory>${dir}</directory></testsuite></testsuites></phpunit>`;
+    const configs = { 'phpunit.xml': suite('a'), 'phpunit.dist.xml': suite('b'), 'phpunit.xml.dist': suite('c') };
+    const branch = { 'a/ATest.php': '<?php', 'b/BTest.php': '<?php', 'c/CTest.php': '<?php' };
+    Object.keys(branch).forEach((expected, i) => {
+      const f = fixture({ main: Object.fromEntries(Object.entries(configs).slice(i)), branch });
+      const result = run(f);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f), [expected]);
+    });
+  });
+
   it('reads suite paths with a ">" in an attribute, the app root and doubled slashes', () => {
     const suite = (entry: string) => `<phpunit><testsuites><testsuite name="All">${entry}</testsuite></testsuites></phpunit>`;
     for (const entry of [
@@ -1263,7 +1291,7 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
   });
 
   it('names a changed global file, and still runs only the selected tests', () => {
-    for (const file of ['composer.lock', 'phpunit.xml', 'tests/TestCase.php', 'tests/Pest.php']) {
+    for (const file of ['composer.lock', 'phpunit.xml', 'phpunit.dist.xml', 'phpunit.xml.dist', 'tests/TestCase.php', 'tests/Pest.php']) {
       const f = fixture({ main: { [file]: '<?php' }, branch: { [file]: '<?php // changed', [NEW_TEST]: '<?php' } });
       const result = run(f);
       assert.equal(result.status, 0, result.out);

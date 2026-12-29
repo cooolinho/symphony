@@ -1617,8 +1617,9 @@ selection.
 | Tests, `--full` | `test` | `php artisan test` |
 
 **Test selection of the fast gate.** The new and changed test files (`*Test.php`) that belong to a test suite of
-`phpunit.xml` or `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites: everything below `tests/`;
-`*` in a path stands for one directory level, `**` for any number)
+`phpunit.xml`, else `phpunit.dist.xml`, else `phpunit.xml.dist` (`<directory>`, `<file>`, `<exclude>`; without suites:
+everything below `tests/`; `*` in a path stands for one directory level, `**` for any number; like in PHPUnit, an
+`<exclude>` with a wildcard matches only directories, and none removes a file named with `<file>`)
 run after `php artisan config:clear`, each in a call of its own: several paths in one call fail with `--parallel`, and
 PHPUnit 9 silently reads only the first. All of them run, also after a failure. Deleted files do not run; changed
 `*Test.php` files outside the suites are named, not run, and so is a file whose own class is abstract (`BaseTest.php`
@@ -1634,8 +1635,8 @@ steps:
   test selection  0s  2 changed test file(s)
 ```
 
-- **Global files.** A change to `composer.lock`, `phpunit.xml[.dist]`, `tests/TestCase.php` or `tests/Pest.php` can
-  affect every test. The fast gate names it (`tests: note: composer.lock changed …`, `global files changed` in the step
+- **Global files.** A change to `composer.lock`, `phpunit.xml`, `phpunit.dist.xml`, `phpunit.xml.dist`,
+  `tests/TestCase.php` or `tests/Pest.php` can affect every test. The fast gate names it (`tests: note: composer.lock changed …`, `global files changed` in the step
   line) and still runs only the selected tests: the full suite is what does not fit into this gate, and `ci` runs it on
   the integrated branch before the merge; a failure there goes back to the developer.
 - **The repository's own choice.** `.symphony/checks/quick.sh` on the base branch replaces the selection, see
