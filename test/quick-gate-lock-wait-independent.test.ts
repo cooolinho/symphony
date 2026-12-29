@@ -339,7 +339,8 @@ describe('#705 a lock that stays taken ends the fast gate busy (exit 75) without
   });
 
   it('with the wait capped by what is left of the waiting budget (SYMPHONY_CHECK_WAIT_BUDGET_MS)', async () => {
-    const outcome = await busy({ SYMPHONY_CHECK_LOCK_WAIT_S: '900', SYMPHONY_CHECK_TIMEOUT_MS: '600000', SYMPHONY_CHECK_WAIT_BUDGET_MS: '2000' });
+    // check_lock subtracts bash's SECONDS, which can be 1 after a few ms and 2 on a busy host: 5 s leave 2 s to wait.
+    const outcome = await busy({ SYMPHONY_CHECK_LOCK_WAIT_S: '900', SYMPHONY_CHECK_TIMEOUT_MS: '600000', SYMPHONY_CHECK_WAIT_BUDGET_MS: '5000' });
     assertBusy(outcome);
     assert.ok(outcome.result.ms >= 800, `it waited: ${outcome.result.ms}ms`);
     assert.ok(outcome.result.ms < 8_000, `it stopped waiting: ${outcome.result.ms}ms`);

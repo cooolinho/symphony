@@ -226,8 +226,10 @@ fi
 
 End test commands with `|| exit 1`: PHPUnit exits 2 when a test errors, and 2 means an environment problem here. The
 script may call `checks/laravel.sh` only with `--full`. One fast gate runs at a time; `SYMPHONY_CHECK_LOCK_SCOPE`
-decides whether per repository or per host ([repository checks](configuration.md#repository-checks-checksreposh)). It
-shares the time limit `SYMPHONY_CHECKS_TIMEOUT_MS` with that wait, so keep it short: the full suite runs in `ci`.
+decides whether per repository or per host ([repository checks](configuration.md#repository-checks-checksreposh)). The
+time limit `SYMPHONY_CHECKS_TIMEOUT_MS` starts anew once the gate holds the lock. Keep the script short all the same:
+style and static analysis share that limit with it, and other fast gates wait for the lock meanwhile. The full suite
+runs in `ci`.
 
 ## CI in Symphony (`.symphony/checks`)
 
