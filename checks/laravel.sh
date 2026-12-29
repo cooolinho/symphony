@@ -267,16 +267,18 @@ suite_entries() {
         to = index(xml, "</testsuite>")
         suite = to ? substr(xml, 1, to - 1) : xml
         n++
-        while (match(suite, /<(directory|file|exclude)([ ][^>]*)?>[^<]*</)) {
+        while (match(suite, /<(directory|file|exclude)( ([^>"\047]|"[^"]*"|\047[^\047]*\047)*)?>[^<]*</)) {
           entry = substr(suite, RSTART + 1, RLENGTH - 2)
           suite = substr(suite, RSTART + RLENGTH)
           kind = entry
           sub(/[ >].*/, "", kind)
-          sub(/^[^>]*>/, "", entry)
+          sub(/^([^>"\047]|"[^"]*"|\047[^\047]*\047)*>/, "", entry)
           gsub(/^ +| +$/, "", entry)
+          if (entry == "") continue
+          gsub(/\/+/, "/", entry)
           sub(/^(\.\/)+/, "", entry)
-          sub(/\/+$/, "", entry)
-          if (entry != "") print n, kind, entry
+          sub(/\/$/, "", entry)
+          print n, kind, (entry == "" ? "." : entry)
         }
       }
     }
@@ -353,10 +355,15 @@ else
   done
   case "$suites" in *" directory "* | *" file "*) ;; *) suites="1 directory tests" ;; esac
   tests=()
-  outside=()
+  left_out=()
   for file in ${changed[@]+"${changed[@]}"}; do
     [[ "$file" == *Test.php ]] || continue
-    if in_test_suite "$file"; then tests+=("$file"); else outside+=("$file"); fi
+    # PHPUnit 9 fails when it is given an abstract class, though the suite passes over it.
+    if in_test_suite "$file" && ! grep -qE '^[[:space:]]*abstract[[:space:]]+class[[:space:]]' "$file"; then
+      tests+=("$file")
+    else
+      left_out+=("$file")
+    fi
   done
 
   # Files that can affect every test. The full suite is what does not fit into this gate; ci runs it before the merge.
@@ -368,13 +375,17 @@ else
     echo "tests: ${#tests[@]} changed test file(s) against origin/$base, one \"php artisan test <file>\" call per file:"
     list_files "${tests[@]}"
     chosen="${#tests[@]} changed test file(s)"
+    [ "${#left_out[@]}" -gt 0 ] && chosen+=", ${#left_out[@]} not run"
+  elif [ "${#left_out[@]}" -gt 0 ]; then
+    echo "tests: none of the ${#left_out[@]} changed test file(s) against origin/$base can run here"
+    chosen="none, ${#left_out[@]} changed test file(s) not run"
   else
     echo "tests: none, no test file changed against origin/$base"
     chosen="none (no changed test file)"
   fi
-  if [ "${#outside[@]}" -gt 0 ]; then
-    echo "tests: note: ${#outside[@]} changed *Test.php file(s) outside the test suites of phpunit.xml, not run:"
-    list_files "${outside[@]}"
+  if [ "${#left_out[@]}" -gt 0 ]; then
+    echo "tests: note: ${#left_out[@]} changed *Test.php file(s) not run (outside the test suites of phpunit.xml, or an abstract class):"
+    list_files "${left_out[@]}"
   fi
   if [ -n "$global" ]; then
     echo "tests: note: $global changed against origin/$base: they can affect every test; this gate runs only the selected tests, the full suite runs in the ci check before the merge"

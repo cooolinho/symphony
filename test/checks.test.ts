@@ -1098,8 +1098,36 @@ describe('checks/laravel.sh test selection of the fast gate (#705)', () => {
     const result = run(f);
     assert.equal(result.status, 0, result.out);
     assert.deepEqual(testRuns(f).sort(), ['modules/shop/tests/CTest.php', 'tests/SingleTest.php', 'tests/Unit/ATest.php']);
-    assert.match(result.out, /note: 3 changed \*Test\.php file\(s\) outside the test suites of phpunit\.xml, not run:/);
+    assert.match(result.out, /note: 3 changed \*Test\.php file\(s\) not run \(outside the test suites of phpunit\.xml, or an abstract class\):/);
+    assert.equal(selectionLine(result.out), '3 changed test file(s), 3 not run');
     for (const file of ['tests/Browser/DTest.php', 'tests/Unit/Slow/BTest.php', 'app/ETest.php']) assert.ok(result.out.includes(`\n  ${file}\n`), file);
+  });
+
+  it('reads suite paths with a ">" in an attribute, the app root and doubled slashes', () => {
+    const suite = (entry: string) => `<phpunit><testsuites><testsuite name="All">${entry}</testsuite></testsuites></phpunit>`;
+    for (const entry of [
+      '<directory suffix="Test.php" phpVersion="8.1" phpVersionOperator=">=">tests</directory>',
+      "<directory phpVersion='8.1' phpVersionOperator='>='>tests</directory>",
+      '<file phpVersion="8.1" phpVersionOperator=">=">tests/Feature/NewTest.php</file>',
+      '<directory>./</directory>',
+      '<directory>.</directory>',
+      '<directory>.//tests//Feature/</directory>',
+    ]) {
+      const f = fixture({ main: { 'phpunit.xml': suite(entry) }, ...WITH_TEST });
+      const result = run(f);
+      assert.equal(result.status, 0, result.out);
+      assert.deepEqual(testRuns(f), [NEW_TEST], entry);
+    }
+  });
+
+  it('does not claim that no test file changed when all changed ones are left out: outside the suites or abstract', () => {
+    const f = fixture({ branch: { 'modules/shop/ATest.php': '<?php', 'tests/BaseApiTest.php': '<?php\nabstract class BaseApiTest extends TestCase {}' } });
+    const result = run(f);
+    assert.equal(result.status, 0, result.out);
+    assert.deepEqual(testRuns(f), []);
+    assert.doesNotMatch(result.out, /no test file changed|no changed test file/);
+    assert.match(result.out, /^tests: none of the 2 changed test file\(s\) against origin\/main can run here$/m);
+    assert.equal(selectionLine(result.out), 'none, 2 changed test file(s) not run');
   });
 
   it('names a changed global file, and still runs only the selected tests', () => {
